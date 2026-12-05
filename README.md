@@ -74,7 +74,7 @@ pwsh -File .\scripts\build-portable.ps1
 1. ~~Каркас~~ и порт IRScout в CLI — **идёт**: процессы, сеть, автозапуск,
    задачи, службы, DNS, Prefetch, pipes, Winlogon, IFEO, Startup, PS-профили,
    COM готовы; дальше WMI-подписки, Defender, события безопасности, BITS,
-   оборона (RDP, админы, фаервол), baseline-diff, HTML-отчёт.
+   оборона (RDP, админы, фаервол), baseline-diff.
 2. Файловый сканер: YARA-X + YARA Forge, хэши, карантин, обновление баз.
 3. Интерфейс на Tauri 2 + React ([палитра](docs/palette.md)).
 4. «Проверить в smoky» в контекстном меню проводника, установщик и портативная
