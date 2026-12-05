@@ -1,0 +1,45 @@
+[workspace]
+members = ["crates/smoky-core", "crates/smoky-collectors", "crates/smoky-analysis", "apps/smoky-cli"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+authors = ["digital-bombyx"]
+repository = "https://github.com/digital-bombyx/smoky"
+rust-version = "1.85"
+
+[workspace.dependencies]
+smoky-core = { path = "crates/smoky-core" }
+smoky-collectors = { path = "crates/smoky-collectors" }
+smoky-analysis = { path = "crates/smoky-analysis" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+regex = "1"
+chrono = { version = "0.4", features = ["serde"] }
+sha2 = "0.10"
+hex = "0.4"
+thiserror = "2"
+clap = { version = "4", features = ["derive"] }
+sysinfo = "0.37"
+netstat2 = "0.11"
+winreg = "0.55"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_WinTrust",
+    "Win32_Security_Cryptography",
+    "Win32_Security_Cryptography_Catalog",
+    "Win32_Security_Cryptography_Sip",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

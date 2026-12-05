@@ -1,0 +1,274 @@
+# ================================================================
+#  smoky — правила детектирования по умолчанию
+#  Перенесено из IRScout (Config.ps1). Файл встраивается в бинарник;
+#  рядом с smoky.exe можно положить свой rules.toml — он заменит этот.
+#  Имена процессов — без расширения и в нижнем регистре, если не
+#  сказано иное. Регулярные выражения — синтаксис crate `regex`,
+#  регистр не учитывается (как оператор -match в PowerShell).
+# ================================================================
+
+[processes]
+# Исключаются из анализа ТОЛЬКО если исполняются из %SystemRoot%
+# (иначе fake-svchost из Temp был бы невидим)
+system = [
+    "system", "idle", "svchost", "lsass", "csrss", "winlogon", "services",
+    "smss", "explorer", "searchhost", "startmenuexperiencehost", "shellexperiencehost",
+    "fontdrvhost", "dwm", "wininit", "registry",
+    "wudfhost", "taskhostw", "sihost", "ctfmon", "audiodg", "runtimebroker",
+    "conhost", "dashost", "spoolsv", "searchindexer", "textinputhost",
+]
+
+known_bad = [
+    "ngrok", "cloudflared", "chisel", "nc", "ncat", "netcat",
+    "plink", "anydesk", "teamviewer", "mshta", "cobaltrike", "beacon",
+]
+
+# Туннели / прокси (T1090/T1572): не вредонос сам по себе,
+# но активный туннель обязан быть заметной находкой.
+tunneling = [
+    "xray", "v2ray", "v2rayn", "sing-box", "singbox", "hysteria", "tuic",
+    "naiveproxy", "clash", "clash-verge", "mihomo", "shadowsocks", "ss-local",
+    "trojan", "winws", "wstunnel", "gost", "frpc", "frps", "tun2socks",
+]
+
+# Имена С расширением
+lolbins = [
+    "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe",
+    "msiexec.exe", "regsvr32.exe", "rundll32.exe", "mshta.exe",
+    "certutil.exe", "bitsadmin.exe", "wmic.exe", "odbcconf.exe",
+]
+
+# LOLBins, чей запуск за последние 24 ч считается высоким риском (Prefetch)
+high_risk_lolbins = [
+    "mshta.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe",
+    "wmic.exe", "odbcconf.exe", "rundll32.exe",
+]
+
+# Имена, под которые часто маскируется вредонос (T1036)
+system_sounding = [
+    "svchost", "lsass", "csrss", "winlogon", "explorer",
+    "taskmgr", "notepad", "calc",
+    "wudfhost", "runtimebroker", "conhost", "taskhostw", "sihost",
+    "ctfmon", "dwm", "services", "smss", "wininit", "audiodg", "spoolsv",
+]
+
+# Свои заведомо известные инструменты — исключаются из анализа целиком.
+# Проверяется только имя процесса, путь не сверяется.
+user_whitelist = []
+
+# Родители, от которых запуск дочернего процесса подозрителен (с .exe)
+risky_parents = [
+    "mshta.exe", "wscript.exe", "cscript.exe",
+    "powershell.exe", "pwsh.exe", "winword.exe",
+    "excel.exe", "outlook.exe", "msedge.exe", "chrome.exe",
+]
+
+# Издатели, которым доверяем (сравнение по префиксу subject)
+trusted_signers = [
+    "CN=Microsoft Windows",
+    "CN=Microsoft Corporation",
+    "O=Microsoft Corporation",
+]
+
+# Признаки в командной строке: шаблон, причина, баллы
+[[processes.suspicious_args]]
+pattern = '-enc|-EncodedCommand'
+reason = "Encoded command (-enc)"
+points = 4
+
+[[processes.suspicious_args]]
+pattern = 'IEX|Invoke-Expression'
+reason = "IEX / Invoke-Expression"
+points = 4
+
+[[processes.suspicious_args]]
+pattern = 'FromBase64String'
+reason = "Base64 decode in cmdline"
+points = 3
+
+[[processes.suspicious_args]]
+pattern = 'DownloadString|DownloadFile|WebClient'
+reason = "Web download in cmdline"
+points = 3
+
+[[processes.suspicious_args]]
+pattern = '-WindowStyle\s+Hidden|-NonInteractive'
+reason = "Hidden window / non-interactive"
+points = 2
+
+[[processes.suspicious_args]]
+pattern = 'ExecutionPolicy\s+Bypass|[-/]e[px]\s+bypass'
+reason = "Execution policy bypass"
+points = 2
+
+[[processes.suspicious_args]]
+pattern = 'mimikatz|sekurlsa|lsadump|kerberos::'
+reason = "Credential-dumping keyword"
+points = 5
+
+[[processes.suspicious_args]]
+pattern = 'CreateRemoteThread|VirtualAllocEx|WriteProcessMemory'
+reason = "Process-injection API in cmdline"
+points = 5
+
+[patterns]
+# Признаки для MITRE-контекста (Analysis.ps1)
+injection_api = 'CreateRemoteThread|VirtualAllocEx|WriteProcessMemory|NtQueueApcThread'
+cred_access = 'mimikatz|procdump|comsvcs|lsadump|sekurlsa|pwdump|fgdump|wce\.exe'
+security_disabling = 'Set-MpPreference|sc\s+stop.*defender|net\s+stop.*mssec|DisableAntiSpyware'
+proxy_exec_target = 'https?://|\.ps1|\.vbs|\.js|\.hta'
+powershell_suspicious = '-enc|IEX|Invoke-Expression|DownloadString|ExecutionPolicy\s+Bypass'
+# Сильный индикатор в командной строке: подписью не подавляется.
+# Вторая часть ловит сокращения -EncodedCommand (-e, -en, -enc …) с
+# base64-аргументом: в IRScout короткий `-enc` у подписанного
+# powershell.exe понижался до INFO.
+strong_cmdline = '-EncodedCommand|FromBase64String|DownloadString|Invoke-Expression|\s[-/]e[a-z]*\s+[A-Za-z0-9+/]{16,}={0,2}(\s|$)'
+
+[network]
+suspicious_ports = [
+    21, 22, 23, 25, 53, 80, 443, 445, 1080, 3389, 4444, 4445, 5900,
+    6666, 7777, 8080, 8443, 9001, 9090, 1337, 31337,
+    10808, 10809, # v2rayN: SOCKS/HTTP по умолчанию
+    7890, 7891,   # Clash: HTTP/SOCKS по умолчанию
+]
+private_ip = '^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|::1$|fe80:)'
+# Подозрительные TLD. Домашнюю зону (.ru) держать здесь бессмысленно.
+suspicious_dns = '\.(pw|xyz|top|club|biz|tk|ml|ga|cf|cn)$'
+# DGA-паттерны — сильный признак: длинные случайные метки, много цифр
+dga_dns = '\d{5,}|^[a-z0-9]{30,}\.'
+c2_pipe_prefixes = ['msagent_', 'postex_', 'status_', 'mojo\.', '\\beacon', '\\cobaltstrike']
+pipe_whitelist = ['mojo\.\d+\.\d+\.', 'mojo\.', 'crashpad_']
+
+[persistence]
+run_keys = [
+    'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run',
+    'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run',
+    'HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run',
+    'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce',
+    'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce',
+]
+wmi_whitelist = ["SCM Event Log Filter", "SCM Event Log Consumer", "BVTFilter", "TSlogonFilter", "TSlogonConsumer"]
+ifeo_whitelist = ["vsjitdebugger.exe"]
+# taskkill на телеметрию — типичный privacy-твик → INFO
+ifeo_telemetry_targets = [
+    "compattelrunner.exe", "devicecensus.exe", "software_reporter_tool.exe",
+    "wsqmcons.exe", "dmclient.exe",
+]
+# Перехват инструментов безопасности/анализа — саботаж → ALERT
+ifeo_security_targets = [
+    "taskmgr.exe", "procexp.exe", "procexp64.exe", "procmon.exe", "procmon64.exe",
+    "autoruns.exe", "autorunsc.exe", "regedit.exe", "msconfig.exe", "tcpview.exe",
+    "processhacker.exe", "systeminformer.exe", "wireshark.exe",
+    "msmpeng.exe", "mpcmdrun.exe", "mrt.exe",
+]
+# Регулярные выражения по имени задачи
+task_whitelist = [
+    "KillCoworkSvc", "FixCoworkVMService", "CreateExplorerShellUnelevatedTask",
+    "MicrosoftEdgeUpdateTaskMachine", "GoogleUpdateTask", "OneDrive",
+    "npcapwatchdog", "NvTmRepOn", "NvTmMon", "CCleaner", "Adobe",
+]
+bits_url_whitelist = '(\.|/)(gvt1\.com|dl\.google\.com|update\.googleapis\.com|delivery\.mp\.microsoft\.com|fs\.microsoft\.com|windowsupdate\.com|download\.microsoft\.com|officecdn\.microsoft\.com)(/|:)'
+
+[defense]
+# Сторонние фаерволы (имя процесса без .exe): если Windows Firewall
+# выключен, но один из них запущен — INFO, а не ALERT
+third_party_firewalls = [
+    "simplewall", "glasswire", "portmaster", "tinywall", "fort",
+    "zonealarm", "comodo", "wfn", "netlimiter",
+]
+
+[events]
+critical_ids = [4624, 4625, 4648, 4672, 4688, 4697, 4698, 4720, 4722, 4723, 4724, 4725, 4726, 4738, 5140, 7045]
+
+# ================================================================
+#  MITRE ATT&CK: правило срабатывает, если ВСЕ условия из `when`
+#  истинны. Условия вычисляет анализатор процессов (smoky-analysis):
+#  is_powershell, is_cmd, has_suspicious_args, has_external_conn,
+#  has_autorun, has_cred_access, has_new_task, has_susp_service,
+#  has_proxy_exec, has_injection_api, has_sec_disabled,
+#  has_high_entropy, is_masquerading, is_unsigned, is_lolbin,
+#  is_tunnel_tool
+# ================================================================
+[[mitre]]
+id = "T1059.001"
+name = "PowerShell"
+weight = 2
+when = ["is_powershell", "has_suspicious_args"]
+
+[[mitre]]
+id = "T1059.003"
+name = "Windows Command Shell"
+weight = 2
+when = ["is_cmd"]
+
+[[mitre]]
+id = "T1071"
+name = "C2/External Connection"
+weight = 3
+when = ["has_external_conn"]
+
+[[mitre]]
+id = "T1547.001"
+name = "Registry Run Keys"
+weight = 1
+when = ["has_autorun"]
+
+[[mitre]]
+id = "T1003"
+name = "Credential Dumping"
+weight = 4
+when = ["has_cred_access"]
+
+[[mitre]]
+id = "T1053.005"
+name = "Scheduled Task/Job"
+weight = 2
+when = ["has_new_task"]
+
+[[mitre]]
+id = "T1543.003"
+name = "Windows Service"
+weight = 2
+when = ["has_susp_service"]
+
+[[mitre]]
+id = "T1218"
+name = "Signed Binary Proxy"
+weight = 2
+when = ["has_proxy_exec"]
+
+[[mitre]]
+id = "T1055"
+name = "Process Injection API"
+weight = 4
+when = ["has_injection_api"]
+
+[[mitre]]
+id = "T1562.001"
+name = "Disable Security Tools"
+weight = 2
+when = ["has_sec_disabled"]
+
+[[mitre]]
+id = "T1027"
+name = "Obfuscated Files/Info"
+weight = 3
+when = ["has_high_entropy"]
+
+[[mitre]]
+id = "T1036"
+name = "Masquerading"
+weight = 3
+when = ["is_masquerading"]
+
+[[mitre]]
+id = "T1553.002"
+name = "Code Signing Bypass"
+weight = 3
+when = ["is_unsigned", "is_lolbin"]
+
+[[mitre]]
+id = "T1090"
+name = "Proxy/Tunneling Tool"
+weight = 3
+when = ["is_tunnel_tool"]

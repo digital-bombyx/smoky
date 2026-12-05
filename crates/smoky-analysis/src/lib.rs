@@ -1,0 +1,27 @@
+//! Анализ снимка системы. Порт `Analysis.ps1` из IRScout.
+//!
+//! Анализ — чистые функции над `SystemSnapshot`: никаких обращений к
+//! системе, кроме проверки подписи и хэша файла, которые приходят
+//! снаружи через [`FileInspector`]. Поэтому тесты идут на любой ОС.
+
+pub mod process;
+
+use smoky_core::snapshot::{SignatureInfo, SystemSnapshot};
+use smoky_core::{Finding, Rules};
+
+/// Доступ к файлам, нужный анализу: подпись и SHA-256.
+pub trait FileInspector {
+    fn signature(&self, path: &str) -> SignatureInfo;
+    fn sha256(&self, path: &str) -> Option<String>;
+}
+
+/// Все проверки, перенесённые на текущий момент.
+pub fn analyze(
+    snapshot: &SystemSnapshot,
+    rules: &Rules,
+    files: &dyn FileInspector,
+) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    findings.extend(process::correlate(snapshot, rules, files));
+    findings
+}
