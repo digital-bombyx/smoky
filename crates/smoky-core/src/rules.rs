@@ -120,6 +120,7 @@ struct RawPersistence {
 
 #[derive(Debug, Deserialize)]
 struct RawDefense {
+    max_signature_age_days: u32,
     third_party_firewalls: Vec<String>,
 }
 
@@ -202,6 +203,7 @@ pub struct Rules {
     pub network: NetworkRules,
     pub persistence: PersistenceRules,
     pub third_party_firewalls: HashSet<String>,
+    pub max_signature_age_days: u32,
     pub critical_event_ids: Vec<u32>,
     pub mitre: Vec<MitreRule>,
 }
@@ -317,6 +319,7 @@ impl Rules {
             network,
             persistence,
             third_party_firewalls: lower_set(raw.defense.third_party_firewalls),
+            max_signature_age_days: raw.defense.max_signature_age_days,
             critical_event_ids: raw.events.critical_ids,
             mitre: raw.mitre,
         })

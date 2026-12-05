@@ -6,7 +6,9 @@
 //! тестируется в CI на Linux.
 
 pub mod artifacts;
+pub mod defense;
 pub mod dns;
+pub mod events;
 pub mod files;
 pub mod network;
 pub mod persistence;
@@ -22,7 +24,9 @@ pub type Progress<'a> = &'a mut dyn FnMut(usize, usize, &str);
 
 /// Собрать полный снимок системы.
 pub fn collect(rules: &Rules, progress: Progress<'_>) -> SystemSnapshot {
-    const STEPS: usize = 9;
+    const STEPS: usize = 13;
+    #[cfg(windows)]
+    com_init();
     let env = system::env_paths();
     progress(1, STEPS, "Collecting process data");
     let (processes, self_pid, parent_pid) = process::collect();
@@ -46,9 +50,22 @@ pub fn collect(rules: &Rules, progress: Progress<'_>) -> SystemSnapshot {
         "Checking extended persistence (Winlogon/IFEO/Startup/PS profiles/COM)",
     );
     let persistence = persistence::extended();
+    progress(10, STEPS, "Checking WMI subscriptions");
+    let wmi = defense::wmi_subscriptions();
+    progress(11, STEPS, "Checking BITS jobs");
+    let bits = defense::bits_jobs();
+    progress(12, STEPS, "Collecting security events (last 24h)");
+    let events = events::collect(&rules.critical_event_ids);
+    progress(
+        13,
+        STEPS,
+        "Checking defense configuration (Defender/Firewall/RDP/Admins)",
+    );
+    let defense = defense::defense_config();
 
     SystemSnapshot {
         collected_at: Some(chrono::Local::now()),
+        is_admin: system::is_admin(),
         self_pid,
         parent_pid,
         env,
@@ -61,5 +78,37 @@ pub fn collect(rules: &Rules, progress: Progress<'_>) -> SystemSnapshot {
         prefetch,
         pipes,
         persistence,
+        wmi,
+        bits,
+        events,
+        defense,
+    }
+}
+
+/// Инициализировать COM в текущем потоке (MTA) и политику безопасности
+/// процесса — так же, как это делает крейт `wmi`, чтобы порядок вызовов
+/// WMI и прочего COM не имел значения. Повторный вызов безвреден.
+#[cfg(windows)]
+pub(crate) fn com_init() {
+    use windows::Win32::System::Com::{
+        CoInitializeEx, CoInitializeSecurity, COINIT_MULTITHREADED, EOAC_NONE,
+        RPC_C_AUTHN_LEVEL_DEFAULT, RPC_C_IMP_LEVEL_IMPERSONATE,
+    };
+    unsafe {
+        // S_FALSE — уже инициализирован; RPC_E_CHANGED_MODE — поток в STA,
+        // COM всё равно работает
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        // RPC_E_TOO_LATE — политику уже задали (например, крейт wmi)
+        let _ = CoInitializeSecurity(
+            None,
+            -1,
+            None,
+            None,
+            RPC_C_AUTHN_LEVEL_DEFAULT,
+            RPC_C_IMP_LEVEL_IMPERSONATE,
+            None,
+            EOAC_NONE,
+            None,
+        );
     }
 }
