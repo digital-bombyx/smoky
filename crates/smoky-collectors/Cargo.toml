@@ -13,9 +13,13 @@ smoky-core.workspace = true
 smoky-analysis.workspace = true
 sha2.workspace = true
 hex.workspace = true
+regex.workspace = true
+chrono.workspace = true
 sysinfo.workspace = true
 netstat2.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 winreg.workspace = true
 windows.workspace = true
+wmi.workspace = true
+serde.workspace = true

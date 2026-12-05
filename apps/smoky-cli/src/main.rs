@@ -100,11 +100,15 @@ fn triage(out: &Out, out_dir: Option<PathBuf>, rules_path: Option<PathBuf>) -> R
         println!("{}", out.paint("36", &format!("[{i}/{n}] {what}...")));
     });
     println!(
-        "Собрано: процессов {}, соединений {}, автозапусков {}, служб {}",
+        "Собрано: процессов {}, соединений {}, автозапусков {}, задач {}, служб {}, DNS {}, Prefetch {}, pipes {}",
         snapshot.processes.len(),
         snapshot.connections.len(),
         snapshot.autoruns.len(),
-        snapshot.services.len()
+        snapshot.tasks.len(),
+        snapshot.services.len(),
+        snapshot.dns.len(),
+        snapshot.prefetch.len(),
+        snapshot.pipes.len()
     );
 
     let files = smoky_collectors::files::WinFiles::new();

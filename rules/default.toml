@@ -44,6 +44,12 @@ high_risk_lolbins = [
     "wmic.exe", "odbcconf.exe", "rundll32.exe",
 ]
 
+# Запуски этих программ за последние 24 ч отмечаются по Prefetch (с .exe)
+prefetch_watch = [
+    "powershell.exe", "cmd.exe", "wscript.exe", "cscript.exe", "rundll32.exe",
+    "mshta.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe",
+]
+
 # Имена, под которые часто маскируется вредонос (T1036)
 system_sounding = [
     "svchost", "lsass", "csrss", "winlogon", "explorer",
@@ -55,6 +61,13 @@ system_sounding = [
 # Свои заведомо известные инструменты — исключаются из анализа целиком.
 # Проверяется только имя процесса, путь не сверяется.
 user_whitelist = []
+
+# Доверенные инструменты (с .exe): процессы, запущенные ими (на любой
+# глубине до 6 звеньев), понижаются до INFO — но только если exe
+# инструмента имеет валидную Authenticode-подпись. Claude Code запускает
+# команды через cmd → pwsh с -ExecutionPolicy Bypass и Invoke-Expression,
+# что иначе выглядит как атака.
+trusted_launchers = ["claude.exe"]
 
 # Родители, от которых запуск дочернего процесса подозрителен (с .exe)
 risky_parents = [
@@ -154,7 +167,10 @@ ifeo_telemetry_targets = [
     "compattelrunner.exe", "devicecensus.exe", "software_reporter_tool.exe",
     "wsqmcons.exe", "dmclient.exe",
 ]
-# Перехват инструментов безопасности/анализа — саботаж → ALERT
+# Перехват инструментов безопасности/анализа — саботаж → ALERT.
+# Исключение: отладчик-программа из Program Files (запись туда только у
+# администратора) — это обычно замена диспетчера задач (Process Explorer,
+# System Informer и т.п.) → WARN.
 ifeo_security_targets = [
     "taskmgr.exe", "procexp.exe", "procexp64.exe", "procmon.exe", "procmon64.exe",
     "autoruns.exe", "autorunsc.exe", "regedit.exe", "msconfig.exe", "tcpview.exe",

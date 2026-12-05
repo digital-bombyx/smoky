@@ -68,10 +68,13 @@ struct RawProcesses {
     tunneling: Vec<String>,
     lolbins: Vec<String>,
     high_risk_lolbins: Vec<String>,
+    prefetch_watch: Vec<String>,
     system_sounding: Vec<String>,
     #[serde(default)]
     user_whitelist: Vec<String>,
     risky_parents: Vec<String>,
+    #[serde(default)]
+    trusted_launchers: Vec<String>,
     trusted_signers: Vec<String>,
     #[serde(default)]
     suspicious_args: Vec<RawArgRule>,
@@ -151,9 +154,11 @@ pub struct ProcessRules {
     pub tunneling: HashSet<String>,
     pub lolbins: HashSet<String>,
     pub high_risk_lolbins: HashSet<String>,
+    pub prefetch_watch: HashSet<String>,
     pub system_sounding: HashSet<String>,
     pub user_whitelist: HashSet<String>,
     pub risky_parents: HashSet<String>,
+    pub trusted_launchers: HashSet<String>,
     pub trusted_signers: Vec<String>,
     pub suspicious_args: Vec<ArgRule>,
 }
@@ -256,9 +261,11 @@ impl Rules {
             tunneling: lower_set(p.tunneling),
             lolbins: lower_set(p.lolbins),
             high_risk_lolbins: lower_set(p.high_risk_lolbins),
+            prefetch_watch: lower_set(p.prefetch_watch),
             system_sounding: lower_set(p.system_sounding),
             user_whitelist: lower_set(p.user_whitelist),
             risky_parents: lower_set(p.risky_parents),
+            trusted_launchers: lower_set(p.trusted_launchers),
             trusted_signers: p.trusted_signers,
             suspicious_args: p
                 .suspicious_args
