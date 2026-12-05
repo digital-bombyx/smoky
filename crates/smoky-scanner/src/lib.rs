@@ -1,0 +1,14 @@
+//! Файловый сканер smoky: сигнатуры YARA-X из пакетов YARA Forge и своих
+//! правил, SHA-256, проверка подписи найденного и карантин.
+//!
+//! Сканер не зависит от Windows: подпись файла приходит снаружи через
+//! [`smoky_analysis::FileInspector`], поэтому тесты идут на любой ОС.
+
+pub mod quarantine;
+pub mod scan;
+pub mod signatures;
+pub mod update;
+
+pub use quarantine::{Quarantine, QuarantineEntry};
+pub use scan::{scan, Detection, ScanOptions, ScanSummary};
+pub use signatures::SignatureDb;

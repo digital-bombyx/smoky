@@ -7,9 +7,14 @@ node_modules/
 # Результаты сканов и локальные данные
 /scans/
 IR_Scan_*/
+File_Scan_*/
 baseline.json
 
 # Локальные файлы разработки
 .claude/
 CLAUDE.md
 desktop.ini
+
+# База сигнатур и карантин рядом с exe
+/signatures/
+/quarantine/

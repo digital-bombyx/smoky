@@ -4,126 +4,147 @@
 
 # smoky
 
-**Антивирус для Windows с открытым исходным кодом**
+**Open-source antivirus for Windows**
 
-Не висит в фоне: запускаете, когда нужно проверить систему или конкретный файл. Ищет следы взлома в процессах, сети, автозапуске, задачах, службах и журналах, проверяет настройки защиты, сопоставляет находки с MITRE ATT&CK и умеет не шуметь на подписанном софте. Постоянную защиту оставляем встроенному Defender.
+It doesn't sit in the background: run it when you want to check the system or a particular file. It scans files with YARA signatures, hunts for signs of compromise in processes, network, autoruns, scheduled tasks, services and event logs, checks security settings, maps findings to MITRE ATT&CK and stays quiet on signed software. Always-on protection is left to the built-in Defender.
+
+[Русский](README.ru.md) · **English**
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-e0103a?style=flat&labelColor=0a0508)
 ![Rust](https://img.shields.io/badge/Rust-stable-e0103a?style=flat&labelColor=0a0508)
 ![MITRE ATT&CK](https://img.shields.io/badge/MITRE-ATT%26CK-b0179c?style=flat&labelColor=0a0508)
+![YARA-X](https://img.shields.io/badge/YARA--X-YARA%20Forge-b0179c?style=flat&labelColor=0a0508)
 ![License](https://img.shields.io/badge/license-GPL--3.0-e0103a?style=flat&labelColor=0a0508)
 [![Claude Code](https://img.shields.io/badge/built%20with-Claude%20Code-d97757?style=flat&labelColor=0a0508)](https://claude.com/claude-code)
 
 </div>
 
 > [!NOTE]
-> **Ранняя разработка.** Сейчас есть только командная строка `smoky-cli triage` — IR-триаж системы. Сканер файлов и интерфейс — дальше по плану (см. ниже).
+> **Early development.** Only the command line `smoky-cli` exists for now: system triage and a file scanner. The UI comes next (see the plan below).
 
-## 🧩 Возможности
+## 🧩 Features
 
-### 🔎 Триаж системы
+### 🔎 System triage
 
-`smoky-cli triage` собирает снимок системы и оценивает каждый процесс по набору эвристик:
+`smoky-cli triage` takes a snapshot of the system and scores every process with a set of heuristics:
 
-- **Откуда запущен.** Temp, AppData, Downloads, рискованный родитель (Word, mshta, PowerShell…).
-- **Что в аргументах.** Обфускация по энтропии, base64-блобы, `-enc`, IEX, загрузки из сети.
-- **Кем притворяется.** Маскарад под системные процессы, известные «плохие» имена, туннели и прокси.
-- **С кем говорит.** Внешние соединения, прослушивание подозрительных портов.
-- **Кем подписан.** Authenticode-подпись (встроенная и каталожная) и SHA-256 каждого exe.
+- **Where it runs from.** Temp, AppData, Downloads, a risky parent (Word, mshta, PowerShell…).
+- **What's in the arguments.** Entropy-based obfuscation, base64 blobs, `-enc`, IEX, downloads.
+- **What it pretends to be.** System process masquerading, known bad names, tunnels and proxies.
+- **Who it talks to.** External connections, listening on suspicious ports.
+- **Who signed it.** Authenticode signature (embedded and catalog) and SHA-256 of every exe.
 
-### 🧷 Закрепление и следы
+### 🧷 Persistence and traces
 
-- Нестандартные задачи планировщика и службы. Задачи с подписанными программами отделяются от неподписанных.
-- Run/RunOnce, Winlogon Shell/Userinit, IFEO-перехваты (с отличием «замены диспетчера задач» и твиков телеметрии от настоящего перехвата).
-- Скрипты в папках автозагрузки, профили PowerShell, COM-объекты в HKCU с DLL из Temp/Downloads.
-- WMI-подписки на события и задания BITS с загрузкой не с апдейт-серверов.
-- DGA-домены и редкие TLD в DNS-кэше, именованные каналы известных C2-фреймворков, свежие запуски LOLBin по Prefetch.
+- Non-standard scheduled tasks and services. Tasks running signed programs are separated from unsigned ones.
+- Run/RunOnce, Winlogon Shell/Userinit, IFEO hijacks (telling a Task Manager replacement and telemetry tweaks apart from a real hijack).
+- Scripts in Startup folders, PowerShell profiles, HKCU COM objects with a DLL in Temp/Downloads.
+- WMI event subscriptions and BITS jobs downloading from anything but update servers.
+- DGA domains and rare TLDs in the DNS cache, named pipes of known C2 frameworks, recent LOLBin runs from Prefetch.
 
-### 🛡️ Защита системы
+### 🛡️ System protection
 
-- **Defender:** защита в реальном времени, защита от изменений, возраст баз, исключения. Если в Центре безопасности есть сторонний антивирус, выключенный Defender не считается проблемой.
-- **Журналы за 24 часа:** перебор паролей, новые учётные записи, очистка журнала безопасности, сводка важных событий.
-- **Конфигурация:** RDP и NLA, состав группы «Администраторы», встроенный Administrator, профили Windows Firewall (с учётом сторонних фаерволов) и разрешающие входящие правила для программ из Temp, Downloads и AppData.
+- **Defender:** real-time protection, tamper protection, signature age, exclusions. If a third-party antivirus is registered in Security Center, Defender being off isn't flagged.
+- **Event logs, last 24 hours:** password brute force, new user accounts, security log cleared, summary of key events.
+- **Configuration:** RDP and NLA, members of the Administrators group, the built-in Administrator, Windows Firewall profiles (aware of third-party firewalls) and inbound-allow rules for programs in Temp, Downloads and AppData.
 
-### 🕰️ Что изменилось с прошлого раза
+### 🕰️ What changed since last time
 
-Каждый запуск сохраняет `scans\baseline.json` — автозапуск, службы, задачи, WMI, открытые порты, IFEO, исключения Defender, администраторы, фаервол. Следующий запуск показывает, что добавилось и пропало; новые точки закрепления — WARN. Отключить: `--no-baseline`.
+Every run saves `scans\baseline.json`: autoruns, services, tasks, WMI, listening ports, IFEO, Defender exclusions, administrators, firewall. The next run shows what was added and removed; new persistence entries are WARN. Turn off with `--no-baseline`.
 
-### 🧠 Без лишнего шума
+### 🧠 Low noise
 
-Подавление ложных срабатываний:
+False-positive suppression:
 
-- балл группы процессов — максимум по экземплярам, а не сумма;
-- подписанный процесс без сильных индикаторов понижается до INFO;
-- оболочки, запущенные доверенным подписанным приложением (например, Claude Code), тоже INFO;
-- мелкие эвристики сворачиваются в одну INFO-запись.
+- a process group's score is the maximum over its instances, not the sum;
+- a signed process with no strong indicators is lowered to INFO;
+- shells started by a trusted signed application (for example, Claude Code) are INFO too;
+- minor heuristic hits are folded into one INFO entry.
 
-Результат — `scans\IR_Scan_<дата_время>\scan.json` рядом с exe. Код выхода: **0** — чисто, **1** — есть WARN, **2** — есть ALERT.
+The result is `scans\IR_Scan_<date_time>\scan.json` next to the exe. Exit code: **0** clean, **1** WARN found, **2** ALERT found.
 
-## 📦 Запуск
+### 🧪 File scanning
 
-Портативную сборку собирает GitHub Actions при каждом пуше — артефакт `smoky-portable` на странице [Actions](https://github.com/digital-bombyx/smoky/actions). Установщика пока нет.
+`smoky-cli scan <files and folders>` checks files with [YARA-X](https://github.com/VirusTotal/yara-x) signatures:
+
+- **Database:** a [YARA Forge](https://github.com/YARAHQ/yara-forge) package: `core` (≈5k rules, few false positives), `extended` or `full`. `update-rules` downloads it into `signatures\` next to the exe; it compiles in a couple of seconds and is cached.
+- **Your own rules:** any `.yar` in `signatures\custom\` is picked up automatically.
+- **Built-in EICAR rule** works even without a database, handy to check the scanner is alive.
+- **Severity** follows the rule's score (`score` ≥ 80 is ALERT, lower is WARN). A valid trusted signature lowers it one step: hack-tool and packer rules often fire on legitimate signed software.
+- **Quarantine:** with `--quarantine` files with an ALERT are moved to `quarantine\` in altered form (they can't be run by accident). `smoky-cli quarantine list | restore <id> | delete <id>`.
+
+Files are scanned in parallel on all cores; files over 100 MB are skipped (`--max-size-mb`). The result is `scans\File_Scan_<date_time>\scan.json`.
+
+## 📦 Running
+
+GitHub Actions builds a portable version on every push: the `smoky-portable` artifact on the [Actions](https://github.com/digital-bombyx/smoky/actions) page. No installer yet.
 
 ```powershell
-.\smoky-cli.exe triage
+.\smoky-cli.exe triage                         # check the system
+.\smoky-cli.exe update-rules                   # download the YARA Forge database (core)
+.\smoky-cli.exe scan C:\Users\me\Downloads      # scan a folder
+.\smoky-cli.exe scan D:\file.exe --quarantine  # and isolate what's found
 ```
 
 > [!IMPORTANT]
-> Запускайте от имени администратора: без прав часть процессов, служб, задач и DNS-кэша не видна.
+> Run triage as administrator: without it some processes, services, tasks, the DNS cache and the security log aren't visible.
 
-## 🛠️ Сборка из исходников
+## 🛠️ Building from source
 
-Нужен Rust stable (MSVC):
+You need Rust stable (MSVC):
 
 ```powershell
-# запуск из исходников
+# run from source
 cargo run --release -p smoky-cli -- triage
 
-# портативная сборка в dist\smoky-portable\
+# portable build into dist\smoky-portable\
 pwsh -File .\scripts\build-portable.ps1
 ```
 
-Анализ не зависит от Windows, поэтому тесты гоняются и на Linux (`cargo test --workspace`); сбор данных — только на Windows.
+Analysis doesn't depend on Windows, so tests also run on Linux (`cargo test --workspace`); data collection is Windows-only.
 
-| Крейт | Что делает |
+| Crate | What it does |
 |---|---|
-| `crates/smoky-core` | Типы: находка, отчёт, правила, снимок системы; энтропия |
-| `crates/smoky-collectors` | Сбор данных Windows: процессы, сеть, реестр, задачи, подписи, DNS |
-| `crates/smoky-analysis` | Анализ снимка: скоринг процессов, проверки закрепления, MITRE ATT&CK |
-| `apps/smoky-cli` | Командная строка |
+| `crates/smoky-core` | Types: finding, report, rules, system snapshot; entropy |
+| `crates/smoky-collectors` | Windows data collection: processes, network, registry, tasks, signatures, DNS, logs |
+| `crates/smoky-analysis` | Snapshot analysis: process scoring, persistence checks, MITRE ATT&CK |
+| `crates/smoky-scanner` | File scanner: YARA-X, signature databases, quarantine |
+| `apps/smoky-cli` | Command line |
 
-## 📜 Правила
+## 📜 Rules
 
-Правила детектирования лежат в [`rules/default.toml`](rules/default.toml) и встроены в бинарник. Чтобы поменять их, положите рядом с exe свой `rules.toml` или передайте `--rules путь`. Отправная точка:
+Detection rules live in [`rules/default.toml`](rules/default.toml) and are built into the binary. To change them, put your own `rules.toml` next to the exe or pass `--rules path`. A starting point:
 
 ```powershell
 .\smoky-cli.exe dump-rules > rules.toml
 ```
 
-- **Свои программы**, которые не нужно анализировать (VPN-клиент, свои утилиты), — в `processes.user_whitelist`.
-- **Свои задачи планировщика** — в `persistence.task_whitelist`.
-- **Доверенные запускающие приложения** — в `processes.trusted_launchers`.
-- **Правила MITRE** — это данные (`[[mitre]]` с условиями `when`), новые техники добавляются без правки кода.
+- **Your own programs** that shouldn't be analyzed (VPN client, your tools) go to `processes.user_whitelist`.
+- **Your own scheduled tasks** go to `persistence.task_whitelist`.
+- **Trusted launcher applications** go to `processes.trusted_launchers`.
+- **MITRE rules** are data (`[[mitre]]` with `when` conditions): new techniques are added without code changes.
 
-## 🗺️ План
+## 🗺️ Plan
 
-1. ~~Каркас и IR-триаж в CLI~~ — готово.
-2. Файловый сканер: YARA-X + YARA Forge, хэши, карантин, обновление баз.
-3. Интерфейс на Tauri 2 + React ([палитра](docs/palette.md)).
-4. «Проверить в smoky» в контекстном меню проводника, установщик и портативная версия.
+1. ~~Skeleton and IR triage in the CLI~~ — done.
+2. File scanner: YARA-X + YARA Forge, hashes, quarantine, database updates — **in progress**.
+3. UI on Tauri 2 + React ([palette](docs/palette.md)).
+4. "Scan with smoky" in the Explorer context menu, installer and portable version.
 
-## 🙏 Благодарности
+## 🙏 Acknowledgements
 
-- **[MITRE ATT&CK](https://attack.mitre.org/)** — классификация техник, к которым привязаны находки.
-- **[LOLBAS](https://lolbas-project.github.io/)** — список системных программ, которыми злоупотребляют атакующие.
-- Крейты **[sysinfo](https://github.com/GuillaumeGomez/sysinfo)**, **[netstat2](https://github.com/ohadravid/netstat2-rs)**, **[winreg](https://github.com/gentoo90/winreg-rs)**, **[wmi](https://github.com/ohadravid/wmi-rs)** и **[windows-rs](https://github.com/microsoft/windows-rs)** — сбор данных Windows.
+- **[MITRE ATT&CK](https://attack.mitre.org/)** — the technique taxonomy findings are mapped to.
+- **[LOLBAS](https://lolbas-project.github.io/)** — the list of system binaries abused by attackers.
+- **[YARA-X](https://github.com/VirusTotal/yara-x)** (VirusTotal, BSD-3-Clause) — the signature engine of the file scanner.
+- **[YARA Forge](https://github.com/YARAHQ/yara-forge)** (YARAHQ) — curated YARA rule packages; they are downloaded by `update-rules` and are not part of the repository, every rule keeps its author's license.
+- Crates **[sysinfo](https://github.com/GuillaumeGomez/sysinfo)**, **[netstat2](https://github.com/ohadravid/netstat2-rs)**, **[winreg](https://github.com/gentoo90/winreg-rs)**, **[wmi](https://github.com/ohadravid/wmi-rs)** and **[windows-rs](https://github.com/microsoft/windows-rs)** — Windows data collection.
 
-## ⚖️ Лицензия
+## ⚖️ License
 
-[GPL-3.0](LICENSE) с дополнительными условиями по пункту 7 ([NOTICE](NOTICE)):
+[GPL-3.0](LICENSE) with additional terms under section 7 ([NOTICE](NOTICE)):
 
-- в любой копии и производной версии сохраняются файл NOTICE и копирайт;
-- если программа показывает сведения об авторах в интерфейсе («О программе», настройки), там должна быть строка «Based on smoky by digital-bombyx» со ссылкой на репозиторий;
-- изменённые версии помечаются как отличные от оригинала (другое название или суффикс версии).
+- every copy and derivative keeps the NOTICE file and the copyright;
+- if the program shows author information in its UI ("About", settings), it must include the line "Based on smoky by digital-bombyx" with a link to the repository;
+- modified versions are marked as different from the original (another name or a version suffix).
 
-Форки и производные работы остаются открытыми под GPL-3.0.
+Forks and derivative works stay open under GPL-3.0.
