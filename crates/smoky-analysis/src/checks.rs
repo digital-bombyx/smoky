@@ -7,6 +7,7 @@
 //! Defender, события безопасности, BITS.
 
 use crate::process::is_suspicious_service;
+use crate::FileInspector;
 use serde::Serialize;
 use smoky_core::snapshot::{DnsEntry, IfeoEntry, PrefetchEntry, SystemSnapshot};
 use smoky_core::{Finding, Rules, Severity};
@@ -25,12 +26,24 @@ fn info(category: &str, message: impl Into<String>) -> Finding {
 pub fn dns(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
     const CAT: &str = "DNS Analysis";
     let net = &rules.network;
-    let is_dga = |e: &DnsEntry| net.dga_dns.is_match(&e.entry) || e.entry.chars().count() > 52;
+    // Имя без завершающей точки: WMI отдаёт `host.xyz.`, а шаблон TLD
+    // привязан к концу строки
+    let host = |e: &DnsEntry| e.entry.trim_end_matches('.').to_string();
+    let is_dga = |e: &DnsEntry| {
+        let h = host(e);
+        net.dga_dns.is_match(&h) || h.chars().count() > 52
+    };
 
     // Уникальные по запрошенному имени, без заглушек 0.0.0.0 (hosts-блокировки)
+    // и без обратных зон (*.in-addr.arpa, *.ip6.arpa: длинные цепочки цифр —
+    // это адрес, а не DGA)
     let mut unique: BTreeMap<&str, &DnsEntry> = BTreeMap::new();
     for e in &snapshot.dns {
-        if e.ttl > 0 && e.data != "0.0.0.0" && (net.suspicious_dns.is_match(&e.entry) || is_dga(e))
+        let h = host(e);
+        if e.ttl > 0
+            && e.data != "0.0.0.0"
+            && !h.to_lowercase().ends_with(".arpa")
+            && (net.suspicious_dns.is_match(&h) || is_dga(e))
         {
             unique.entry(e.entry.as_str()).or_insert(e);
         }
@@ -196,7 +209,11 @@ fn starts_with_ci(s: &str, prefix: &str) -> bool {
 }
 
 /// Задачи планировщика, службы, Run-ключи.
-pub fn tasks_services_autoruns(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
+pub fn tasks_services_autoruns(
+    snapshot: &SystemSnapshot,
+    rules: &Rules,
+    files: &dyn FileInspector,
+) -> Vec<Finding> {
     let mut out = Vec::new();
     let sr = &snapshot.env.system_root;
 
@@ -216,17 +233,55 @@ pub fn tasks_services_autoruns(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<
                     .any(|re| re.is_match(&t.name))
         })
         .collect();
-    out.push(if non_std.is_empty() {
-        info("Scheduled Tasks", "No non-standard scheduled tasks found")
-    } else {
-        Finding::new(
+    // Задачи, чья программа имеет валидную подпись (обновления Visual Studio,
+    // браузеров и т.п.), — INFO; неподписанные — WARN, как в IRScout
+    #[derive(Serialize)]
+    struct TaskHit<'a> {
+        #[serde(flatten)]
+        task: &'a smoky_core::snapshot::ScheduledTask,
+        signature: smoky_core::snapshot::SignatureInfo,
+    }
+    let (signed, unsigned): (Vec<TaskHit>, Vec<TaskHit>) = non_std
+        .into_iter()
+        .map(|task| {
+            let first = task.actions.split("; ").next().unwrap_or_default();
+            let exe = expand_windir(first.trim().trim_matches('"'), sr);
+            TaskHit {
+                task,
+                signature: files.signature(&exe),
+            }
+        })
+        .partition(|h| h.signature.trusted);
+    if !unsigned.is_empty() {
+        out.push(
+            Finding::new(
+                "Scheduled Tasks",
+                Severity::Warn,
+                format!("Non-standard scheduled tasks found ({})", unsigned.len()),
+            )
+            .with_mitre(mitre(&["T1053.005"]))
+            .with_data(&unsigned),
+        );
+    }
+    if !signed.is_empty() {
+        out.push(
+            info(
+                "Scheduled Tasks",
+                format!(
+                    "Non-standard scheduled tasks with signed programs ({}) — likely updaters",
+                    signed.len()
+                ),
+            )
+            .with_mitre(mitre(&["T1053.005"]))
+            .with_data(&signed),
+        );
+    }
+    if unsigned.is_empty() && signed.is_empty() {
+        out.push(info(
             "Scheduled Tasks",
-            Severity::Warn,
-            format!("Non-standard scheduled tasks found ({})", non_std.len()),
-        )
-        .with_mitre(mitre(&["T1053.005"]))
-        .with_data(&non_std)
-    });
+            "No non-standard scheduled tasks found",
+        ));
+    }
 
     let susp: Vec<_> = snapshot
         .services
@@ -501,6 +556,22 @@ mod tests {
     use chrono::{Duration, Local};
     use smoky_core::snapshot::{ComEntry, EnvPaths, ScheduledTask, StartupItem, WinlogonInfo};
 
+    struct SignedFiles(&'static [&'static str]);
+
+    impl FileInspector for SignedFiles {
+        fn signature(&self, path: &str) -> smoky_core::snapshot::SignatureInfo {
+            let trusted = self.0.iter().any(|p| p.eq_ignore_ascii_case(path));
+            smoky_core::snapshot::SignatureInfo {
+                status: if trusted { "Valid" } else { "NotSigned" }.into(),
+                signer: String::new(),
+                trusted,
+            }
+        }
+        fn sha256(&self, _path: &str) -> Option<String> {
+            None
+        }
+    }
+
     fn snap() -> SystemSnapshot {
         SystemSnapshot {
             collected_at: Some(Local::now()),
@@ -530,13 +601,19 @@ mod tests {
             dns_entry("shop.xyz", "5.6.7.8"),
             dns_entry("blocked.top", "0.0.0.0"),
             dns_entry("ya.ru", "1.2.3.4"),
+            dns_entry(
+                "4.5.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.0.c.0.5.6.0.6.2.ip6.arpa.",
+                "objects.githubusercontent.com",
+            ),
+            dns_entry("tracker.club.", "1.2.3.4"),
         ];
         let f = dns(&s, &Rules::builtin());
         assert_eq!(f.len(), 2);
         assert_eq!(f[0].severity, Severity::Warn);
         assert!(f[0].message.contains("(1 entries)"));
         assert_eq!(f[1].severity, Severity::Info);
-        assert!(f[1].message.contains("uncommon TLDs (1)"));
+        // tracker.club. с завершающей точкой тоже ловится по TLD
+        assert!(f[1].message.contains("uncommon TLDs (2)"));
     }
 
     #[test]
@@ -600,9 +677,18 @@ mod tests {
             ),
             t("Evil", r#""C:\Users\u\AppData\Roaming\evil.exe""#),
         ];
-        let f = tasks_services_autoruns(&s, &Rules::builtin());
+        s.tasks.push(t(
+            "BackgroundDownload",
+            r"C:\Program Files (x86)\Microsoft Visual Studio\BackgroundDownload.exe",
+        ));
+        let files = SignedFiles(&[
+            r"C:\Program Files (x86)\Microsoft Visual Studio\BackgroundDownload.exe",
+        ]);
+        let f = tasks_services_autoruns(&s, &Rules::builtin(), &files);
         assert_eq!(f[0].severity, Severity::Warn);
         assert!(f[0].message.contains("(1)"));
+        assert_eq!(f[1].severity, Severity::Info);
+        assert!(f[1].message.contains("signed programs (1)"));
     }
 
     #[test]

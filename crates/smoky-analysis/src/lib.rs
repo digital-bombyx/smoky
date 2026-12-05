@@ -27,7 +27,7 @@ pub fn analyze(
     findings.extend(checks::dns(snapshot, rules));
     findings.extend(checks::pipes(snapshot, rules));
     findings.extend(checks::prefetch(snapshot, rules));
-    findings.extend(checks::tasks_services_autoruns(snapshot, rules));
+    findings.extend(checks::tasks_services_autoruns(snapshot, rules, files));
     findings.extend(checks::winlogon(snapshot));
     findings.extend(checks::ifeo(snapshot, rules));
     findings.extend(checks::startup_profiles_com(snapshot));
