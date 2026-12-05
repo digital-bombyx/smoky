@@ -16,6 +16,7 @@ path = "src/main.rs"
 smoky-core.workspace = true
 smoky-collectors.workspace = true
 smoky-analysis.workspace = true
+smoky-scanner.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
 clap.workspace = true

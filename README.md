@@ -6,18 +6,21 @@
 
 **Антивирус для Windows с открытым исходным кодом**
 
-Не висит в фоне: запускаете, когда нужно проверить систему или конкретный файл. Ищет следы взлома в процессах, сети, автозапуске, задачах, службах и журналах, проверяет настройки защиты, сопоставляет находки с MITRE ATT&CK и умеет не шуметь на подписанном софте. Постоянную защиту оставляем встроенному Defender.
+Не висит в фоне: запускаете, когда нужно проверить систему или конкретный файл. Проверяет файлы сигнатурами YARA, ищет следы взлома в процессах, сети, автозапуске, задачах, службах и журналах, проверяет настройки защиты, сопоставляет находки с MITRE ATT&CK и умеет не шуметь на подписанном софте. Постоянную защиту оставляем встроенному Defender.
+
+**Русский** · [English](README.en.md)
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-e0103a?style=flat&labelColor=0a0508)
 ![Rust](https://img.shields.io/badge/Rust-stable-e0103a?style=flat&labelColor=0a0508)
 ![MITRE ATT&CK](https://img.shields.io/badge/MITRE-ATT%26CK-b0179c?style=flat&labelColor=0a0508)
+![YARA-X](https://img.shields.io/badge/YARA--X-YARA%20Forge-b0179c?style=flat&labelColor=0a0508)
 ![License](https://img.shields.io/badge/license-GPL--3.0-e0103a?style=flat&labelColor=0a0508)
 [![Claude Code](https://img.shields.io/badge/built%20with-Claude%20Code-d97757?style=flat&labelColor=0a0508)](https://claude.com/claude-code)
 
 </div>
 
 > [!NOTE]
-> **Ранняя разработка.** Сейчас есть только командная строка `smoky-cli triage` — IR-триаж системы. Сканер файлов и интерфейс — дальше по плану (см. ниже).
+> **Ранняя разработка.** Сейчас есть только командная строка `smoky-cli`: триаж системы и сканер файлов. Интерфейс — дальше по плану (см. ниже).
 
 ## 🧩 Возможности
 
@@ -60,16 +63,31 @@
 
 Результат — `scans\IR_Scan_<дата_время>\scan.json` рядом с exe. Код выхода: **0** — чисто, **1** — есть WARN, **2** — есть ALERT.
 
+### 🧪 Проверка файлов
+
+`smoky-cli scan <файлы и папки>` проверяет файлы сигнатурами [YARA-X](https://github.com/VirusTotal/yara-x):
+
+- **База** — пакет [YARA Forge](https://github.com/YARAHQ/yara-forge): `core` (≈5 тыс. правил, мало ложных срабатываний), `extended` или `full`. Скачивается командой `update-rules` в `signatures\` рядом с exe, собирается за пару секунд и кэшируется.
+- **Свои правила** — любые `.yar` в `signatures\custom\`, подхватываются автоматически.
+- **Встроенное правило EICAR** работает и без базы — удобно проверить, что сканер жив.
+- **Уровень** — по оценке правила (`score` ≥ 80 — ALERT, ниже — WARN). Валидная доверенная подпись понижает уровень на ступень: правила на хакерские утилиты и упаковщики часто срабатывают на легитимный подписанный софт.
+- **Карантин:** с `--quarantine` файлы с ALERT переносятся в `quarantine\` в изменённом виде (их нельзя случайно запустить). `smoky-cli quarantine list | restore <id> | delete <id>`.
+
+Файлы проверяются параллельно по числу ядер, больше 100 МБ пропускаются (`--max-size-mb`). Результат — `scans\File_Scan_<дата_время>\scan.json`.
+
 ## 📦 Запуск
 
 Портативную сборку собирает GitHub Actions при каждом пуше — артефакт `smoky-portable` на странице [Actions](https://github.com/digital-bombyx/smoky/actions). Установщика пока нет.
 
 ```powershell
-.\smoky-cli.exe triage
+.\smoky-cli.exe triage                         # проверить систему
+.\smoky-cli.exe update-rules                   # скачать базу YARA Forge (core)
+.\smoky-cli.exe scan C:\Users\me\Downloads      # проверить папку
+.\smoky-cli.exe scan D:\file.exe --quarantine  # и изолировать найденное
 ```
 
 > [!IMPORTANT]
-> Запускайте от имени администратора: без прав часть процессов, служб, задач и DNS-кэша не видна.
+> Триаж запускайте от имени администратора: без прав часть процессов, служб, задач, DNS-кэша и журнал безопасности не видны.
 
 ## 🛠️ Сборка из исходников
 
@@ -90,6 +108,7 @@ pwsh -File .\scripts\build-portable.ps1
 | `crates/smoky-core` | Типы: находка, отчёт, правила, снимок системы; энтропия |
 | `crates/smoky-collectors` | Сбор данных Windows: процессы, сеть, реестр, задачи, подписи, DNS |
 | `crates/smoky-analysis` | Анализ снимка: скоринг процессов, проверки закрепления, MITRE ATT&CK |
+| `crates/smoky-scanner` | Сканер файлов: YARA-X, база сигнатур, карантин |
 | `apps/smoky-cli` | Командная строка |
 
 ## 📜 Правила
@@ -108,7 +127,7 @@ pwsh -File .\scripts\build-portable.ps1
 ## 🗺️ План
 
 1. ~~Каркас и IR-триаж в CLI~~ — готово.
-2. Файловый сканер: YARA-X + YARA Forge, хэши, карантин, обновление баз.
+2. Файловый сканер: YARA-X + YARA Forge, хэши, карантин, обновление баз — **идёт**.
 3. Интерфейс на Tauri 2 + React ([палитра](docs/palette.md)).
 4. «Проверить в smoky» в контекстном меню проводника, установщик и портативная версия.
 
@@ -116,6 +135,8 @@ pwsh -File .\scripts\build-portable.ps1
 
 - **[MITRE ATT&CK](https://attack.mitre.org/)** — классификация техник, к которым привязаны находки.
 - **[LOLBAS](https://lolbas-project.github.io/)** — список системных программ, которыми злоупотребляют атакующие.
+- **[YARA-X](https://github.com/VirusTotal/yara-x)** (VirusTotal, BSD-3-Clause) — движок сигнатур сканера.
+- **[YARA Forge](https://github.com/YARAHQ/yara-forge)** (YARAHQ) — отобранные пакеты правил YARA; скачиваются командой `update-rules` и не входят в репозиторий, у каждого правила своя лицензия автора.
 - Крейты **[sysinfo](https://github.com/GuillaumeGomez/sysinfo)**, **[netstat2](https://github.com/ohadravid/netstat2-rs)**, **[winreg](https://github.com/gentoo90/winreg-rs)**, **[wmi](https://github.com/ohadravid/wmi-rs)** и **[windows-rs](https://github.com/microsoft/windows-rs)** — сбор данных Windows.
 
 ## ⚖️ Лицензия

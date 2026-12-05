@@ -1,0 +1,31 @@
+[package]
+name = "smoky-scanner"
+description = "Файловый сканер smoky: сигнатуры YARA-X, хэши, карантин"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+smoky-core.workspace = true
+smoky-analysis.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+sha2.workspace = true
+hex.workspace = true
+thiserror.workspace = true
+yara-x.workspace = true
+walkdir.workspace = true
+zip.workspace = true
+uuid.workspace = true
+
+# TLS: на Windows — системный SChannel с хранилищем сертификатов и
+# системным прокси (без сборки C-библиотек), на остальных ОС — rustls
+[target.'cfg(windows)'.dependencies]
+ureq = { workspace = true, features = ["native-tls-no-default", "gzip", "win-system-proxy"] }
+
+[target.'cfg(not(windows))'.dependencies]
+ureq = { workspace = true, features = ["rustls", "platform-verifier", "gzip"] }
