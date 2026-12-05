@@ -1,0 +1,15 @@
+/target
+**/*.rs.bk
+node_modules/
+/dist
+/portable
+
+# Результаты сканов и локальные данные
+/scans/
+IR_Scan_*/
+baseline.json
+
+# Локальные файлы разработки
+.claude/
+CLAUDE.md
+desktop.ini
