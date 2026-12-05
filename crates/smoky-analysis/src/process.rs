@@ -1,0 +1,719 @@
+//! Корреляционный анализ процессов. Порт `Invoke-IRProcessCorrelation`
+//! и `Test-SuspiciousProcessContext` из IRScout.
+//!
+//! Логика подавления ложных срабатываний сохранена:
+//! - балл группы процессов = максимум по экземплярам, а не сумма;
+//! - подписанный процесс без сильных индикаторов понижается до INFO;
+//! - процессы с баллом 1–3 без сильных индикаторов сворачиваются в одну
+//!   INFO-запись «Minor heuristic hits».
+
+use crate::FileInspector;
+use serde::Serialize;
+use smoky_core::entropy::is_high_entropy_cmdline;
+use smoky_core::snapshot::{Connection, ProcessInfo, SystemSnapshot, TcpState};
+use smoky_core::{Finding, Rules, Severity};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+pub const CATEGORY: &str = "Process Analysis";
+
+/// Балл и причины для одного экземпляра процесса.
+#[derive(Debug, Default)]
+pub struct ContextScore {
+    pub score: u32,
+    pub reasons: Vec<String>,
+}
+
+fn starts_with_ci(s: &str, prefix: &str) -> bool {
+    !prefix.is_empty()
+        && s.len() >= prefix.len()
+        && s.is_char_boundary(prefix.len())
+        && s[..prefix.len()].eq_ignore_ascii_case(prefix)
+}
+
+/// Скоринг контекста одного процесса: путь, родитель, командная строка.
+pub fn score_context(
+    p: &ProcessInfo,
+    parent: Option<&ProcessInfo>,
+    snapshot: &SystemSnapshot,
+    rules: &Rules,
+) -> ContextScore {
+    let mut c = ContextScore::default();
+
+    if let Some(exe) = p.exe.as_deref() {
+        if let Some(root) = snapshot
+            .env
+            .temp_roots
+            .iter()
+            .find(|r| starts_with_ci(exe, r))
+        {
+            c.score += 3;
+            c.reasons
+                .push(format!("Running from temp/public path: {root}"));
+        }
+    }
+
+    // conhost.exe всегда порождается консольными приложениями — не улика
+    if let Some(parent) = parent {
+        if !p.name.eq_ignore_ascii_case("conhost.exe")
+            && rules
+                .processes
+                .risky_parents
+                .contains(&parent.name.to_lowercase())
+        {
+            c.score += 2;
+            c.reasons.push(format!("Risky parent: {}", parent.name));
+        }
+    }
+
+    if !p.cmdline.is_empty() {
+        if is_high_entropy_cmdline(&p.cmdline, p.exe.as_deref()) {
+            c.score += 3;
+            c.reasons
+                .push("High entropy in command-line arguments — possible obfuscation".into());
+        }
+        for rule in &rules.processes.suspicious_args {
+            if rule.pattern.is_match(&p.cmdline) {
+                c.score += rule.points;
+                c.reasons.push(rule.reason.clone());
+            }
+        }
+    }
+    c
+}
+
+/// Цепочка родителей: `name(pid) ← parent(pid) ← …` (до `depth` звеньев).
+pub fn process_chain(pid: u32, by_pid: &HashMap<u32, &ProcessInfo>, depth: usize) -> String {
+    let mut chain = Vec::new();
+    let mut current = pid;
+    for _ in 0..depth {
+        let Some(p) = by_pid.get(&current) else { break };
+        chain.push(format!("{}({})", p.name, current));
+        match p.ppid {
+            Some(pp) if pp != 0 && pp != pid => current = pp,
+            _ => break,
+        }
+    }
+    chain.join(" ← ")
+}
+
+/// Условия для правил MITRE (имена — как в `rules/default.toml`).
+#[derive(Debug, Default, Clone)]
+pub struct MitreContext {
+    pub is_powershell: bool,
+    pub is_cmd: bool,
+    pub has_suspicious_args: bool,
+    pub has_external_conn: bool,
+    pub has_autorun: bool,
+    pub has_cred_access: bool,
+    pub has_new_task: bool,
+    pub has_susp_service: bool,
+    pub has_proxy_exec: bool,
+    pub has_injection_api: bool,
+    pub has_sec_disabled: bool,
+    pub has_high_entropy: bool,
+    pub is_masquerading: bool,
+    pub is_unsigned: bool,
+    pub is_lolbin: bool,
+    pub is_tunnel_tool: bool,
+}
+
+impl MitreContext {
+    pub fn get(&self, cond: &str) -> bool {
+        match cond {
+            "is_powershell" => self.is_powershell,
+            "is_cmd" => self.is_cmd,
+            "has_suspicious_args" => self.has_suspicious_args,
+            "has_external_conn" => self.has_external_conn,
+            "has_autorun" => self.has_autorun,
+            "has_cred_access" => self.has_cred_access,
+            "has_new_task" => self.has_new_task,
+            "has_susp_service" => self.has_susp_service,
+            "has_proxy_exec" => self.has_proxy_exec,
+            "has_injection_api" => self.has_injection_api,
+            "has_sec_disabled" => self.has_sec_disabled,
+            "has_high_entropy" => self.has_high_entropy,
+            "is_masquerading" => self.is_masquerading,
+            "is_unsigned" => self.is_unsigned,
+            "is_lolbin" => self.is_lolbin,
+            "is_tunnel_tool" => self.is_tunnel_tool,
+            // Неизвестные условия отсекает Rules::parse
+            _ => false,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct ParentRef {
+    name: String,
+    pid: u32,
+}
+
+#[derive(Debug, Serialize)]
+struct RemoteRef {
+    remote_addr: String,
+    remote_port: u16,
+}
+
+#[derive(Debug, Serialize)]
+struct ProcessFindingData {
+    process_name: String,
+    instances: usize,
+    pids: Vec<u32>,
+    executable_paths: Vec<String>,
+    owners: Vec<String>,
+    command_lines: Vec<String>,
+    process_chain: String,
+    parent_processes: Vec<ParentRef>,
+    signature: Option<smoky_core::snapshot::SignatureInfo>,
+    sha256: Option<String>,
+    suspicious_reasons: Vec<String>,
+    external_connections: Vec<RemoteRef>,
+    listening_ports: Vec<u16>,
+    risk_score: u32,
+}
+
+#[derive(Debug, Serialize)]
+struct MinorHit {
+    process_name: String,
+    score: u32,
+    reasons: Vec<String>,
+    mitre: Vec<String>,
+}
+
+fn dedup(items: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    items
+        .into_iter()
+        .filter(|s| seen.insert(s.clone()))
+        .collect()
+}
+
+/// Корреляционный анализ всех процессов снимка.
+pub fn correlate(
+    snapshot: &SystemSnapshot,
+    rules: &Rules,
+    files: &dyn FileInspector,
+) -> Vec<Finding> {
+    let pr = &rules.processes;
+    let by_pid: HashMap<u32, &ProcessInfo> =
+        snapshot.processes.iter().map(|p| (p.pid, p)).collect();
+
+    // Сеть: PID → внешние соединения; PID → прослушиваемые подозрительные порты
+    let mut external_by_pid: HashMap<u32, Vec<&Connection>> = HashMap::new();
+    let mut susp_listen_by_pid: HashMap<u32, Vec<u16>> = HashMap::new();
+    for c in &snapshot.connections {
+        match c.state {
+            TcpState::Established if rules.is_external_ip(&c.remote_addr) => {
+                external_by_pid.entry(c.pid).or_default().push(c)
+            }
+            TcpState::Listen if rules.network.suspicious_ports.contains(&c.local_port) => {
+                susp_listen_by_pid
+                    .entry(c.pid)
+                    .or_default()
+                    .push(c.local_port)
+            }
+            _ => {}
+        }
+    }
+
+    let autorun_names: HashSet<String> = snapshot
+        .autoruns
+        .iter()
+        .map(|a| a.name.to_lowercase())
+        .collect();
+
+    // Whitelist задач применяем и здесь, чтобы свои задачи не давали
+    // процессам баллы по правилу T1053.005
+    let tasks: Vec<_> = snapshot
+        .tasks
+        .iter()
+        .filter(|t| {
+            !rules
+                .persistence
+                .task_whitelist
+                .iter()
+                .any(|re| re.is_match(&t.name))
+        })
+        .collect();
+
+    let susp_services: Vec<_> = snapshot
+        .services
+        .iter()
+        .filter(|s| is_suspicious_service(s))
+        .collect();
+
+    let system_root_prefix = format!("{}\\", snapshot.env.system_root);
+    let windows_apps = format!("{}\\WindowsApps\\", snapshot.env.program_files);
+
+    // Процессы для анализа: без себя, без системного шума из %SystemRoot%
+    // и без пользовательского whitelist. Системное имя исключает процесс
+    // ТОЛЬКО при запуске из %SystemRoot% (или без пути — ядро/защищённые):
+    // иначе fake-svchost из Temp не дошёл бы до проверки на маскарад.
+    let mut groups: BTreeMap<String, Vec<&ProcessInfo>> = BTreeMap::new();
+    for p in &snapshot.processes {
+        if p.pid == snapshot.self_pid || Some(p.pid) == snapshot.parent_pid {
+            continue;
+        }
+        let base = p.base_name();
+        let in_windows = p
+            .exe
+            .as_deref()
+            .is_none_or(|e| starts_with_ci(e, &system_root_prefix));
+        if (pr.system.contains(&base) && in_windows) || pr.user_whitelist.contains(&base) {
+            continue;
+        }
+        groups.entry(p.name.clone()).or_default().push(p);
+    }
+
+    let mut findings = Vec::new();
+    let mut minor_hits = Vec::new();
+
+    for (name, instances) in groups {
+        let base = instances[0].base_name();
+        let name_lower = name.to_lowercase();
+        let pids: Vec<u32> = instances.iter().map(|p| p.pid).collect();
+        let cmdlines: Vec<&str> = instances
+            .iter()
+            .map(|p| p.cmdline.as_str())
+            .filter(|c| !c.is_empty())
+            .collect();
+        let paths: Vec<String> = dedup(instances.iter().filter_map(|p| p.exe.clone()).collect());
+        let owners: Vec<String> = dedup(instances.iter().filter_map(|p| p.owner.clone()).collect());
+        let any_cmd = |re: &regex::Regex| cmdlines.iter().any(|c| re.is_match(c));
+
+        // Максимум по экземплярам, а не сумма
+        let mut score = 0;
+        let mut reasons = Vec::new();
+        for inst in &instances {
+            let parent = inst.ppid.and_then(|pp| by_pid.get(&pp).copied());
+            let ctx = score_context(inst, parent, snapshot, rules);
+            score = score.max(ctx.score);
+            reasons.extend(ctx.reasons);
+        }
+
+        let sig = paths.first().map(|p| files.signature(p));
+        let is_untrusted = sig.as_ref().is_some_and(|s| !s.trusted);
+
+        // MSIX-приложения из WindowsApps подписаны на уровне пакета:
+        // WinVerifyTrust их не видит, но каталог защищён ACL TrustedInstaller
+        let is_store_app = paths
+            .first()
+            .is_some_and(|p| starts_with_ci(p, &windows_apps));
+
+        // Маскарад: системное имя не из System32/SysWOW64.
+        // notepad/calc в Win11 живут в WindowsApps — это не маскарад.
+        let mut is_masquerade = false;
+        if let Some(path) = paths.first() {
+            if !is_store_app && pr.system_sounding.contains(&base) && !is_system_location(path) {
+                is_masquerade = true;
+                score += 5;
+                reasons.push(format!(
+                    "Masquerading as system process: {name} from {path}"
+                ));
+            }
+        }
+
+        let linked_ports: Vec<u16> = dedup_u16(
+            pids.iter()
+                .filter_map(|p| susp_listen_by_pid.get(p))
+                .flatten()
+                .copied()
+                .collect(),
+        );
+        let linked_external: Vec<&Connection> = pids
+            .iter()
+            .filter_map(|p| external_by_pid.get(p))
+            .flatten()
+            .copied()
+            .collect();
+
+        let is_known_bad = pr.known_bad.contains(&base);
+        if is_known_bad {
+            score += 6;
+            reasons.push(format!("Known-bad process name: {name}"));
+        }
+
+        let is_tunnel_tool = pr.tunneling.contains(&base);
+        if is_tunnel_tool {
+            score += 4;
+            reasons.push(format!("Tunneling/proxy tool: {name}"));
+        }
+
+        if !linked_ports.is_empty() {
+            score += 2;
+            let list: Vec<String> = linked_ports.iter().map(|p| p.to_string()).collect();
+            reasons.push(format!(
+                "Listening on suspicious port(s): {}",
+                list.join(", ")
+            ));
+        }
+
+        let pt = &rules.patterns;
+        let has_injection_api = any_cmd(&pt.injection_api);
+        let has_cred_access = any_cmd(&pt.cred_access);
+        let has_sec_disabled = any_cmd(&pt.security_disabling);
+        let is_lolbin = pr.lolbins.contains(&name_lower);
+        let has_proxy_exec = is_lolbin && any_cmd(&pt.proxy_exec_target);
+        let has_new_task = tasks.iter().any(|t| contains_ci(&t.actions, &name));
+        let has_susp_service = susp_services
+            .iter()
+            .any(|s| contains_ci(&s.path_name, &name));
+        let has_high_entropy = instances
+            .iter()
+            .any(|p| is_high_entropy_cmdline(&p.cmdline, p.exe.as_deref()));
+
+        let ctx = MitreContext {
+            is_powershell: name_lower.contains("powershell") || name_lower.contains("pwsh"),
+            is_cmd: name_lower == "cmd.exe",
+            has_suspicious_args: any_cmd(&pt.powershell_suspicious),
+            has_external_conn: !linked_external.is_empty(),
+            has_autorun: autorun_names.contains(&name_lower),
+            has_cred_access,
+            has_new_task,
+            has_susp_service,
+            has_proxy_exec,
+            has_injection_api,
+            has_sec_disabled,
+            has_high_entropy,
+            is_masquerading: is_masquerade,
+            is_unsigned: is_untrusted,
+            is_lolbin,
+            is_tunnel_tool,
+        };
+
+        let mut mitre_hits = Vec::new();
+        for rule in &rules.mitre {
+            if rule.when.iter().all(|c| ctx.get(c)) {
+                score += rule.weight;
+                mitre_hits.push(rule.id.clone());
+            }
+        }
+
+        // Сильные индикаторы не объясняются легитимным софтом
+        // и не подавляются наличием подписи
+        let has_strong = is_known_bad
+            || is_masquerade
+            || is_tunnel_tool
+            || has_cred_access
+            || has_injection_api
+            || has_sec_disabled
+            || any_cmd(&pt.strong_cmdline);
+
+        if score == 0 {
+            continue;
+        }
+
+        let (mut risk, mut severity) = match score {
+            8.. => ("HIGH".to_string(), Severity::Alert),
+            4..=7 => ("MEDIUM".to_string(), Severity::Warn),
+            _ => ("LOW".to_string(), Severity::Info),
+        };
+
+        let sig_trusted = sig.as_ref().is_some_and(|s| s.trusted);
+        if (sig_trusted || is_store_app) && !has_strong && severity != Severity::Info {
+            severity = Severity::Info;
+            risk = format!("{risk}→INFO (signed)");
+            let why = if sig_trusted {
+                let signer = sig.as_ref().map(|s| s.signer.as_str()).unwrap_or_default();
+                format!("valid Authenticode signature ({signer})")
+            } else {
+                "Microsoft Store app (WindowsApps, package-signed)".to_string()
+            };
+            reasons.push(format!("Severity downgraded: {why}, no strong indicators"));
+        }
+
+        let reasons = dedup(reasons);
+
+        if score < 4 && !has_strong {
+            minor_hits.push(MinorHit {
+                process_name: name,
+                score,
+                reasons,
+                mitre: mitre_hits,
+            });
+            continue;
+        }
+
+        let parent_processes = {
+            let mut seen = HashSet::new();
+            pids.iter()
+                .filter_map(|pid| by_pid.get(pid).and_then(|p| p.ppid))
+                .filter_map(|pp| by_pid.get(&pp))
+                .filter(|p| seen.insert(p.pid))
+                .map(|p| ParentRef {
+                    name: p.name.clone(),
+                    pid: p.pid,
+                })
+                .collect()
+        };
+
+        let external_connections = {
+            let mut seen = HashSet::new();
+            linked_external
+                .iter()
+                .filter(|c| seen.insert((c.remote_addr.clone(), c.remote_port)))
+                .map(|c| RemoteRef {
+                    remote_addr: c.remote_addr.clone(),
+                    remote_port: c.remote_port,
+                })
+                .collect()
+        };
+
+        let data = ProcessFindingData {
+            process_name: name.clone(),
+            instances: instances.len(),
+            pids: pids.clone(),
+            executable_paths: paths.clone(),
+            owners,
+            command_lines: cmdlines.iter().take(5).map(|s| s.to_string()).collect(),
+            process_chain: process_chain(pids[0], &by_pid, 6),
+            parent_processes,
+            signature: sig,
+            sha256: paths.first().and_then(|p| files.sha256(p)),
+            suspicious_reasons: reasons,
+            external_connections,
+            listening_ports: linked_ports,
+            risk_score: score,
+        };
+
+        findings.push(
+            Finding::new(
+                CATEGORY,
+                severity,
+                format!("{name} — suspicious activity detected (Risk: {risk}, Score: {score})"),
+            )
+            .with_mitre(mitre_hits)
+            .with_data(data),
+        );
+    }
+
+    if !minor_hits.is_empty() {
+        findings.push(
+            Finding::new(
+                CATEGORY,
+                Severity::Info,
+                format!(
+                    "Minor heuristic hits on {} process(es) — likely benign, review only if other alerts correlate",
+                    minor_hits.len()
+                ),
+            )
+            .with_data(minor_hits),
+        );
+    }
+
+    findings
+}
+
+fn dedup_u16(mut v: Vec<u16>) -> Vec<u16> {
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+fn contains_ci(haystack: &str, needle: &str) -> bool {
+    haystack.to_lowercase().contains(&needle.to_lowercase())
+}
+
+/// Системный путь для проверки маскарада: System32, SysWOW64 или explorer.exe.
+fn is_system_location(path: &str) -> bool {
+    let p = path.to_lowercase();
+    p.contains(r"c:\windows\system32")
+        || p.contains(r"c:\windows\syswow64")
+        || p.contains(r"c:\windows\explorer.exe")
+}
+
+/// Подозрительная служба: бинарник не из System32/SysWOW64 и запускается
+/// не от встроенной учётной записи (как `Get-IRServices` в IRScout).
+pub fn is_suspicious_service(s: &smoky_core::snapshot::ServiceInfo) -> bool {
+    let path = s.path_name.trim_start_matches('"').to_lowercase();
+    !s.path_name.is_empty()
+        && !(path.starts_with(r"c:\windows\system32\") || path.starts_with(r"c:\windows\syswow64\"))
+        && ![
+            "localsystem",
+            r"nt authority\localservice",
+            r"nt authority\networkservice",
+        ]
+        .contains(&s.start_name.to_lowercase().as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smoky_core::snapshot::{EnvPaths, SignatureInfo};
+
+    struct FakeFiles {
+        trusted: HashSet<String>,
+    }
+
+    impl FileInspector for FakeFiles {
+        fn signature(&self, path: &str) -> SignatureInfo {
+            let trusted = self.trusted.contains(path);
+            SignatureInfo {
+                status: if trusted { "Valid" } else { "NotSigned" }.into(),
+                signer: if trusted {
+                    "CN=Test Vendor".into()
+                } else {
+                    String::new()
+                },
+                trusted,
+            }
+        }
+        fn sha256(&self, _path: &str) -> Option<String> {
+            Some("00".repeat(32))
+        }
+    }
+
+    fn files(trusted: &[&str]) -> FakeFiles {
+        FakeFiles {
+            trusted: trusted.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    fn snap(processes: Vec<ProcessInfo>) -> SystemSnapshot {
+        SystemSnapshot {
+            self_pid: 1,
+            parent_pid: None,
+            env: EnvPaths {
+                system_root: r"C:\Windows".into(),
+                program_files: r"C:\Program Files".into(),
+                temp_roots: vec![
+                    r"C:\Users\u\AppData\Local\Temp".into(),
+                    r"C:\Users\u\AppData\Roaming".into(),
+                ],
+            },
+            processes,
+            ..Default::default()
+        }
+    }
+
+    fn proc(pid: u32, ppid: u32, name: &str, exe: &str, cmd: &str) -> ProcessInfo {
+        ProcessInfo {
+            pid,
+            ppid: Some(ppid),
+            name: name.into(),
+            exe: Some(exe.into()),
+            cmdline: cmd.into(),
+            owner: Some("u".into()),
+        }
+    }
+
+    #[test]
+    fn system_process_from_windows_is_skipped() {
+        let s = snap(vec![proc(
+            10,
+            4,
+            "svchost.exe",
+            r"C:\Windows\System32\svchost.exe",
+            "svchost.exe -k netsvcs",
+        )]);
+        assert!(correlate(&s, &Rules::builtin(), &files(&[])).is_empty());
+    }
+
+    #[test]
+    fn fake_svchost_from_temp_is_alert() {
+        let path = r"C:\Users\u\AppData\Local\Temp\svchost.exe";
+        let s = snap(vec![proc(10, 4, "svchost.exe", path, path)]);
+        let f = correlate(&s, &Rules::builtin(), &files(&[]));
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].severity, Severity::Alert);
+        assert!(f[0].mitre.contains(&"T1036".to_string()));
+    }
+
+    #[test]
+    fn encoded_powershell_is_alert_even_if_signed() {
+        let exe = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+        let s = snap(vec![
+            proc(
+                20,
+                21,
+                "powershell.exe",
+                exe,
+                "powershell.exe -NoP -W Hidden -enc SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoA",
+            ),
+            proc(
+                21,
+                4,
+                "winword.exe",
+                r"C:\Program Files\Office\winword.exe",
+                "winword.exe",
+            ),
+        ]);
+        let f = correlate(&s, &Rules::builtin(), &files(&[exe]));
+        let ps = f
+            .iter()
+            .find(|f| f.message.starts_with("powershell.exe"))
+            .unwrap();
+        assert_eq!(ps.severity, Severity::Alert);
+        assert!(ps.mitre.contains(&"T1059.001".to_string()));
+    }
+
+    #[test]
+    fn signed_app_without_strong_indicators_downgraded() {
+        // Подписанная программа из AppData с внешним соединением: 3 + 3 (T1071) = 6 → WARN → INFO (signed)
+        let exe = r"C:\Users\u\AppData\Roaming\App\app.exe";
+        let mut s = snap(vec![proc(30, 4, "app.exe", exe, "app.exe")]);
+        s.connections.push(Connection {
+            pid: 30,
+            local_addr: "192.168.1.2".into(),
+            local_port: 50000,
+            remote_addr: "93.184.216.34".into(),
+            remote_port: 443,
+            state: TcpState::Established,
+        });
+        let f = correlate(&s, &Rules::builtin(), &files(&[exe]));
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].severity, Severity::Info);
+        assert!(f[0].message.contains("→INFO (signed)"));
+    }
+
+    #[test]
+    fn minor_hits_are_aggregated() {
+        // cmd.exe: только T1059.003 (+2) — свёртывается в Minor hits
+        let s = snap(vec![
+            proc(
+                40,
+                4,
+                "cmd.exe",
+                r"C:\Windows\System32\cmd.exe",
+                "cmd.exe /c dir",
+            ),
+            proc(
+                41,
+                4,
+                "cmd.exe",
+                r"C:\Windows\System32\cmd.exe",
+                "cmd.exe /c echo",
+            ),
+        ]);
+        let f = correlate(&s, &Rules::builtin(), &files(&[]));
+        assert_eq!(f.len(), 1);
+        assert!(f[0]
+            .message
+            .starts_with("Minor heuristic hits on 1 process"));
+    }
+
+    #[test]
+    fn tunnel_tool_is_not_suppressed_by_signature() {
+        let exe = r"C:\Tools\xray\xray.exe";
+        let s = snap(vec![proc(
+            50,
+            4,
+            "xray.exe",
+            exe,
+            "xray.exe run -c config.json",
+        )]);
+        let f = correlate(&s, &Rules::builtin(), &files(&[exe]));
+        assert_eq!(f.len(), 1);
+        // 4 (tunnel) + 3 (T1090) = 7 → WARN; подписью не понижается
+        assert_eq!(f[0].severity, Severity::Warn);
+        assert!(f[0].mitre.contains(&"T1090".to_string()));
+    }
+
+    #[test]
+    fn process_chain_walks_parents_and_stops_on_loop() {
+        let a = proc(2, 3, "a.exe", "a", "");
+        let b = proc(3, 2, "b.exe", "b", "");
+        let map: HashMap<u32, &ProcessInfo> = [(2, &a), (3, &b)].into_iter().collect();
+        assert_eq!(process_chain(2, &map, 6), "a.exe(2) ← b.exe(3)");
+    }
+}

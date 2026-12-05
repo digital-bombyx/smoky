@@ -1,0 +1,21 @@
+[package]
+name = "smoky-collectors"
+description = "Сбор данных о системе Windows для smoky"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+smoky-core.workspace = true
+smoky-analysis.workspace = true
+sha2.workspace = true
+hex.workspace = true
+sysinfo.workspace = true
+netstat2.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winreg.workspace = true
+windows.workspace = true
