@@ -12,7 +12,7 @@ if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
 New-Item -ItemType Directory -Path $dist | Out-Null
 
 Copy-Item target\release\smoky-cli.exe $dist
-Copy-Item README.md, README.en.md, LICENSE, NOTICE $dist
+Copy-Item README.md, README.ru.md, LICENSE, NOTICE $dist
 # Пример правил: переименуйте в rules.toml, чтобы smoky взял его вместо встроенных
 Copy-Item rules\default.toml (Join-Path $dist 'rules.example.toml')
 # Метка портативного режима: данные и результаты хранятся рядом с exe
