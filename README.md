@@ -119,12 +119,6 @@ pwsh -File .\scripts\build-portable.ps1
 - **[LOLBAS](https://lolbas-project.github.io/)** — список системных программ, которыми злоупотребляют атакующие.
 - Крейты **[sysinfo](https://github.com/GuillaumeGomez/sysinfo)**, **[netstat2](https://github.com/ohadravid/netstat2-rs)**, **[winreg](https://github.com/gentoo90/winreg-rs)**, **[wmi](https://github.com/ohadravid/wmi-rs)** и **[windows-rs](https://github.com/microsoft/windows-rs)** — сбор данных Windows.
 
-## 🤝 Сделано вместе с Claude
-
-<img src="docs/claude-code.png" width="72" align="right" alt="Claude Code" />
-
-Код, проверки и разбор ложных срабатываний на живой системе я делаю в паре с [Claude](https://claude.com/claude-code) (Anthropic): от переноса эвристик IRScout на Rust до сбора данных через WinAPI. Спасибо, Claude, за помощь в проекте.
-
 ## ⚖️ Лицензия
 
 [GPL-3.0](LICENSE) с дополнительными условиями по пункту 7 ([NOTICE](NOTICE)):
