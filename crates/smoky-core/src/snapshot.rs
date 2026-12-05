@@ -2,6 +2,7 @@
 //! (`smoky-collectors`) и разбирает анализ (`smoky-analysis`).
 //! Только данные, без логики — так анализ тестируется на любой ОС.
 
+use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 
 /// Процесс. Имя — как в Win32_Process.Name, с расширением (`svchost.exe`).
@@ -52,13 +53,87 @@ pub struct AutorunEntry {
     pub value: String,
 }
 
-/// Задача планировщика (не из \Microsoft\Windows\).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Включённая задача планировщика (не из \Microsoft\Windows\).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ScheduledTask {
     pub name: String,
+    /// Папка задачи, например `\` или `\Mozilla\`
     pub path: String,
+    /// Исполняемые файлы действий Exec через `; ` (как Actions.Execute)
     pub actions: String,
+    /// Аргументы действий через `; `
+    pub arguments: String,
+    /// Типы триггеров через `; `
     pub triggers: String,
+}
+
+/// Запись DNS-кэша (только успешные ответы с TTL > 0).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DnsEntry {
+    /// Ключ кэша — запрошенное имя
+    pub entry: String,
+    /// Имя записи (может отличаться при CNAME)
+    pub name: String,
+    pub data: String,
+    pub ttl: u32,
+}
+
+/// Файл Prefetch: какой exe и когда запускался.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PrefetchEntry {
+    pub name: String,
+    pub exe_name: String,
+    pub last_write: DateTime<Local>,
+    pub size_bytes: u64,
+}
+
+/// Winlogon Shell / Userinit.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WinlogonInfo {
+    pub shell: String,
+    pub userinit: String,
+}
+
+/// IFEO: отладчик, назначенный программе.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IfeoEntry {
+    pub target: String,
+    pub debugger: String,
+}
+
+/// Файл в папке автозагрузки.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StartupItem {
+    pub folder: String,
+    pub name: String,
+    /// Расширение в нижнем регистре с точкой: `.lnk`
+    pub extension: String,
+    pub last_write: Option<DateTime<Local>>,
+}
+
+/// Файл профиля PowerShell.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PsProfile {
+    pub path: String,
+    pub size_bytes: u64,
+    pub last_write: Option<DateTime<Local>>,
+}
+
+/// COM-объект, зарегистрированный для пользователя (HKCU\Software\Classes\CLSID).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ComEntry {
+    pub clsid: String,
+    pub dll: String,
+}
+
+/// Расширенные точки закрепления (аналог `Get-IRExtendedPersistence`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ExtendedPersistence {
+    pub winlogon: Option<WinlogonInfo>,
+    pub ifeo: Vec<IfeoEntry>,
+    pub startup: Vec<StartupItem>,
+    pub ps_profiles: Vec<PsProfile>,
+    pub com: Vec<ComEntry>,
 }
 
 /// Служба Windows.
@@ -105,6 +180,8 @@ pub struct EnvPaths {
 /// Всё, что собрали коллекторы за один проход.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SystemSnapshot {
+    /// Время сбора: от него считаются окна вроде «за последние 24 ч»
+    pub collected_at: Option<DateTime<Local>>,
     pub self_pid: u32,
     pub parent_pid: Option<u32>,
     pub env: EnvPaths,
@@ -113,6 +190,11 @@ pub struct SystemSnapshot {
     pub autoruns: Vec<AutorunEntry>,
     pub tasks: Vec<ScheduledTask>,
     pub services: Vec<ServiceInfo>,
+    pub dns: Vec<DnsEntry>,
+    pub prefetch: Vec<PrefetchEntry>,
+    /// Имена именованных каналов (без `\\.\pipe\`)
+    pub pipes: Vec<String>,
+    pub persistence: ExtendedPersistence,
 }
 
 #[cfg(test)]

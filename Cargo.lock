@@ -751,6 +751,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 name = "smoky-analysis"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "regex",
  "serde",
  "serde_json",
@@ -773,8 +774,10 @@ dependencies = [
 name = "smoky-collectors"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "hex",
  "netstat2",
+ "regex",
  "sha2",
  "smoky-analysis",
  "smoky-core",

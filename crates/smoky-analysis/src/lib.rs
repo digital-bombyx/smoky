@@ -4,6 +4,7 @@
 //! системе, кроме проверки подписи и хэша файла, которые приходят
 //! снаружи через [`FileInspector`]. Поэтому тесты идут на любой ОС.
 
+pub mod checks;
 pub mod process;
 
 use smoky_core::snapshot::{SignatureInfo, SystemSnapshot};
@@ -23,5 +24,12 @@ pub fn analyze(
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
     findings.extend(process::correlate(snapshot, rules, files));
+    findings.extend(checks::dns(snapshot, rules));
+    findings.extend(checks::pipes(snapshot, rules));
+    findings.extend(checks::prefetch(snapshot, rules));
+    findings.extend(checks::tasks_services_autoruns(snapshot, rules));
+    findings.extend(checks::winlogon(snapshot));
+    findings.extend(checks::ifeo(snapshot, rules));
+    findings.extend(checks::startup_profiles_com(snapshot));
     findings
 }

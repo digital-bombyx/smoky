@@ -1,10 +1,18 @@
-//! Точки закрепления: Run/RunOnce (аналог `Get-IRAutoruns`) и службы.
+//! Точки закрепления: Run/RunOnce (аналог `Get-IRAutoruns`), службы и
+//! расширенный автозапуск (аналог `Get-IRExtendedPersistence`): Winlogon,
+//! IFEO, папки автозагрузки, профили PowerShell, COM в HKCU.
+//! BITS-задания пока не собираются: им нужен COM (IBackgroundCopyManager).
 //!
 //! Службы читаются из реестра (`HKLM\SYSTEM\CurrentControlSet\Services`),
 //! без WMI: это быстрее и не требует COM. Состояние (Running/Stopped)
 //! реестр не хранит — оно появится, когда понадобится анализу.
 
-use smoky_core::snapshot::{AutorunEntry, ServiceInfo};
+use chrono::{DateTime, Local};
+use smoky_core::snapshot::{
+    AutorunEntry, ComEntry, ExtendedPersistence, IfeoEntry, PsProfile, ServiceInfo, StartupItem,
+    WinlogonInfo,
+};
+use std::path::Path;
 
 #[cfg(windows)]
 mod imp {
@@ -75,6 +83,48 @@ mod imp {
         }
         out
     }
+
+    pub fn winlogon() -> Option<WinlogonInfo> {
+        let k = open(r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon")?;
+        Some(WinlogonInfo {
+            shell: k.get_value("Shell").unwrap_or_default(),
+            userinit: k.get_value("Userinit").unwrap_or_default(),
+        })
+    }
+
+    pub fn ifeo() -> Vec<IfeoEntry> {
+        let Some(root) =
+            open(r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options")
+        else {
+            return Vec::new();
+        };
+        root.enum_keys()
+            .flatten()
+            .filter_map(|target| {
+                let k = root.open_subkey_with_flags(&target, KEY_READ).ok()?;
+                let debugger: String = k.get_value("Debugger").ok()?;
+                Some(IfeoEntry { target, debugger })
+            })
+            .collect()
+    }
+
+    /// Первые 500 CLSID в HKCU с InprocServer32.
+    pub fn com() -> Vec<ComEntry> {
+        let Some(root) = open(r"HKCU\Software\Classes\CLSID") else {
+            return Vec::new();
+        };
+        root.enum_keys()
+            .flatten()
+            .take(500)
+            .filter_map(|clsid| {
+                let k = root
+                    .open_subkey_with_flags(format!(r"{clsid}\InprocServer32"), KEY_READ)
+                    .ok()?;
+                let dll: String = k.get_value("").ok()?;
+                (!dll.is_empty()).then_some(ComEntry { clsid, dll })
+            })
+            .collect()
+    }
 }
 
 #[cfg(not(windows))]
@@ -84,6 +134,15 @@ mod imp {
         Vec::new()
     }
     pub fn services() -> Vec<ServiceInfo> {
+        Vec::new()
+    }
+    pub fn winlogon() -> Option<WinlogonInfo> {
+        None
+    }
+    pub fn ifeo() -> Vec<IfeoEntry> {
+        Vec::new()
+    }
+    pub fn com() -> Vec<ComEntry> {
         Vec::new()
     }
 }
@@ -96,4 +155,98 @@ pub fn run_keys(keys: &[String]) -> Vec<AutorunEntry> {
 /// Win32-службы из реестра.
 pub fn services() -> Vec<ServiceInfo> {
     imp::services()
+}
+
+fn modified(meta: &std::fs::Metadata) -> Option<DateTime<Local>> {
+    meta.modified().ok().map(DateTime::<Local>::from)
+}
+
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+/// Файлы в папках автозагрузки пользователя и всех пользователей.
+pub fn startup_items() -> Vec<StartupItem> {
+    let mut dirs = Vec::new();
+    if let Some(appdata) = env("APPDATA") {
+        dirs.push(format!(
+            r"{appdata}\Microsoft\Windows\Start Menu\Programs\Startup"
+        ));
+    }
+    if let Some(pd) = env("ProgramData") {
+        dirs.push(format!(
+            r"{pd}\Microsoft\Windows\Start Menu\Programs\Startup"
+        ));
+    }
+    let mut out = Vec::new();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let Ok(meta) = e.metadata() else { continue };
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !meta.is_file() || name.eq_ignore_ascii_case("desktop.ini") {
+                continue;
+            }
+            let extension = Path::new(&name)
+                .extension()
+                .map(|x| format!(".{}", x.to_string_lossy().to_lowercase()))
+                .unwrap_or_default();
+            out.push(StartupItem {
+                folder: dir.clone(),
+                name,
+                extension,
+                last_write: modified(&meta),
+            });
+        }
+    }
+    out
+}
+
+/// Профили PowerShell 7 и Windows PowerShell — выполняются при каждом старте шелла.
+pub fn ps_profiles() -> Vec<PsProfile> {
+    let mut paths = Vec::new();
+    let mut homes = Vec::new();
+    if let Some(sr) = env("SystemRoot") {
+        homes.push(format!(r"{sr}\System32\WindowsPowerShell\v1.0"));
+    }
+    if let Some(pf) = env("ProgramFiles") {
+        homes.push(format!(r"{pf}\PowerShell\7"));
+    }
+    for home in homes {
+        paths.push(format!(r"{home}\profile.ps1"));
+        paths.push(format!(r"{home}\Microsoft.PowerShell_profile.ps1"));
+    }
+    if let Some(profile) = env("USERPROFILE") {
+        for sub in ["PowerShell", "WindowsPowerShell"] {
+            paths.push(format!(r"{profile}\Documents\{sub}\profile.ps1"));
+            paths.push(format!(
+                r"{profile}\Documents\{sub}\Microsoft.PowerShell_profile.ps1"
+            ));
+        }
+    }
+    paths.dedup();
+    paths
+        .into_iter()
+        .filter_map(|path| {
+            let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
+            Some(PsProfile {
+                size_bytes: meta.len(),
+                last_write: modified(&meta),
+                path,
+            })
+        })
+        .collect()
+}
+
+/// Все расширенные точки закрепления.
+pub fn extended() -> ExtendedPersistence {
+    ExtendedPersistence {
+        winlogon: imp::winlogon(),
+        ifeo: imp::ifeo(),
+        startup: startup_items(),
+        ps_profiles: ps_profiles(),
+        com: imp::com(),
+    }
 }

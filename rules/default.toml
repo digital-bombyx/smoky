@@ -44,6 +44,12 @@ high_risk_lolbins = [
     "wmic.exe", "odbcconf.exe", "rundll32.exe",
 ]
 
+# Запуски этих программ за последние 24 ч отмечаются по Prefetch (с .exe)
+prefetch_watch = [
+    "powershell.exe", "cmd.exe", "wscript.exe", "cscript.exe", "rundll32.exe",
+    "mshta.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe",
+]
+
 # Имена, под которые часто маскируется вредонос (T1036)
 system_sounding = [
     "svchost", "lsass", "csrss", "winlogon", "explorer",
