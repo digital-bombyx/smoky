@@ -15,7 +15,7 @@ use std::process::ExitCode;
 #[command(
     name = "smoky-cli",
     version,
-    about = "smoky — антивирус по запросу для Windows (CLI)"
+    about = "smoky — антивирус для Windows (CLI)"
 )]
 struct Cli {
     /// Не раскрашивать вывод
