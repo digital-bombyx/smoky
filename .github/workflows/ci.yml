@@ -21,6 +21,18 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/smoky-ui/package-lock.json
+
+      # Интерфейс встраивается в exe при компиляции — собрать его до clippy
+      - name: Интерфейс (npm)
+        working-directory: apps/smoky-ui
+        run: |
+          npm ci
+          npm run build
 
       - name: Формат
         run: cargo fmt --all -- --check
@@ -44,5 +56,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # Интерфейс (Tauri) — только для Windows: на Linux ему нужен WebKitGTK
       - name: Тесты
-        run: cargo test --workspace
+        run: cargo test --workspace --exclude smoky-ui

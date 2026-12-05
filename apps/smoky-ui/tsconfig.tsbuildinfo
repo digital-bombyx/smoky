@@ -1,0 +1,1 @@
+{"root":["./src/App.tsx","./src/api.ts","./src/components.tsx","./src/i18n.tsx","./src/main.tsx","./src/store.tsx","./src/vite-env.d.ts","./src/pages/About.tsx","./src/pages/Overview.tsx","./src/pages/Quarantine.tsx","./src/pages/Reports.tsx","./src/pages/Scan.tsx","./src/pages/Triage.tsx","./vite.config.ts"],"version":"5.9.3"}

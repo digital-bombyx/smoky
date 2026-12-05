@@ -7,7 +7,8 @@ use smoky_core::snapshot::SignatureInfo;
 use smoky_core::{Finding, Severity};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 
@@ -50,6 +51,8 @@ pub struct SkippedFile {
 
 #[derive(Debug, Default, Serialize)]
 pub struct ScanSummary {
+    /// Проверку отменили — список неполный.
+    pub cancelled: bool,
     pub files_scanned: usize,
     pub bytes_scanned: u64,
     pub detections: Vec<Detection>,
@@ -64,6 +67,8 @@ pub struct ScanOptions {
     pub timeout: Duration,
     /// Потоков сканирования (0 — по числу ядер).
     pub threads: usize,
+    /// Флаг отмены: выставили — потоки доделывают текущий файл и выходят.
+    pub cancel: Option<Arc<AtomicBool>>,
 }
 
 impl Default for ScanOptions {
@@ -72,6 +77,7 @@ impl Default for ScanOptions {
             max_file_size: 100 * 1024 * 1024,
             timeout: Duration::from_secs(30),
             threads: 0,
+            cancel: None,
         }
     }
 }
@@ -241,6 +247,11 @@ pub fn scan(
     let rx = Mutex::new(rx);
     let done = AtomicUsize::new(0);
     let results = Mutex::new(Vec::<Outcome>::new());
+    let cancelled = || {
+        opts.cancel
+            .as_ref()
+            .is_some_and(|c| c.load(Ordering::Relaxed))
+    };
 
     std::thread::scope(|s| {
         for _ in 0..threads {
@@ -248,6 +259,9 @@ pub fn scan(
                 let mut scanner = yara_x::Scanner::new(rules);
                 scanner.set_timeout(opts.timeout);
                 loop {
+                    if cancelled() {
+                        break;
+                    }
                     let next = rx.lock().ok().and_then(|r| r.recv().ok());
                     let Some(path) = next else { break };
                     let outcome = scan_one(&mut scanner, &path, opts, files);
@@ -261,6 +275,7 @@ pub fn scan(
         }
     });
 
+    summary.cancelled = cancelled();
     for o in results.into_inner().unwrap_or_default() {
         match o {
             Outcome::Clean(size) => {
@@ -314,6 +329,9 @@ pub fn findings(summary: &ScanSummary) -> Vec<Finding> {
     );
     if !summary.skipped.is_empty() {
         msg.push_str(&format!(", {} skipped", summary.skipped.len()));
+    }
+    if summary.cancelled {
+        msg.push_str(" — cancelled, results are incomplete");
     }
     let mut total = Finding::new("File Scan", Severity::Info, msg);
     if !summary.skipped.is_empty() {
@@ -396,6 +414,20 @@ mod tests {
         assert_eq!(f.len(), 3);
         assert!(f[0].message.contains("Evil_High (+1 more)"));
         assert!(f[2].message.contains("2 detection(s), 1 skipped"));
+    }
+
+    #[test]
+    fn cancel_stops_early() {
+        let d = dir("cancel");
+        let flag = Arc::new(AtomicBool::new(true));
+        let opts = ScanOptions {
+            cancel: Some(flag),
+            ..Default::default()
+        };
+        let s = scan(&[d], &rules(), &opts, &Files(false), &|_, _, _| {});
+        assert!(s.cancelled);
+        assert_eq!(s.files_scanned, 0);
+        assert!(findings(&s).last().unwrap().message.contains("cancelled"));
     }
 
     #[test]

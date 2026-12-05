@@ -4,7 +4,9 @@ members = [
     "crates/smoky-collectors",
     "crates/smoky-analysis",
     "crates/smoky-scanner",
+    "crates/smoky-app",
     "apps/smoky-cli",
+    "apps/smoky-ui/src-tauri",
 ]
 resolver = "2"
 
@@ -21,6 +23,7 @@ smoky-core = { path = "crates/smoky-core" }
 smoky-collectors = { path = "crates/smoky-collectors" }
 smoky-analysis = { path = "crates/smoky-analysis" }
 smoky-scanner = { path = "crates/smoky-scanner" }
+smoky-app = { path = "crates/smoky-app" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.9"
@@ -54,6 +57,7 @@ windows = { version = "0.62", features = [
     "Win32_System_EventLog",
     "Win32_System_Threading",
     "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [profile.release]

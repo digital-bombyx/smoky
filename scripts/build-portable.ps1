@@ -4,14 +4,21 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
-cargo build --release -p smoky-cli
+# Интерфейс встраивается в smoky.exe при компиляции
+Push-Location apps\smoky-ui
+if (-not (Test-Path node_modules)) { npm ci; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+npm run build
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Pop-Location
+
+cargo build --release -p smoky-cli -p smoky-ui
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $dist = Join-Path $root 'dist\smoky-portable'
 if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
 New-Item -ItemType Directory -Path $dist | Out-Null
 
-Copy-Item target\release\smoky-cli.exe $dist
+Copy-Item target\release\smoky.exe, target\release\smoky-cli.exe $dist
 Copy-Item README.md, README.ru.md, LICENSE, NOTICE $dist
 # Пример правил: переименуйте в rules.toml, чтобы smoky взял его вместо встроенных
 Copy-Item rules\default.toml (Join-Path $dist 'rules.example.toml')

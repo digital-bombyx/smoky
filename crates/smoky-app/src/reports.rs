@@ -1,0 +1,152 @@
+//! Отчёты на диске: `scans\<Вид>_<дата_время>\scan.json`.
+
+use crate::{AppError, Result};
+use chrono::{DateTime, Local};
+use serde::Serialize;
+use smoky_core::{Report, Severity};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// Триаж системы.
+    Triage,
+    /// Проверка файлов.
+    FileScan,
+}
+
+impl Kind {
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Kind::Triage => "IR_Scan_",
+            Kind::FileScan => "File_Scan_",
+        }
+    }
+
+    fn from_dir(name: &str) -> Option<Self> {
+        [Kind::Triage, Kind::FileScan]
+            .into_iter()
+            .find(|k| name.starts_with(k.prefix()))
+    }
+}
+
+/// Сохранить отчёт, вернуть путь к `scan.json`.
+pub fn save(scans: &Path, kind: Kind, report: &Report) -> Result<PathBuf> {
+    let mut dir = scans.join(format!(
+        "{}{}",
+        kind.prefix(),
+        report.started.format("%Y%m%d_%H%M%S")
+    ));
+    // Два запуска в одну секунду — не перезаписываем первый
+    let mut n = 1;
+    while dir.exists() {
+        n += 1;
+        dir = scans.join(format!(
+            "{}{}_{n}",
+            kind.prefix(),
+            report.started.format("%Y%m%d_%H%M%S")
+        ));
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| AppError::Io(format!("{}: {e}", dir.display())))?;
+    let path = dir.join("scan.json");
+    let json = serde_json::to_string_pretty(report).map_err(|e| AppError::Io(e.to_string()))?;
+    std::fs::write(&path, json).map_err(|e| AppError::Io(format!("{}: {e}", path.display())))?;
+    Ok(path)
+}
+
+/// Краткие сведения об отчёте для списка.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReportEntry {
+    /// Имя каталога отчёта — по нему отчёт открывается.
+    pub id: String,
+    pub kind: Kind,
+    pub path: String,
+    pub started: DateTime<Local>,
+    pub alerts: usize,
+    pub warns: usize,
+    pub infos: usize,
+}
+
+/// Прочитать отчёт.
+pub fn load(path: &Path) -> Result<Report> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| AppError::Io(format!("{}: {e}", path.display())))?;
+    serde_json::from_str(text.trim_start_matches('\u{feff}'))
+        .map_err(|e| AppError::Io(format!("{}: {e}", path.display())))
+}
+
+/// Прочитать отчёт по id (имени каталога) внутри `scans`.
+pub fn load_by_id(scans: &Path, id: &str) -> Result<Report> {
+    if id.contains(['/', '\\']) || id.contains("..") || Kind::from_dir(id).is_none() {
+        return Err(AppError::Io(format!("неверный id отчёта: {id}")));
+    }
+    load(&scans.join(id).join("scan.json"))
+}
+
+/// Все отчёты, новые первыми.
+pub fn list(scans: &Path) -> Vec<ReportEntry> {
+    let Ok(rd) = std::fs::read_dir(scans) else {
+        return Vec::new();
+    };
+    let mut out: Vec<ReportEntry> = rd
+        .flatten()
+        .filter_map(|e| {
+            let id = e.file_name().to_string_lossy().into_owned();
+            let kind = Kind::from_dir(&id)?;
+            let path = e.path().join("scan.json");
+            let r = load(&path).ok()?;
+            Some(ReportEntry {
+                id,
+                kind,
+                path: path.display().to_string(),
+                started: r.started,
+                alerts: r.count(Severity::Alert),
+                warns: r.count(Severity::Warn),
+                infos: r.count(Severity::Info),
+            })
+        })
+        .collect();
+    out.sort_by_key(|e| std::cmp::Reverse(e.started));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smoky_core::finding::SystemInfo;
+    use smoky_core::Finding;
+
+    fn report() -> Report {
+        Report {
+            smoky_version: "0.1.0".into(),
+            started: Local::now(),
+            finished: Local::now(),
+            system: SystemInfo::default(),
+            findings: vec![
+                Finding::new("A", Severity::Alert, "a"),
+                Finding::new("B", Severity::Info, "b"),
+            ],
+        }
+    }
+
+    #[test]
+    fn save_list_load() {
+        let dir = std::env::temp_dir().join(format!("smoky-rep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let r = report();
+        let p1 = save(&dir, Kind::Triage, &r).unwrap();
+        let p2 = save(&dir, Kind::Triage, &r).unwrap();
+        assert_ne!(p1, p2);
+        save(&dir, Kind::FileScan, &r).unwrap();
+        std::fs::create_dir_all(dir.join("junk")).unwrap();
+
+        let list = list(&dir);
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[0].alerts, 1);
+        assert_eq!(list[0].infos, 1);
+        let back = load_by_id(&dir, &list[0].id).unwrap();
+        assert_eq!(back.findings.len(), 2);
+        assert!(load_by_id(&dir, "../etc").is_err());
+        assert!(load_by_id(&dir, "junk").is_err());
+    }
+}
