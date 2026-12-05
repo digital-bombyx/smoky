@@ -21,3 +21,5 @@ netstat2.workspace = true
 [target.'cfg(windows)'.dependencies]
 winreg.workspace = true
 windows.workspace = true
+wmi.workspace = true
+serde.workspace = true

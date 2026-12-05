@@ -73,6 +73,8 @@ struct RawProcesses {
     #[serde(default)]
     user_whitelist: Vec<String>,
     risky_parents: Vec<String>,
+    #[serde(default)]
+    trusted_launchers: Vec<String>,
     trusted_signers: Vec<String>,
     #[serde(default)]
     suspicious_args: Vec<RawArgRule>,
@@ -156,6 +158,7 @@ pub struct ProcessRules {
     pub system_sounding: HashSet<String>,
     pub user_whitelist: HashSet<String>,
     pub risky_parents: HashSet<String>,
+    pub trusted_launchers: HashSet<String>,
     pub trusted_signers: Vec<String>,
     pub suspicious_args: Vec<ArgRule>,
 }
@@ -262,6 +265,7 @@ impl Rules {
             system_sounding: lower_set(p.system_sounding),
             user_whitelist: lower_set(p.user_whitelist),
             risky_parents: lower_set(p.risky_parents),
+            trusted_launchers: lower_set(p.trusted_launchers),
             trusted_signers: p.trusted_signers,
             suspicious_args: p
                 .suspicious_args

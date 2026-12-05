@@ -176,6 +176,19 @@ fn expand_windir(s: &str, system_root: &str) -> String {
     out
 }
 
+/// Первый токен командной строки (путь к exe), без кавычек.
+fn first_token(cmd: &str) -> String {
+    let cmd = cmd.trim();
+    if let Some(rest) = cmd.strip_prefix('"') {
+        rest.split('"').next().unwrap_or_default().to_string()
+    } else {
+        cmd.split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    }
+}
+
 fn starts_with_ci(s: &str, prefix: &str) -> bool {
     s.len() >= prefix.len()
         && s.is_char_boundary(prefix.len())
@@ -298,6 +311,17 @@ pub fn ifeo(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
     let (security, rest): (Vec<&IfeoEntry>, Vec<&IfeoEntry>) = all
         .iter()
         .partition(|e| ps.ifeo_security_targets.contains(&e.target.to_lowercase()));
+    // Отладчик-программа из Program Files на месте инструмента безопасности —
+    // обычно замена диспетчера задач (Process Explorer и т.п.): WARN, не ALERT
+    let pf = &snapshot.env.program_files;
+    let in_program_files = |e: &&IfeoEntry| {
+        let exe = first_token(&e.debugger);
+        !is_taskkill(e)
+            && (starts_with_ci(&exe, &format!("{pf}\\"))
+                || starts_with_ci(&exe, &format!("{pf} (x86)\\")))
+    };
+    let (replacement, security): (Vec<&IfeoEntry>, Vec<&IfeoEntry>) =
+        security.into_iter().partition(in_program_files);
     let (kill, bad_dbg): (Vec<&IfeoEntry>, Vec<&IfeoEntry>) =
         rest.into_iter().partition(is_taskkill);
     let (tweak, kill_odd): (Vec<&IfeoEntry>, Vec<&IfeoEntry>) = kill
@@ -317,6 +341,21 @@ pub fn ifeo(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
             )
             .with_mitre(mitre(&["T1546.012", "T1562.001"]))
             .with_data(&security),
+        );
+    }
+    if !replacement.is_empty() {
+        out.push(
+            Finding::new(
+                CAT,
+                Severity::Warn,
+                format!(
+                    "IFEO redirects security/analysis tool(s) to a program in Program Files ({}) — \
+                     likely a Task Manager replacement, verify",
+                    replacement.len()
+                ),
+            )
+            .with_mitre(mitre(&["T1546.012"]))
+            .with_data(&replacement),
         );
     }
     if !bad_dbg.is_empty() {
@@ -591,18 +630,25 @@ mod tests {
             e("game.exe", r"C:\Windows\System32\taskkill.exe /f"),
             e("compattelrunner.exe", r"C:\Windows\System32\taskkill.exe"),
             e("app.exe", r"vsjitdebugger.exe"),
+            e(
+                "procexp.exe",
+                r#""C:\Program Files\Argus\launcher.exe" --task-manager"#,
+            ),
         ];
+        s.env.program_files = r"C:\Program Files".into();
         let f = ifeo(&s, &Rules::builtin());
         let sev: Vec<Severity> = f.iter().map(|f| f.severity).collect();
         assert_eq!(
             sev,
             vec![
                 Severity::Alert,
+                Severity::Warn,
                 Severity::Alert,
                 Severity::Warn,
                 Severity::Info
             ]
         );
+        assert!(f[1].message.contains("Task Manager replacement"));
     }
 
     #[test]

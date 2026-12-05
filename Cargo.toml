@@ -26,9 +26,9 @@ clap = { version = "4", features = ["derive"] }
 sysinfo = "0.37"
 netstat2 = "0.11"
 winreg = "0.55"
+wmi = "0.18"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
-    "Win32_NetworkManagement_Dns",
     "Win32_Security",
     "Win32_Security_WinTrust",
     "Win32_Security_Cryptography",

@@ -71,7 +71,10 @@ mod imp {
             if ty & 0x30 == 0 {
                 continue;
             }
-            let path_name: String = k.get_value("ImagePath").unwrap_or_default();
+            let raw: String = k.get_value("ImagePath").unwrap_or_default();
+            // ImagePath — REG_EXPAND_SZ: winreg отдаёт его с нераскрытыми
+            // %SystemRoot% и т.п., а Win32_Service в IRScout — раскрытым
+            let path_name = expand_env(&raw);
             out.push(ServiceInfo {
                 display_name: k.get_value("DisplayName").unwrap_or_default(),
                 path_name,
@@ -145,6 +148,44 @@ mod imp {
     pub fn com() -> Vec<ComEntry> {
         Vec::new()
     }
+}
+
+/// Раскрыть `%VAR%` из окружения процесса; неизвестные переменные остаются
+/// как есть. Префикс `\SystemRoot\` (так пишут пути драйверов) тоже раскрывается.
+pub fn expand_env(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        match after.find('%') {
+            Some(end) if end > 0 => {
+                let name = &after[..end];
+                match std::env::var(name) {
+                    Ok(v) => out.push_str(&v),
+                    Err(_) => {
+                        out.push('%');
+                        out.push_str(name);
+                        out.push('%');
+                    }
+                }
+                rest = &after[end + 1..];
+            }
+            _ => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    if out.is_char_boundary(12)
+        && out.len() >= 12
+        && out[..12].eq_ignore_ascii_case(r"\SystemRoot\")
+    {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        out = format!(r"{root}\{}", &out[12..]);
+    }
+    out
 }
 
 /// Записи из ключей Run/RunOnce (список ключей — из правил).
@@ -248,5 +289,24 @@ pub fn extended() -> ExtendedPersistence {
         startup: startup_items(),
         ps_profiles: ps_profiles(),
         com: imp::com(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expands_env_vars() {
+        std::env::set_var("SMOKY_TEST_ROOT", r"C:\Windows");
+        assert_eq!(
+            expand_env(r"%SMOKY_TEST_ROOT%\system32\svchost.exe -k netsvcs"),
+            r"C:\Windows\system32\svchost.exe -k netsvcs"
+        );
+        assert_eq!(
+            expand_env("%NO_SUCH_VAR_SMOKY%\\x"),
+            "%NO_SUCH_VAR_SMOKY%\\x"
+        );
+        assert_eq!(expand_env("100% sure"), "100% sure");
     }
 }

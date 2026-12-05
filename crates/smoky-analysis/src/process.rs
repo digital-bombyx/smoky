@@ -422,6 +422,17 @@ pub fn correlate(
             reasons.push(format!("Severity downgraded: {why}, no strong indicators"));
         }
 
+        // Запущен доверенным подписанным инструментом (Claude Code и т.п.)
+        if severity != Severity::Info {
+            if let Some(launcher) = trusted_launcher(&instances, &by_pid, rules, files) {
+                severity = Severity::Info;
+                risk = format!("{risk}→INFO (trusted launcher)");
+                reasons.push(format!(
+                    "Severity downgraded: launched by trusted signed tool {launcher}"
+                ));
+            }
+        }
+
         let reasons = dedup(reasons);
 
         if score < 4 && !has_strong {
@@ -502,6 +513,39 @@ pub fn correlate(
     }
 
     findings
+}
+
+/// Предок (до 6 звеньев) из списка доверенных инструментов с валидной подписью.
+fn trusted_launcher(
+    instances: &[&ProcessInfo],
+    by_pid: &HashMap<u32, &ProcessInfo>,
+    rules: &Rules,
+    files: &dyn FileInspector,
+) -> Option<String> {
+    let launchers = &rules.processes.trusted_launchers;
+    if launchers.is_empty() {
+        return None;
+    }
+    for inst in instances {
+        let mut current = inst.ppid;
+        for _ in 0..6 {
+            let Some(p) = current.and_then(|pid| by_pid.get(&pid)) else {
+                break;
+            };
+            if launchers.contains(&p.name.to_lowercase()) {
+                if let Some(exe) = p.exe.as_deref() {
+                    if files.signature(exe).trusted {
+                        return Some(format!("{}({})", p.name, p.pid));
+                    }
+                }
+            }
+            if p.ppid == Some(p.pid) || p.ppid == Some(inst.pid) {
+                break;
+            }
+            current = p.ppid;
+        }
+    }
+    None
 }
 
 fn dedup_u16(mut v: Vec<u16>) -> Vec<u16> {
@@ -707,6 +751,27 @@ mod tests {
         // 4 (tunnel) + 3 (T1090) = 7 → WARN; подписью не понижается
         assert_eq!(f[0].severity, Severity::Warn);
         assert!(f[0].mitre.contains(&"T1090".to_string()));
+    }
+
+    #[test]
+    fn child_of_signed_trusted_launcher_downgraded() {
+        let claude = r"C:\Users\u\.local\bin\claude.exe";
+        let cmd = r"C:\Windows\System32\cmd.exe";
+        let line =
+            "cmd.exe /c pwsh -NonInteractive -ExecutionPolicy Bypass -Command Invoke-Expression $x";
+        let s = snap(vec![
+            proc(60, 61, "cmd.exe", cmd, line),
+            proc(61, 4, "claude.exe", claude, "claude"),
+        ]);
+        // Подписанный claude.exe — INFO
+        let f = correlate(&s, &Rules::builtin(), &files(&[claude, cmd]));
+        let c = f.iter().find(|f| f.message.starts_with("cmd.exe")).unwrap();
+        assert_eq!(c.severity, Severity::Info);
+        assert!(c.message.contains("trusted launcher"));
+        // Без подписи — понижения нет
+        let f = correlate(&s, &Rules::builtin(), &files(&[cmd]));
+        let c = f.iter().find(|f| f.message.starts_with("cmd.exe")).unwrap();
+        assert_eq!(c.severity, Severity::Alert);
     }
 
     #[test]
