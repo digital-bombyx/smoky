@@ -4,7 +4,9 @@
 //! системе, кроме проверки подписи и хэша файла, которые приходят
 //! снаружи через [`FileInspector`]. Поэтому тесты идут на любой ОС.
 
+pub mod baseline;
 pub mod checks;
+pub mod defense;
 pub mod process;
 
 use smoky_core::snapshot::{SignatureInfo, SystemSnapshot};
@@ -31,5 +33,10 @@ pub fn analyze(
     findings.extend(checks::winlogon(snapshot));
     findings.extend(checks::ifeo(snapshot, rules));
     findings.extend(checks::startup_profiles_com(snapshot));
+    findings.extend(defense::wmi(snapshot, rules));
+    findings.extend(defense::bits(snapshot, rules));
+    findings.extend(defense::defender(snapshot, rules));
+    findings.extend(defense::events(snapshot));
+    findings.extend(defense::config(snapshot, rules));
     findings
 }

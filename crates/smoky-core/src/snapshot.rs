@@ -137,6 +137,120 @@ pub struct ExtendedPersistence {
 }
 
 /// Служба Windows.
+/// WMI-подписка: фильтр событий (`__EventFilter`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WmiFilter {
+    pub name: String,
+    pub query: String,
+    pub query_language: String,
+}
+
+/// WMI-потребитель: что выполняется при срабатывании фильтра.
+/// `kind` — класс (`CommandLineEventConsumer`, `ActiveScriptEventConsumer`),
+/// `command` — командная строка или текст скрипта.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WmiConsumer {
+    pub name: String,
+    pub kind: String,
+    pub command: String,
+}
+
+/// Связка фильтра и потребителя (`__FilterToConsumerBinding`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WmiBinding {
+    pub filter: String,
+    pub consumer: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WmiSubscriptions {
+    pub filters: Vec<WmiFilter>,
+    pub consumers: Vec<WmiConsumer>,
+    pub bindings: Vec<WmiBinding>,
+}
+
+/// Состояние Microsoft Defender (`MSFT_MpComputerStatus`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DefenderStatus {
+    pub antivirus_enabled: bool,
+    pub realtime_enabled: bool,
+    pub tamper_protected: bool,
+    /// Возраст антивирусных баз в днях.
+    pub signature_age_days: Option<u32>,
+}
+
+/// Исключения Defender (`MSFT_MpPreference`). Читаются только с правами
+/// администратора.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DefenderExclusions {
+    pub paths: Vec<String>,
+    pub processes: Vec<String>,
+    pub extensions: Vec<String>,
+}
+
+impl DefenderExclusions {
+    pub fn total(&self) -> usize {
+        self.paths.len() + self.processes.len() + self.extensions.len()
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RdpInfo {
+    pub enabled: bool,
+    pub nla_required: bool,
+}
+
+/// Профиль Windows Firewall (Domain / Private / Public).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FirewallProfile {
+    pub name: String,
+    pub enabled: bool,
+}
+
+/// Включённое правило фаервола, разрешающее входящие для программы.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FirewallRule {
+    pub name: String,
+    pub program: String,
+    pub profile: String,
+}
+
+/// Конфигурация защиты: Defender, RDP, администраторы, фаервол.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DefenseConfig {
+    /// `None` — Defender не ответил (выключен, заменён или нет WMI-класса).
+    pub defender: Option<DefenderStatus>,
+    /// `None` — исключения не прочитать (нет прав или нет Defender).
+    pub exclusions: Option<DefenderExclusions>,
+    pub rdp: Option<RdpInfo>,
+    /// Члены группы локальных администраторов (`DOMAIN\name`).
+    pub local_admins: Vec<String>,
+    /// Встроенная учётная запись Administrator (RID 500) включена.
+    pub builtin_admin_enabled: bool,
+    pub firewall_profiles: Vec<FirewallProfile>,
+    /// Антивирусы и фаерволы, зарегистрированные в Центре безопасности.
+    pub av_products: Vec<String>,
+    pub firewall_products: Vec<String>,
+    /// Включённые правила, разрешающие входящие для конкретной программы.
+    pub firewall_inbound_allow: Vec<FirewallRule>,
+}
+
+/// Событие журнала Windows: ID, время и поля `EventData`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SecurityEvent {
+    pub id: u32,
+    pub time: Option<DateTime<Local>>,
+    pub data: std::collections::BTreeMap<String, String>,
+}
+
+/// Задание BITS (`Get-BitsTransfer -AllUsers`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BitsJob {
+    pub name: String,
+    pub state: String,
+    pub files: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServiceInfo {
     pub name: String,
@@ -182,6 +296,8 @@ pub struct EnvPaths {
 pub struct SystemSnapshot {
     /// Время сбора: от него считаются окна вроде «за последние 24 ч»
     pub collected_at: Option<DateTime<Local>>,
+    /// Снимок собран с правами администратора.
+    pub is_admin: bool,
     pub self_pid: u32,
     pub parent_pid: Option<u32>,
     pub env: EnvPaths,
@@ -195,6 +311,11 @@ pub struct SystemSnapshot {
     /// Имена именованных каналов (без `\\.\pipe\`)
     pub pipes: Vec<String>,
     pub persistence: ExtendedPersistence,
+    pub wmi: WmiSubscriptions,
+    pub bits: Vec<BitsJob>,
+    /// `None` — журнал безопасности не прочитать (нужны права администратора).
+    pub events: Option<Vec<SecurityEvent>>,
+    pub defense: DefenseConfig,
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! smoky-cli — запуск проверок без интерфейса.
 //!
 //! `smoky-cli triage` — IR-триаж системы (порт IRScout): процессы, сеть,
-//! автозапуск, службы → находки с MITRE ATT&CK → `scan.json`.
+//! автозапуск, службы, WMI, BITS, журналы, Defender, фаервол → находки с MITRE ATT&CK → `scan.json`.
 //! Код выхода: 0 — чисто, 1 — есть WARN, 2 — есть ALERT.
 
 use chrono::Local;
@@ -15,7 +15,7 @@ use std::process::ExitCode;
 #[command(
     name = "smoky-cli",
     version,
-    about = "smoky — антивирус по запросу для Windows (CLI)"
+    about = "smoky — антивирус для Windows (CLI)"
 )]
 struct Cli {
     /// Не раскрашивать вывод
@@ -28,7 +28,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// IR-триаж системы: процессы, сеть, автозапуск, службы
+    /// IR-триаж системы: процессы, сеть, закрепление, журналы, защита
     Triage {
         /// Каталог для результатов (по умолчанию scans\ рядом с exe)
         #[arg(long)]
@@ -36,6 +36,9 @@ enum Command {
         /// Свой файл правил (по умолчанию rules.toml рядом с exe, иначе встроенные)
         #[arg(long)]
         rules: Option<PathBuf>,
+        /// Не сравнивать с прошлым запуском и не сохранять baseline.json
+        #[arg(long)]
+        no_baseline: bool,
     },
     /// Вывести встроенные правила — основа для своего rules.toml
     DumpRules,
@@ -76,7 +79,37 @@ impl Out {
     }
 }
 
-fn triage(out: &Out, out_dir: Option<PathBuf>, rules_path: Option<PathBuf>) -> Result<i32, String> {
+/// Сравнить с прошлым запуском (`baseline.json` в каталоге результатов)
+/// и сохранить текущий снимок.
+fn baseline_diff(path: &Path, snapshot: &smoky_core::snapshot::SystemSnapshot) -> Finding {
+    use smoky_analysis::baseline::{diff, Baseline};
+    let current = Baseline::from_snapshot(snapshot);
+    let finding = match std::fs::read_to_string(path) {
+        Err(_) => diff(None, &current),
+        Ok(text) => match serde_json::from_str::<Baseline>(&text) {
+            Ok(old) => diff(Some(&old), &current),
+            Err(_) => Finding::new(
+                "Baseline Diff",
+                Severity::Warn,
+                "Baseline file unreadable — recreated. If you didn't touch it, that's odd.",
+            ),
+        },
+    };
+    let saved = serde_json::to_string_pretty(&current)
+        .map_err(|e| e.to_string())
+        .and_then(|j| std::fs::write(path, j).map_err(|e| e.to_string()));
+    if let Err(e) = saved {
+        eprintln!("Не удалось сохранить {}: {e}", path.display());
+    }
+    finding
+}
+
+fn triage(
+    out: &Out,
+    out_dir: Option<PathBuf>,
+    rules_path: Option<PathBuf>,
+    no_baseline: bool,
+) -> Result<i32, String> {
     let rules_path = rules_path.unwrap_or_else(|| exe_dir().join("rules.toml"));
     let rules = Rules::load_or_builtin(&rules_path).map_err(|e| e.to_string())?;
 
@@ -100,7 +133,7 @@ fn triage(out: &Out, out_dir: Option<PathBuf>, rules_path: Option<PathBuf>) -> R
         println!("{}", out.paint("36", &format!("[{i}/{n}] {what}...")));
     });
     println!(
-        "Собрано: процессов {}, соединений {}, автозапусков {}, задач {}, служб {}, DNS {}, Prefetch {}, pipes {}",
+        "Собрано: процессов {}, соединений {}, автозапусков {}, задач {}, служб {}, DNS {}, Prefetch {}, pipes {}, WMI {}, BITS {}, событий {}",
         snapshot.processes.len(),
         snapshot.connections.len(),
         snapshot.autoruns.len(),
@@ -108,11 +141,24 @@ fn triage(out: &Out, out_dir: Option<PathBuf>, rules_path: Option<PathBuf>) -> R
         snapshot.services.len(),
         snapshot.dns.len(),
         snapshot.prefetch.len(),
-        snapshot.pipes.len()
+        snapshot.pipes.len(),
+        snapshot.wmi.filters.len() + snapshot.wmi.consumers.len() + snapshot.wmi.bindings.len(),
+        snapshot.bits.len(),
+        snapshot
+            .events
+            .as_ref()
+            .map_or("нет доступа".to_string(), |e| e.len().to_string())
     );
 
     let files = smoky_collectors::files::WinFiles::new();
     let mut findings = smoky_analysis::analyze(&snapshot, &rules, &files);
+
+    let scans_root = out_dir.unwrap_or_else(|| exe_dir().join("scans"));
+    std::fs::create_dir_all(&scans_root)
+        .map_err(|e| format!("не удалось создать {}: {e}", scans_root.display()))?;
+    if !no_baseline {
+        findings.push(baseline_diff(&scans_root.join("baseline.json"), &snapshot));
+    }
     findings.sort_by(|a, b| b.severity.cmp(&a.severity).then(a.time.cmp(&b.time)));
 
     println!();
@@ -128,9 +174,7 @@ fn triage(out: &Out, out_dir: Option<PathBuf>, rules_path: Option<PathBuf>) -> R
         findings,
     };
 
-    let dir = out_dir
-        .unwrap_or_else(|| exe_dir().join("scans"))
-        .join(format!("IR_Scan_{}", started.format("%Y%m%d_%H%M%S")));
+    let dir = scans_root.join(format!("IR_Scan_{}", started.format("%Y%m%d_%H%M%S")));
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
     let json_path = dir.join("scan.json");
@@ -156,7 +200,11 @@ fn main() -> ExitCode {
         color: !cli.no_color && std::io::stdout().is_terminal(),
     };
     match cli.command {
-        Command::Triage { out_dir, rules } => match triage(&out, out_dir, rules) {
+        Command::Triage {
+            out_dir,
+            rules,
+            no_baseline,
+        } => match triage(&out, out_dir, rules, no_baseline) {
             Ok(code) => ExitCode::from(code as u8),
             Err(e) => {
                 eprintln!("{}", out.paint("31", &format!("Ошибка: {e}")));

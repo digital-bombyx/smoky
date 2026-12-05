@@ -1,0 +1,304 @@
+//! Сравнение с прошлым снимком. Порт `Baseline.ps1` из IRScout.
+//!
+//! Ключевые точки системы сводятся к нормализованным строкам и сохраняются
+//! в `baseline.json`. Следующий запуск сравнивает и сообщает, что
+//! изменилось. Чтение и запись файла — у вызывающего (CLI, UI).
+
+use chrono::{DateTime, Local};
+use serde::{Deserialize, Serialize};
+use smoky_core::snapshot::{SystemSnapshot, TcpState};
+use smoky_core::{Finding, Severity};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// Категории закрепления и обороны: новые записи в них — WARN.
+const PERSISTENCE_CATEGORIES: &[&str] = &[
+    "Autoruns",
+    "Services",
+    "Tasks",
+    "WMI",
+    "Startup",
+    "IFEO",
+    "Winlogon",
+    "DefenderExclusions",
+    "LocalAdmins",
+    "FirewallProfiles",
+];
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Baseline {
+    pub created: Option<DateTime<Local>>,
+    pub items: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Baseline {
+    /// Свести снимок к строкам, стабильным между запусками.
+    pub fn from_snapshot(s: &SystemSnapshot) -> Self {
+        let mut items: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut put = |cat: &str, it: Box<dyn Iterator<Item = String> + '_>| {
+            items.insert(cat.to_string(), it.collect());
+        };
+
+        put(
+            "Autoruns",
+            Box::new(
+                s.autoruns
+                    .iter()
+                    .map(|a| format!("{}|{}|{}", a.key, a.name, a.value)),
+            ),
+        );
+        put(
+            "Services",
+            Box::new(
+                s.services
+                    .iter()
+                    .map(|v| format!("{}|{}|{}", v.name, v.path_name, v.start_name)),
+            ),
+        );
+        put(
+            "Tasks",
+            Box::new(
+                s.tasks
+                    .iter()
+                    .map(|t| format!("{}{}|{}", t.path, t.name, t.actions)),
+            ),
+        );
+        put(
+            "WMI",
+            Box::new(
+                s.wmi
+                    .filters
+                    .iter()
+                    .map(|f| format!("Filter|{}", f.name))
+                    .chain(
+                        s.wmi
+                            .consumers
+                            .iter()
+                            .map(|c| format!("Consumer|{}", c.name)),
+                    ),
+            ),
+        );
+
+        let names: HashMap<u32, &str> = s
+            .processes
+            .iter()
+            .map(|p| (p.pid, p.name.as_str()))
+            .collect();
+        put(
+            "Listening",
+            Box::new(
+                s.connections
+                    .iter()
+                    .filter(|c| c.state == TcpState::Listen)
+                    .map(|c| {
+                        let name = names.get(&c.pid).copied().unwrap_or("unknown");
+                        format!("{}|{name}", c.local_port)
+                    }),
+            ),
+        );
+
+        let p = &s.persistence;
+        put(
+            "Startup",
+            Box::new(
+                p.startup
+                    .iter()
+                    .map(|i| format!(r"{}\{}", i.folder, i.name)),
+            ),
+        );
+        put(
+            "IFEO",
+            Box::new(
+                p.ifeo
+                    .iter()
+                    .map(|i| format!("{}|{}", i.target, i.debugger)),
+            ),
+        );
+        put(
+            "Winlogon",
+            Box::new(p.winlogon.iter().flat_map(|w| {
+                [
+                    format!("Shell={}", w.shell),
+                    format!("Userinit={}", w.userinit),
+                ]
+            })),
+        );
+
+        let d = &s.defense;
+        // Без прав исключения не прочитать — не считаем это изменением
+        if let Some(e) = &d.exclusions {
+            put(
+                "DefenderExclusions",
+                Box::new(
+                    e.paths
+                        .iter()
+                        .map(|x| format!("Path|{x}"))
+                        .chain(e.processes.iter().map(|x| format!("Process|{x}")))
+                        .chain(e.extensions.iter().map(|x| format!("Ext|{x}"))),
+                ),
+            );
+        }
+        put("LocalAdmins", Box::new(d.local_admins.iter().cloned()));
+        put(
+            "FirewallProfiles",
+            Box::new(
+                d.firewall_profiles
+                    .iter()
+                    .map(|f| format!("{}={}", f.name, f.enabled)),
+            ),
+        );
+
+        Self {
+            created: s.collected_at,
+            items,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct Change<'a> {
+    category: &'a str,
+    added: Vec<&'a String>,
+    removed: Vec<&'a String>,
+}
+
+/// Сравнить текущий снимок с прошлым. `previous = None` — первый запуск.
+pub fn diff(previous: Option<&Baseline>, current: &Baseline) -> Finding {
+    const CAT: &str = "Baseline Diff";
+    let Some(old) = previous else {
+        return Finding::new(
+            CAT,
+            Severity::Info,
+            "Baseline created — next scan will report what changed",
+        );
+    };
+    let when = old
+        .created
+        .map(|t| t.format("%Y-%m-%d %H:%M").to_string())
+        .unwrap_or_else(|| "unknown date".into());
+
+    let mut changes = Vec::new();
+    for (cat, now) in &current.items {
+        // Категории не было в старом снимке (например, не было прав на
+        // исключения Defender) — сравнивать не с чем
+        let Some(before) = old.items.get(cat) else {
+            continue;
+        };
+        let added: Vec<_> = now.difference(before).collect();
+        let removed: Vec<_> = before.difference(now).collect();
+        if !added.is_empty() || !removed.is_empty() {
+            changes.push(Change {
+                category: cat,
+                added,
+                removed,
+            });
+        }
+    }
+
+    if changes.is_empty() {
+        return Finding::new(
+            CAT,
+            Severity::Info,
+            format!("No changes since last scan ({when})"),
+        );
+    }
+    let persist: Vec<&str> = changes
+        .iter()
+        .filter(|c| PERSISTENCE_CATEGORIES.contains(&c.category) && !c.added.is_empty())
+        .map(|c| c.category)
+        .collect();
+    let finding = if persist.is_empty() {
+        let cats: Vec<&str> = changes.iter().map(|c| c.category).collect();
+        Finding::new(
+            CAT,
+            Severity::Info,
+            format!("Changes since last scan ({when}) in: {}", cats.join(", ")),
+        )
+    } else {
+        Finding::new(
+            CAT,
+            Severity::Warn,
+            format!(
+                "New persistence/config items since last scan ({when}): {}",
+                persist.join(", ")
+            ),
+        )
+    };
+    finding.with_data(&changes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smoky_core::snapshot::{AutorunEntry, Connection, ProcessInfo};
+
+    fn snap() -> SystemSnapshot {
+        let mut s = SystemSnapshot {
+            collected_at: Some(Local::now()),
+            ..Default::default()
+        };
+        s.processes.push(ProcessInfo {
+            pid: 4,
+            name: "System".into(),
+            ..Default::default()
+        });
+        s.connections.push(Connection {
+            pid: 4,
+            local_addr: "0.0.0.0".into(),
+            local_port: 445,
+            remote_addr: String::new(),
+            remote_port: 0,
+            state: TcpState::Listen,
+        });
+        s
+    }
+
+    #[test]
+    fn first_run_then_no_changes() {
+        let b = Baseline::from_snapshot(&snap());
+        assert!(b.items["Listening"].contains("445|System"));
+        assert!(diff(None, &b).message.starts_with("Baseline created"));
+        let f = diff(Some(&b), &b);
+        assert!(f.message.starts_with("No changes"));
+    }
+
+    #[test]
+    fn new_autorun_is_warn_new_port_is_info() {
+        let old = Baseline::from_snapshot(&snap());
+
+        let mut s = snap();
+        s.connections[0].local_port = 8080;
+        let f = diff(Some(&old), &Baseline::from_snapshot(&s));
+        assert_eq!(f.severity, Severity::Info);
+        assert!(f.message.contains("Listening"));
+
+        s.autoruns.push(AutorunEntry {
+            key: "HKCU\\Run".into(),
+            name: "evil".into(),
+            value: "C:\\evil.exe".into(),
+        });
+        let f = diff(Some(&old), &Baseline::from_snapshot(&s));
+        assert_eq!(f.severity, Severity::Warn);
+        assert!(f.message.ends_with("Autoruns"));
+    }
+
+    #[test]
+    fn missing_category_not_compared() {
+        // Старый снимок без прав (нет DefenderExclusions), новый — с правами
+        let old = Baseline::from_snapshot(&snap());
+        let mut s = snap();
+        s.defense.exclusions = Some(smoky_core::snapshot::DefenderExclusions {
+            paths: vec!["C:\\x".into()],
+            ..Default::default()
+        });
+        let f = diff(Some(&old), &Baseline::from_snapshot(&s));
+        assert!(f.message.starts_with("No changes"));
+    }
+
+    #[test]
+    fn roundtrip_json() {
+        let b = Baseline::from_snapshot(&snap());
+        let text = serde_json::to_string(&b).unwrap();
+        let back: Baseline = serde_json::from_str(&text).unwrap();
+        assert_eq!(b.items, back.items);
+    }
+}

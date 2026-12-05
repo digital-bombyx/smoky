@@ -186,6 +186,8 @@ task_whitelist = [
 bits_url_whitelist = '(\.|/)(gvt1\.com|dl\.google\.com|update\.googleapis\.com|delivery\.mp\.microsoft\.com|fs\.microsoft\.com|windowsupdate\.com|download\.microsoft\.com|officecdn\.microsoft\.com)(/|:)'
 
 [defense]
+# Антивирусные базы старше этого числа дней — WARN
+max_signature_age_days = 7
 # Сторонние фаерволы (имя процесса без .exe): если Windows Firewall
 # выключен, но один из них запущен — INFO, а не ALERT
 third_party_firewalls = [
@@ -194,7 +196,9 @@ third_party_firewalls = [
 ]
 
 [events]
-critical_ids = [4624, 4625, 4648, 4672, 4688, 4697, 4698, 4720, 4722, 4723, 4724, 4725, 4726, 4738, 5140, 7045]
+# События за последние 24 часа. Журнал Security; 7045 (установка службы)
+# берётся из журнала System. 1102 — журнал безопасности очищен.
+critical_ids = [1102, 4624, 4625, 4648, 4672, 4688, 4697, 4698, 4720, 4722, 4723, 4724, 4725, 4726, 4738, 5140, 7045]
 
 # ================================================================
 #  MITRE ATT&CK: правило срабатывает, если ВСЕ условия из `when`
