@@ -153,7 +153,8 @@ pub fn install(
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging).map_err(|e| UpdateError::Io(staging.clone(), e))?;
     let staged = staging.join(signatures::FORGE_FILE);
-    write(&staged, rules_text.as_bytes())?;
+    crate::store::write(&staged, rules_text.as_bytes())
+        .map_err(|e| UpdateError::Io(staged.clone(), e))?;
     let (rules, sources) = signatures::compile(std::slice::from_ref(&staged))?;
     // Встроенные правила не считаем — это число правил пакета
     let rule_count = rules

@@ -2,20 +2,25 @@
 //!
 //! Каталог базы (по умолчанию `signatures\` рядом с exe):
 //!
-//! - `yara-forge.yar` — пакет YARA Forge, его кладёт `update-rules`;
+//! - `yara-forge.smk` — пакет YARA Forge, его кладёт `update-rules`;
 //! - `custom\*.yar` — свои правила, подхватываются автоматически;
 //! - `info.json` — откуда и когда скачан пакет;
-//! - `compiled-<хэш>.yarc` — скомпилированные правила. Сборка пяти тысяч
+//! - `compiled-<хэш>.smk` — скомпилированные правила. Сборка пяти тысяч
 //!   правил занимает секунды, поэтому результат кэшируется и пересобирается,
 //!   только если какой-то `.yar` новее кэша. В имени — хэш встроенных
 //!   правил, чтобы новая версия smoky не взяла старый кэш.
+//!
+//! Пакет и кэш закодированы, чтобы на них не срабатывали антивирусы
+//! (см. [`crate::store`]).
 
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-pub const FORGE_FILE: &str = "yara-forge.yar";
+pub const FORGE_FILE: &str = "yara-forge.smk";
+/// Пакет в открытом виде от версий smoky до кодирования базы.
+const LEGACY_FORGE_FILE: &str = "yara-forge.yar";
 pub const INFO_FILE: &str = "info.json";
 /// Встроенные правила (EICAR и т. п.): работают и без скачанной базы.
 pub const BUILTIN: &str = include_str!("../../../rules/smoky.yar");
@@ -65,7 +70,30 @@ pub struct SignatureDb {
 pub fn compiled_file() -> String {
     use sha2::{Digest, Sha256};
     let h = hex::encode(Sha256::digest(BUILTIN.as_bytes()));
-    format!("compiled-{}.yarc", &h[..12])
+    format!("compiled-{}.smk", &h[..12])
+}
+
+/// Перевести базу от старых версий на закодированное хранение: открытый
+/// `yara-forge.yar` кодируется, старые кэши `.yarc` удаляются.
+pub fn migrate(dir: &Path) {
+    let legacy = dir.join(LEGACY_FORGE_FILE);
+    if legacy.is_file() {
+        let forge = dir.join(FORGE_FILE);
+        let moved = std::fs::read(&legacy)
+            .and_then(|data| crate::store::write(&forge, &data))
+            .is_ok();
+        if moved {
+            let _ = std::fs::remove_file(&legacy);
+        }
+    }
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with("compiled") && name.ends_with(".yarc") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
 }
 
 fn mtime(p: &Path) -> Option<SystemTime> {
@@ -117,11 +145,12 @@ pub fn compile(files: &[PathBuf]) -> Result<(yara_x::Rules, Vec<SourceReport>), 
         .expect("встроенные правила собираются");
     let mut reports = Vec::new();
     for f in files {
-        let text = std::fs::read_to_string(f).map_err(|e| DbError::Io(f.clone(), e))?;
+        let bytes = crate::store::read(f).map_err(|e| DbError::Io(f.clone(), e))?;
+        let text = String::from_utf8_lossy(&bytes);
         compiler.new_namespace(&namespace(f));
         let before = compiler.errors().len();
         let _ = compiler.add_source(
-            yara_x::SourceCode::from(text.as_str()).with_origin(f.display().to_string()),
+            yara_x::SourceCode::from(text.as_ref()).with_origin(f.display().to_string()),
         );
         let errors = compiler.errors()[before..]
             .iter()
@@ -153,6 +182,7 @@ impl SignatureDb {
     /// Загрузить базу из каталога: из кэша, если он свежий, иначе собрать
     /// заново и обновить кэш.
     pub fn load(dir: &Path) -> Result<Self, DbError> {
+        migrate(dir);
         let files = source_files(dir);
         if files.is_empty() {
             let (rules, sources) = compile(&[])?;
@@ -177,7 +207,7 @@ impl SignatureDb {
             _ => false,
         };
         if cache_fresh {
-            if let Some(rules) = std::fs::read(&cache)
+            if let Some(rules) = crate::store::read(&cache)
                 .ok()
                 .and_then(|b| yara_x::Rules::deserialize(b).ok())
             {
@@ -198,14 +228,14 @@ impl SignatureDb {
         if let Ok(rd) = std::fs::read_dir(dir) {
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
-                if name.starts_with("compiled") && name.ends_with(".yarc") {
+                if name.starts_with("compiled") && e.path() != cache {
                     let _ = std::fs::remove_file(e.path());
                 }
             }
         }
         if let Ok(bytes) = rules.serialize() {
             // Кэш — только ускорение: не записался, и ладно
-            let _ = std::fs::write(&cache, bytes);
+            let _ = crate::store::write(&cache, &bytes);
         }
         let rule_count = rules.iter().len();
         Ok(Self {
@@ -286,5 +316,24 @@ mod tests {
         let again = SignatureDb::load(&d).unwrap();
         assert!(!again.rebuilt);
         assert_eq!(again.rule_count, 3 + builtin);
+    }
+
+    #[test]
+    fn legacy_plain_db_is_encoded() {
+        let d = tmp("legacy");
+        let rule = "rule legacy { strings: $a = \"eval($_POST\" condition: $a }";
+        std::fs::write(d.join(LEGACY_FORGE_FILE), rule).unwrap();
+        std::fs::write(d.join("compiled-000000000000.yarc"), b"old").unwrap();
+
+        let db = SignatureDb::load(&d).unwrap();
+        assert!(!db.builtin_only);
+        assert!(!d.join(LEGACY_FORGE_FILE).exists());
+        assert!(!d.join("compiled-000000000000.yarc").exists());
+        // Ни в пакете, ни в кэше нет открытого текста правил
+        for f in [FORGE_FILE.to_string(), compiled_file()] {
+            let raw = std::fs::read(d.join(&f)).unwrap();
+            assert!(!raw.windows(10).any(|w| w == b"eval($_POS"), "{f}");
+        }
+        assert!(db.rules.iter().any(|r| r.identifier() == "legacy"));
     }
 }

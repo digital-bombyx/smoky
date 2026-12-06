@@ -7,6 +7,7 @@
 pub mod quarantine;
 pub mod scan;
 pub mod signatures;
+pub mod store;
 pub mod update;
 
 pub use quarantine::{Quarantine, QuarantineEntry};

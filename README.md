@@ -68,6 +68,7 @@ The result is `scans\IR_Scan_<date_time>\scan.json` in the [data folder](#-where
 `smoky-cli scan <files and folders>` checks files with [YARA-X](https://github.com/VirusTotal/yara-x) signatures:
 
 - **Database:** a [YARA Forge](https://github.com/YARAHQ/yara-forge) package: `core` (≈5k rules, few false positives), `extended` or `full`. `update-rules` downloads it into `signatures\` in the data folder; it compiles in a couple of seconds and is cached.
+- **Stored encoded.** YARA rules are full of malware strings by design, so other antiviruses (Defender included) used to flag the database itself. The YARA Forge package and the compiled cache are kept XOR-encoded on disk and decoded only in memory. A database from older versions is converted automatically.
 - **Your own rules:** any `.yar` in `signatures\custom\` is picked up automatically.
 - **Built-in EICAR rule** works even without a database, handy to check the scanner is alive.
 - **Severity** follows the rule's score (`score` ≥ 80 is ALERT, lower is WARN). A valid trusted signature lowers it one step: hack-tool and packer rules often fire on legitimate signed software.
