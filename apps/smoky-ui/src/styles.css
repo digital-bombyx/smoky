@@ -541,6 +541,9 @@ select {
   border-radius: 6px;
   padding: 1px 7px;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .mitre a:hover {
   background: rgba(255, 122, 154, 0.1);

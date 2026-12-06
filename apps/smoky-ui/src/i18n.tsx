@@ -98,6 +98,10 @@ const en = {
   "about.installed": "Installed mode",
   "about.thanks": "Built with",
   "about.language": "Language",
+  "about.shell": "Explorer",
+  "about.shellItem": "\"Scan with smoky\" in the context menu of files and folders",
+  "about.shellOther": "The menu item launches another copy of smoky. Turn it on again to point it here.",
+  "about.shellHint": "On Windows 11 it is under \"Show more options\".",
 
   "common.error": "Error",
   "common.retry": "Retry",
@@ -202,6 +206,10 @@ const ru: Record<Key, string> = {
   "about.installed": "Установленный режим",
   "about.thanks": "Сделано на",
   "about.language": "Язык",
+  "about.shell": "Проводник",
+  "about.shellItem": "«Проверить в smoky» в контекстном меню файлов и папок",
+  "about.shellOther": "Пункт меню запускает другую копию smoky. Включите его заново, чтобы он открывал эту.",
+  "about.shellHint": "В Windows 11 он в «Показать дополнительные параметры».",
 
   "common.error": "Ошибка",
   "common.retry": "Повторить",

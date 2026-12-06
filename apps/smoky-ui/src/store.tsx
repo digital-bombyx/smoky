@@ -51,6 +51,8 @@ interface Store {
   setScanQuarantine: (q: boolean) => void;
   runScan: () => Promise<void>;
   cancelScan: () => void;
+  /** Пути из проводника: добавить и запустить проверку. */
+  openPaths: (paths: string[]) => void;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -79,6 +81,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   });
   const scanRef = useRef(scan);
   scanRef.current = scan;
+  const runScanRef = useRef<() => Promise<void>>(async () => {});
 
   const refreshReports = useCallback(() => {
     api.reportsList().then(setReports).catch(() => {});
@@ -145,6 +148,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     refreshReports();
     refreshQuarantine();
   };
+  runScanRef.current = runScan;
+
+  // Выделение нескольких файлов в проводнике приходит по одному пути на
+  // запуск: собираем пути, пока они идут, и проверяем всё разом
+  const openTimer = useRef<number | null>(null);
+  const openPaths = useCallback((paths: string[]) => {
+    const s = scanRef.current;
+    const fresh = openTimer.current === null && !s.running;
+    setScan((st) => ({
+      ...st,
+      targets: Array.from(new Set([...(fresh ? [] : st.targets), ...paths])),
+      ...(fresh ? { result: null, error: null } : {}),
+    }));
+    if (s.running) return;
+    if (openTimer.current !== null) window.clearTimeout(openTimer.current);
+    openTimer.current = window.setTimeout(() => {
+      openTimer.current = null;
+      if (!scanRef.current.running) runScanRef.current();
+    }, 700);
+  }, []);
 
   const addTargets = (t: string[]) =>
     setScan((s) => ({ ...s, targets: Array.from(new Set([...s.targets, ...t])) }));
@@ -172,6 +195,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         cancelScan: () => {
           api.cancelScan();
         },
+        openPaths,
       }}
     >
       {children}

@@ -349,6 +349,44 @@ pub fn report_load(id: String) -> Res<Report> {
 }
 
 /// Перезапустить smoky с правами администратора (запрос UAC).
+/// Пути, с которыми smoky запустили (`--scan` из проводника).
+pub struct Startup(pub Mutex<Vec<String>>);
+
+/// Вывести окно на передний план (второй запуск smoky).
+pub fn focus_main(app: &AppHandle) {
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+/// Пути из командной строки; отдаются один раз.
+#[tauri::command]
+pub fn take_startup_paths(startup: tauri::State<'_, Startup>) -> Vec<String> {
+    startup
+        .0
+        .lock()
+        .map(|mut v| std::mem::take(&mut *v))
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn shell_status() -> crate::shell::Status {
+    crate::shell::status()
+}
+
+#[tauri::command]
+pub fn shell_register(lang: String) -> Res<()> {
+    crate::shell::register(&lang).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn shell_unregister() -> Res<()> {
+    crate::shell::unregister().map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

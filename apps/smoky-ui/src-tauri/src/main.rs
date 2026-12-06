@@ -6,16 +6,35 @@
 
 mod commands;
 mod elevated;
+mod shell;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some(elevated::WORKER_FLAG) {
-        std::process::exit(elevated::worker(&args[1..]));
+    match args.first().map(String::as_str) {
+        Some(elevated::WORKER_FLAG) => std::process::exit(elevated::worker(&args[1..])),
+        // Для установщика: язык пункта меню — вторым аргументом
+        Some(shell::REGISTER_FLAG) => {
+            let lang = args.get(1).map(String::as_str).unwrap_or("en");
+            std::process::exit(i32::from(shell::register(lang).is_err()))
+        }
+        Some(shell::UNREGISTER_FLAG) => std::process::exit(i32::from(shell::unregister().is_err())),
+        _ => {}
     }
+    let startup = shell::scan_paths(&args);
     tauri::Builder::default()
+        // Второй запуск (например, из меню проводника) отдаёт пути уже
+        // открытому окну и завершается
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            commands::focus_main(app);
+            let paths = shell::scan_paths(argv.get(1..).unwrap_or_default());
+            if !paths.is_empty() {
+                let _ = tauri::Emitter::emit(app, "open-paths", paths);
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(commands::State::default())
+        .manage(commands::Startup(std::sync::Mutex::new(startup)))
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::db_info,
@@ -29,6 +48,10 @@ fn main() {
             commands::quarantine_delete,
             commands::reports_list,
             commands::report_load,
+            commands::take_startup_paths,
+            commands::shell_status,
+            commands::shell_register,
+            commands::shell_unregister,
         ])
         .run(tauri::generate_context!())
         .expect("не удалось запустить smoky");
