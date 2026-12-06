@@ -171,6 +171,7 @@ fn triage(
         out_dir,
         no_baseline,
         no_memory,
+        cancel: None,
     };
     let res = smoky_app::triage(&opts, &mut |i, n, what| {
         println!("{}", out.paint("36", &format!("[{i}/{n}] {what}...")));
@@ -354,7 +355,7 @@ fn print_reputation(out: &Out, summary: &smoky_scanner::ScanSummary) {
                 ),
                 Some(Verdict::Clean { .. }) => out.paint("32", &format!("  {name}: не детектится")),
                 Some(Verdict::NotFound) => format!("  {name}: неизвестен"),
-                Some(Verdict::Error { message }) => out.paint("33", &format!("  {message}")),
+                Some(Verdict::Error { message, .. }) => out.paint("33", &format!("  {message}")),
             };
             println!("{line}");
         }
@@ -467,6 +468,7 @@ fn main() -> ExitCode {
                 out_dir,
                 quarantine_alerts: quarantine,
                 clamav: clam,
+                trusted_sha256: settings.trusted_sha256(),
             };
             match scan_files(&out, paths, db_dir, opts, lookup) {
                 Ok(code) => ExitCode::from(code as u8),

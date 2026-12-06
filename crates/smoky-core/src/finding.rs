@@ -87,6 +87,9 @@ pub struct Report {
     pub finished: DateTime<Local>,
     pub system: SystemInfo,
     pub findings: Vec<Finding>,
+    /// Что проверяли (для проверки файлов): файлы и папки.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<String>,
 }
 
 impl Report {
@@ -120,6 +123,7 @@ mod tests {
             finished: Local::now(),
             system: SystemInfo::default(),
             findings: vec![],
+            targets: Vec::new(),
         };
         assert_eq!(r.exit_code(), 0);
         r.findings.push(Finding::new("c", Severity::Info, "m"));

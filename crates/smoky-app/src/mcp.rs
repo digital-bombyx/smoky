@@ -217,7 +217,7 @@ impl Server {
                 .map(|e| e.id)
                 .ok_or_else(|| match k {
                     reports::Kind::Triage => {
-                        "No triage report yet. Ask the user to run System triage in the smoky app."
+                        "No triage report yet. Ask the user to run System check in the smoky app."
                             .to_string()
                     }
                     reports::Kind::FileScan => "No file scan report yet.".to_string(),
@@ -362,9 +362,11 @@ impl Server {
             return Err(format!("not found: {}", p.display()));
         }
         let db = crate::load_db(None).map_err(|e| e.to_string())?;
+        let settings = crate::settings::Settings::load();
         let opts = crate::ScanFilesOptions {
             out_dir: Some(self.scans.clone()),
-            clamav: crate::clamav_from_settings(&crate::settings::Settings::load()),
+            clamav: crate::clamav_from_settings(&settings),
+            trusted_sha256: settings.trusted_sha256(),
             ..Default::default()
         };
         let res =
@@ -413,7 +415,7 @@ impl Server {
         }
         let keys = crate::settings::Settings::load().reputation;
         if !keys.any() {
-            return Err("No MalwareBazaar or VirusTotal key. The user can add one in the smoky app, About page.".into());
+            return Err("No MalwareBazaar or VirusTotal key. The user can add one in the smoky app, Settings page.".into());
         }
         Ok(json!({ "results": smoky_scanner::reputation::lookup(&keys, &hashes) }))
     }
@@ -595,6 +597,7 @@ mod tests {
                 Finding::new("Defender", Severity::Warn, "Tamper Protection is DISABLED"),
                 Finding::new("Baseline Diff", Severity::Info, "No changes"),
             ],
+            targets: Vec::new(),
         };
         reports::save(&scans, reports::Kind::Triage, &report).unwrap();
         (
