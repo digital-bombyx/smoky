@@ -77,7 +77,7 @@ function DetectionItem({ d }: { d: Detection }) {
 
 export function Scan() {
   const { t, lang } = useI18n();
-  const { scan, addTargets, setTargets, setScanQuarantine, runScan, cancelScan } = useStore();
+  const { info, scan, addTargets, setTargets, setScanQuarantine, runScan, cancelScan } = useStore();
   const [over, setOver] = useState(false);
 
   useEffect(() => {
@@ -132,7 +132,10 @@ export function Scan() {
           </div>
 
           {scan.targets.length === 0 ? (
-            <div className={`dropzone ${over ? "over" : ""}`}>{over ? t("scan.drop") : t("scan.empty")}</div>
+            <div className={`dropzone ${over ? "over" : ""}`}>
+              {over ? t("scan.drop") : t("scan.empty")}
+              {!over && info?.is_admin && <div className="small muted">{t("scan.dropAdmin")}</div>}
+            </div>
           ) : (
             <div className={`targets ${over ? "dropzone over" : ""}`}>
               {scan.targets.map((p) => (
