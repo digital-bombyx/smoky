@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Activity, FileSearch, FileText, Info, LayoutDashboard, Loader2, ShieldAlert, ShieldCheck } from "lucide-react";
 import logo from "./assets/logo.png";
-import { api, errorText } from "./api";
 import { TitleBar } from "./components";
 import { useI18n } from "./i18n";
 import { useStore } from "./store";
@@ -18,7 +17,6 @@ export function App() {
   const { t } = useI18n();
   const { info, triage, scan, quarantineCount } = useStore();
   const [page, setPage] = useState<Page>("overview");
-  const [adminErr, setAdminErr] = useState<string | null>(null);
 
   const nav: { id: Page; icon: typeof Activity; busy?: boolean; badge?: number }[] = [
     { id: "overview", icon: LayoutDashboard },
@@ -29,7 +27,6 @@ export function App() {
     { id: "about", icon: Info },
   ];
 
-  const restart = () => api.restartAsAdmin().catch((e) => setAdminErr(errorText(e)));
 
   return (
     <div className="app">
@@ -65,15 +62,6 @@ export function App() {
           )}
         </aside>
         <main className="main">
-          {info && !info.is_admin && (page === "triage" || page === "overview") && (
-            <div className="banner">
-              <ShieldAlert size={18} />
-              <span className="grow">{adminErr ?? t("admin.no")}</span>
-              <button className="btn sm" onClick={restart}>
-                {t("admin.restart")}
-              </button>
-            </div>
-          )}
           {page === "overview" && <Overview go={setPage} />}
           {page === "triage" && <Triage />}
           {page === "scan" && <Scan />}

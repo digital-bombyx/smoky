@@ -7,7 +7,7 @@ import { useStore } from "../store";
 
 export function Triage() {
   const { t, lang } = useI18n();
-  const { triage, runTriage } = useStore();
+  const { info, triage, runTriage } = useStore();
   const [noBaseline, setNoBaseline] = useState(false);
   const p = triage.progress;
   const result = triage.result;
@@ -36,6 +36,7 @@ export function Triage() {
               {t("triage.noBaseline")}
             </label>
           </div>
+          {info && !info.is_admin && <div className="muted small">{t("triage.uac")}</div>}
           {triage.running && (
             <div className="stack" style={{ gap: 8 }}>
               <Progress value={p ? p.step / p.total : 0} indeterminate={!p} />

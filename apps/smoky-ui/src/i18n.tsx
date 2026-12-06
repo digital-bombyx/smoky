@@ -11,8 +11,6 @@ const en = {
   "nav.reports": "Reports",
   "nav.about": "About",
 
-  "admin.no": "Not running as administrator — triage will miss some processes, services and the security log.",
-  "admin.restart": "Restart as administrator",
   "admin.yes": "Administrator",
 
   "sev.ALERT": "Alert",
@@ -47,6 +45,7 @@ const en = {
   "triage.subtitle": "A snapshot of the system checked by heuristics. Takes about a minute.",
   "triage.run": "Start triage",
   "triage.running": "Running…",
+  "triage.uac": "Windows will ask for administrator rights: triage needs them to see every process, service and the security log.",
   "triage.noBaseline": "Don't compare with the previous run",
   "triage.done": "Triage finished",
 
@@ -116,8 +115,6 @@ const ru: Record<Key, string> = {
   "nav.reports": "Отчёты",
   "nav.about": "О программе",
 
-  "admin.no": "Нет прав администратора — триаж не увидит часть процессов, служб и журнал безопасности.",
-  "admin.restart": "Перезапустить от администратора",
   "admin.yes": "Администратор",
 
   "sev.ALERT": "Тревога",
@@ -152,6 +149,7 @@ const ru: Record<Key, string> = {
   "triage.subtitle": "Снимок системы, проверенный эвристиками. Около минуты.",
   "triage.run": "Запустить триаж",
   "triage.running": "Идёт проверка…",
+  "triage.uac": "Windows спросит права администратора: без них триаж не увидит часть процессов, служб и журнал безопасности.",
   "triage.noBaseline": "Не сравнивать с прошлым запуском",
   "triage.done": "Триаж завершён",
 

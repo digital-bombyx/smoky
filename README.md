@@ -86,7 +86,7 @@ Files are scanned in parallel on all cores; files over 100 MB are skipped (`--ma
 - **Quarantine:** restore or delete isolated files.
 - **Reports:** every saved triage and scan, open any of them.
 
-Without administrator rights the app shows a banner with a "restart as administrator" button. The CLI and the app share the same code and data.
+The window runs without administrator rights, so files can be dragged in from Explorer. Triage asks for rights through UAC and runs as a separate hidden process; progress and the report come back to the window. The CLI and the app share the same code and data.
 
 ## 📦 Running
 

@@ -5,8 +5,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod elevated;
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some(elevated::WORKER_FLAG) {
+        std::process::exit(elevated::worker(&args[1..]));
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -24,7 +29,6 @@ fn main() {
             commands::quarantine_delete,
             commands::reports_list,
             commands::report_load,
-            commands::restart_as_admin,
         ])
         .run(tauri::generate_context!())
         .expect("не удалось запустить smoky");

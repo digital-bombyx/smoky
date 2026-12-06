@@ -169,11 +169,7 @@ pub async fn run_triage(
 ) -> Res<RunResult> {
     let _busy = Busy::take(&state.triage_busy, "Триаж")?;
     blocking(move || {
-        let opts = smoky_app::TriageOptions {
-            no_baseline,
-            ..Default::default()
-        };
-        let res = smoky_app::triage(&opts, &mut |step, total, what| {
+        let mut progress = |step: usize, total: usize, what: &str| {
             let _ = app.emit(
                 "triage-progress",
                 TriageProgress {
@@ -182,8 +178,22 @@ pub async fn run_triage(
                     what: what.to_string(),
                 },
             );
-        })
-        .map_err(|e| e.to_string())?;
+        };
+        // Без прав триаж уходит в отдельный процесс через UAC
+        if !smoky_collectors::system::is_admin() {
+            let path = crate::elevated::run(no_baseline, &mut progress)?;
+            let report = smoky_app::reports::load(&path).map_err(|e| e.to_string())?;
+            return Ok(RunResult {
+                report_id: report_id(&path),
+                report_path: path.display().to_string(),
+                report,
+            });
+        }
+        let opts = smoky_app::TriageOptions {
+            no_baseline,
+            ..Default::default()
+        };
+        let res = smoky_app::triage(&opts, &mut progress).map_err(|e| e.to_string())?;
         Ok(RunResult {
             report_id: report_id(&res.report_path),
             report_path: res.report_path.display().to_string(),
@@ -339,41 +349,6 @@ pub fn report_load(id: String) -> Res<Report> {
 }
 
 /// Перезапустить smoky с правами администратора (запрос UAC).
-#[tauri::command]
-pub fn restart_as_admin(app: AppHandle) -> Res<()> {
-    #[cfg(windows)]
-    {
-        use windows::core::{HSTRING, PCWSTR};
-        use windows::Win32::UI::Shell::ShellExecuteW;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let exe = HSTRING::from(exe.as_os_str());
-        let verb = HSTRING::from("runas");
-        let h = unsafe {
-            ShellExecuteW(
-                None,
-                &verb,
-                &exe,
-                PCWSTR::null(),
-                PCWSTR::null(),
-                SW_SHOWNORMAL,
-            )
-        };
-        // ShellExecute возвращает > 32 при успехе; отказ в UAC — ошибка
-        if h.0 as isize <= 32 {
-            return Err("Запуск от имени администратора отменён".into());
-        }
-        app.exit(0);
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = app;
-        Err("Доступно только в Windows".into())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

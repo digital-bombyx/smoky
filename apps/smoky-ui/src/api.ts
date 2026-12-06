@@ -124,7 +124,6 @@ export const api = {
   quarantineDelete: (id: string) => invoke<void>("quarantine_delete", { id }),
   reportsList: () => invoke<ReportEntry[]>("reports_list"),
   reportLoad: (id: string) => invoke<Report>("report_load", { id }),
-  restartAsAdmin: () => invoke<void>("restart_as_admin"),
 };
 
 export const on = {
