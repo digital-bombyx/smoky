@@ -142,9 +142,12 @@ code,
   padding: 0 8px 18px;
 }
 .brand img {
-  width: 44px;
-  height: 44px;
-  filter: drop-shadow(0 0 12px rgba(224, 16, 58, 0.45));
+  width: 56px;
+  height: 56px;
+  margin: -6px -4px -6px -8px;
+  /* края тёмного фона иконки растворяются в фоне панели */
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 42%, transparent 70%);
+  mask-image: radial-gradient(circle at 50% 50%, #000 42%, transparent 70%);
 }
 .brand .name {
   font-size: 22px;
@@ -323,24 +326,9 @@ code,
   position: relative;
   overflow: hidden;
 }
-.action-card::after {
-  content: "";
-  position: absolute;
-  inset: auto -40px -60px auto;
-  width: 180px;
-  height: 180px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(176, 23, 156, 0.22), transparent 70%);
-  pointer-events: none;
-}
 .action-card .icon {
-  width: 42px;
-  height: 42px;
-  border-radius: 11px;
-  display: grid;
-  place-items: center;
-  background: var(--gradient);
-  color: #fff;
+  color: var(--accent-hover);
+  filter: drop-shadow(0 0 6px rgba(255, 45, 85, 0.45));
 }
 
 .banner {
@@ -372,6 +360,18 @@ code,
   font-size: 12px;
   font-weight: 600;
   border: 1px solid transparent;
+}
+.pill.ALERT::before,
+.pill.WARN::before,
+.pill.INFO::before,
+.pill.clean::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
 }
 .pill.ALERT {
   color: var(--alert);
