@@ -22,6 +22,28 @@ It doesn't sit in the background: run it when you want to check the system or a 
 > [!NOTE]
 > **Early development, no releases yet.** The app, the command line, the installer and the portable build work; builds are on the [Actions](https://github.com/digital-bombyx/smoky/actions) page. smoky is an on-demand scanner and incident triage tool. It doesn't replace a real-time antivirus ([see the comparison](#%EF%B8%8F-smoky-and-microsoft-defender)).
 
+## 📸 Screenshots
+
+<table>
+  <tr>
+    <td align="center" colspan="2"><b>Overview</b><br><a href="docs/screenshots/en/overview.png"><img src="docs/screenshots/en/overview.png" alt="Overview" /></a></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><b>System check</b><br><a href="docs/screenshots/en/triage.png"><img src="docs/screenshots/en/triage.png" alt="System check" /></a></td>
+    <td align="center" width="50%"><b>File scan</b><br><a href="docs/screenshots/en/scan.png"><img src="docs/screenshots/en/scan.png" alt="File scan" /></a></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><b>Quarantine</b><br><a href="docs/screenshots/en/quarantine.png"><img src="docs/screenshots/en/quarantine.png" alt="Quarantine" /></a></td>
+    <td align="center" width="50%"><b>Reports</b><br><a href="docs/screenshots/en/reports.png"><img src="docs/screenshots/en/reports.png" alt="Reports" /></a></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><b>Settings</b><br><a href="docs/screenshots/en/settings.png"><img src="docs/screenshots/en/settings.png" alt="Settings" /></a></td>
+    <td align="center" width="50%"><b>About</b><br><a href="docs/screenshots/en/about.png"><img src="docs/screenshots/en/about.png" alt="About" /></a></td>
+  </tr>
+</table>
+
+<sub>Test data: names, paths and detections on the screenshots are made up.</sub>
+
 ## 🧩 Features
 
 ### 🔎 System triage
@@ -83,7 +105,7 @@ The result is `scans\IR_Scan_<date_time>\scan.json` in the [data folder](#-where
 - **Severity** follows the rule's score (`score` ≥ 80 is ALERT, lower is WARN). A valid signature lowers WARN to INFO (hack-tool and packer rules often fire on legitimate signed software); ALERT is lowered only for Microsoft-signed files, so malware signed with a stolen certificate still goes to quarantine. Revoked certificates don't count, and ClamAV ALERTs are never lowered.
 - **Quarantine:** with `--quarantine` files with an ALERT are moved to `quarantine\` in altered form (they can't be run by accident). `smoky-cli quarantine list | restore <id> | delete <id>`.
 
-- **ClamAV as a second engine (optional):** if [ClamAV](https://www.clamav.net) is installed, smoky also runs `clamscan` over the same files after YARA and merges its detections (PUA and heuristics are WARN, the rest ALERT). Turn it on in About, or per scan with `smoky-cli scan --clamav` (`--no-clamav` to skip). smoky looks for it in PATH and `Program Files\ClamAV`, or takes the path you give. ClamAV is called as a separate program: its library is GPLv2-only and can't be linked into GPL-3.0 code. Its database is updated by its own `freshclam`.
+- **ClamAV as a second engine (optional):** if [ClamAV](https://www.clamav.net) is installed, smoky also runs `clamscan` over the same files after YARA and merges its detections (PUA and heuristics are WARN, the rest ALERT). Turn it on in Settings, or per scan with `smoky-cli scan --clamav` (`--no-clamav` to skip). smoky looks for it in PATH and `Program Files\ClamAV`, or takes the path you give. ClamAV is called as a separate program: its library is GPLv2-only and can't be linked into GPL-3.0 code. Its database is updated by its own `freshclam`.
 
 Files are scanned in parallel on all cores; files over 100 MB are skipped (`--max-size-mb`). The result is `scans\File_Scan_<date_time>\scan.json`.
 
@@ -100,7 +122,7 @@ Triage also runs the YARA rules over the memory of running processes. That's whe
 
 Optional and off by default. With your own free key, the SHA-256 of what the scan found is checked against [MalwareBazaar](https://bazaar.abuse.ch) and/or [VirusTotal](https://www.virustotal.com): the malware family, how many engines detect it, first seen. **Only the hash is sent, never the file.**
 
-- Keys are entered in the app under About (or in `settings.json` in the data folder). Lookup can run automatically after every scan or by a button.
+- Keys are entered in the app under Settings → Online check (or in `settings.json` in the data folder); on Windows they are encrypted with DPAPI. Lookup can run automatically after every scan or by a button.
 - CLI: `smoky-cli scan <path> --lookup`.
 
 ### ⏰ Fresh signatures
@@ -116,7 +138,7 @@ If the signature database is older than 7 days or not downloaded, the Overview a
 - **File scan:** pick files and folders or drop them onto the window; progress, cancel, detections with a "to quarantine" button.
 - **Quarantine:** restore or delete isolated files.
 - **Reports:** every saved triage and scan, open any of them.
-- **Explorer menu:** "Scan with smoky" on files, folders and drives opens the app and starts the scan; several selected files go into one scan. The installer adds the item, the portable version turns it on in About. On Windows 11 it is under "Show more options".
+- **Explorer menu:** "Scan with smoky" on files, folders and drives opens the app and starts the scan; several selected files go into one scan. The installer adds the item, the portable version turns it on in Settings. On Windows 11 it is under "Show more options".
 
 The window runs without administrator rights, so files can be dragged in from Explorer. Triage asks for rights through UAC and runs as a separate hidden process; progress and the report come back to the window. The CLI and the app share the same code and data.
 
@@ -201,7 +223,7 @@ smoky doesn't compete with Defender, it fills in what Defender doesn't show. Kee
 
 smoky has a built-in [MCP](https://modelcontextprotocol.io) server, so you can ask Claude about your results right in the chat: "what's alarming in my latest triage?", "what changed since last week?", "is this process legit?". It works with the **Claude Desktop** app on a regular subscription, no API key needed, and with Claude Code.
 
-- **Connect:** About → AI assistant → "Connect to Claude Desktop", then restart Claude Desktop. For Claude Code the same page copies the `claude mcp add` command.
+- **Connect:** Settings → AI assistant → "Connect to Claude Desktop", then restart Claude Desktop. For Claude Code the same page copies the `claude mcp add` command.
 - **Manually:** add to `claude_desktop_config.json`:
   ```json
   { "mcpServers": { "smoky": { "command": "C:\\path\\to\\smoky.exe", "args": ["--mcp"] } } }

@@ -43,7 +43,7 @@ pub enum Msg {
 }
 
 /// Аргументы исполнителя: `<каталог данных> <канал> [--no-baseline]
-/// [--user-sid SID] [--user-profile ПУТЬ]`. Возвращает код выхода.
+/// [--cancel-file ПУТЬ] [--user-sid SID] [--user-profile ПУТЬ]`. Возвращает код выхода.
 pub fn worker(args: &[String]) -> i32 {
     let (Some(data_dir), Some(chan)) = (args.first(), args.get(1)) else {
         return 2;
@@ -80,11 +80,20 @@ pub fn worker(args: &[String]) -> i32 {
             let _ = out.flush();
         }
     };
+    // Окно просит отменить, создавая файл-флаг `--cancel-file`. Исполнитель
+    // его только проверяет, а удаляет окно: удаление по пути из аргументов
+    // с правами администратора не нужно
+    let cancel_file = opt("--cancel-file").map(PathBuf::from);
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let opts = smoky_app::TriageOptions {
         no_baseline,
+        cancel: Some(cancel.clone()),
         ..Default::default()
     };
     let res = smoky_app::triage(&opts, &mut |step, total, what| {
+        if cancel_file.as_deref().is_some_and(Path::exists) {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         send(&Msg::Progress {
             step,
             total,
@@ -198,11 +207,13 @@ fn quote(p: &Path) -> String {
     format!("\"{}\"", s.trim_end_matches('\\'))
 }
 
-/// Запустить триаж с правами и дождаться отчёта.
+/// Запустить триаж с правами и дождаться отчёта. `cancelled()` опрашивается
+/// в цикле ожидания: при отмене исполнитель останавливается после текущего шага.
 #[cfg(windows)]
 pub fn run(
     no_baseline: bool,
     progress: &mut dyn FnMut(usize, usize, &str),
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<Verified, String> {
     use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::Foundation::{
@@ -248,7 +259,7 @@ pub fn run(
     };
     if pipe.is_invalid() {
         return Err(format!(
-            "Не удалось создать канал: {}",
+            "@triage_pipe_failed|{}",
             std::io::Error::last_os_error()
         ));
     }
@@ -263,6 +274,10 @@ pub fn run(
     if no_baseline {
         params.push_str(" --no-baseline");
     }
+    // Отмена — файлом-флагом во временном каталоге окна: канал односторонний
+    let cancel_file =
+        std::env::temp_dir().join(format!("smoky-cancel-{}", uuid::Uuid::new_v4().simple()));
+    params.push_str(&format!(" --cancel-file {}", quote(&cancel_file)));
     if let Some(sid) = current_user_sid() {
         params.push_str(&format!(" --user-sid {sid}"));
     }
@@ -282,10 +297,11 @@ pub fn run(
         ..Default::default()
     };
     if let Err(e) = unsafe { ShellExecuteExW(&mut info) } {
+        let _ = std::fs::remove_file(&cancel_file);
         return Err(if e.code() == ERROR_CANCELLED.to_hresult() {
-            "Запуск с правами администратора отменён".into()
+            "@uac_cancelled".into()
         } else {
-            format!("Не удалось запустить триаж с правами: {e}")
+            format!("@uac_failed|{e}")
         });
     }
     let process = Owned(info.hProcess);
@@ -298,7 +314,11 @@ pub fn run(
     let mut pos = 0;
     let mut result = None;
     let mut buf = vec![0u8; 16 * 1024];
+    let mut cancel_sent = false;
     loop {
+        if !cancel_sent && cancelled() {
+            cancel_sent = std::fs::write(&cancel_file, b"").is_ok();
+        }
         // SAFETY: хэндл процесса жив до конца функции.
         let finished = unsafe { WaitForSingleObject(process.0, 150) } == WAIT_OBJECT_0;
         if !connected {
@@ -313,9 +333,8 @@ pub fn run(
                 // SAFETY: канал подключён, client — наш.
                 let _ = unsafe { GetNamedPipeClientProcessId(pipe.0, &mut client) };
                 if client != worker_pid {
-                    return Err(format!(
-                        "Канал триажа занят чужим процессом (PID {client}) — результат не принят"
-                    ));
+                    let _ = std::fs::remove_file(&cancel_file);
+                    return Err(format!("@triage_pipe_foreign|{client}"));
                 }
                 connected = true;
             }
@@ -351,18 +370,21 @@ pub fn run(
             break;
         }
         if started.elapsed() > WORKER_TIMEOUT {
-            return Err("Триаж с правами не ответил за 30 минут".into());
+            let _ = std::fs::remove_file(&cancel_file);
+            return Err("@triage_timeout".into());
         }
     }
-    result.unwrap_or_else(|| Err("Триаж с правами завершился без результата".into()))
+    let _ = std::fs::remove_file(&cancel_file);
+    result.unwrap_or_else(|| Err("@triage_no_result".into()))
 }
 
 #[cfg(not(windows))]
 pub fn run(
     _no_baseline: bool,
     _progress: &mut dyn FnMut(usize, usize, &str),
+    _cancelled: &dyn Fn() -> bool,
 ) -> Result<Verified, String> {
-    Err("Доступно только в Windows".into())
+    Err("@windows_only".into())
 }
 
 #[cfg(test)]

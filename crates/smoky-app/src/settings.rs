@@ -1,7 +1,10 @@
 //! Настройки smoky: `settings.json` в каталоге данных.
 //!
-//! Ключи сервисов репутации лежат здесь открытым текстом — это ключи
-//! бесплатных API, а файл находится в профиле пользователя.
+//! Ключи сервисов репутации в Windows шифруются DPAPI (привязка к
+//! пользователю Windows): в файле они хранятся как `dpapi:<hex>`. На другой
+//! машине или под другим пользователем расшифровать их нельзя — тогда ключ
+//! считается незаданным. Старые ключи открытым текстом читаются и при
+//! следующем сохранении шифруются.
 
 use serde::{Deserialize, Serialize};
 use smoky_scanner::reputation::Keys;
@@ -18,6 +21,19 @@ pub struct Settings {
     /// ClamAV как второй движок проверки файлов.
     #[serde(default)]
     pub clamav: ClamSettings,
+    /// Чему пользователь доверяет: такие находки не показываются, а файлы
+    /// не уходят в карантин.
+    #[serde(default)]
+    pub trusted: Vec<Trusted>,
+}
+
+/// Исключение. `key` — `sha256:<хэш>` для файла или `finding:<отпечаток>`
+/// для находки триажа; `label` — что показать пользователю.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Trusted {
+    pub key: String,
+    #[serde(default)]
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -42,13 +58,25 @@ impl Settings {
         let Ok(text) = std::fs::read_to_string(path) else {
             return Self::default();
         };
-        match serde_json::from_str(text.trim_start_matches('\u{feff}')) {
+        let mut s: Self = match serde_json::from_str(text.trim_start_matches('\u{feff}')) {
             Ok(s) => s,
             Err(_) => {
                 let _ = std::fs::copy(path, path.with_extension("json.broken"));
-                Self::default()
+                return Self::default();
             }
-        }
+        };
+        s.reputation.malwarebazaar = unprotect(&s.reputation.malwarebazaar);
+        s.reputation.virustotal = unprotect(&s.reputation.virustotal);
+        s
+    }
+
+    /// SHA-256 доверенных файлов.
+    pub fn trusted_sha256(&self) -> Vec<String> {
+        self.trusted
+            .iter()
+            .filter_map(|t| t.key.strip_prefix("sha256:"))
+            .map(str::to_lowercase)
+            .collect()
     }
 
     pub fn load() -> Self {
@@ -59,13 +87,106 @@ impl Settings {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let text = serde_json::to_string_pretty(self).expect("serializable");
+        let mut disk = self.clone();
+        disk.reputation.malwarebazaar = protect(&self.reputation.malwarebazaar);
+        disk.reputation.virustotal = protect(&self.reputation.virustotal);
+        let text = serde_json::to_string_pretty(&disk).expect("serializable");
         // Атомарно: оборванная запись не оставит битый файл
         smoky_scanner::store::write_atomic(path, text.as_bytes())
     }
 
     pub fn save(&self) -> std::io::Result<()> {
         self.save_to(&file())
+    }
+}
+
+const DPAPI: &str = "dpapi:";
+
+/// Зашифровать ключ для файла настроек (в Windows — DPAPI).
+fn protect(key: &str) -> String {
+    if key.is_empty() {
+        return String::new();
+    }
+    match dpapi::protect(key.as_bytes()) {
+        Some(blob) => format!("{DPAPI}{}", hex::encode(blob)),
+        None => key.to_string(),
+    }
+}
+
+/// Расшифровать ключ из файла настроек; не вышло — пустой ключ.
+fn unprotect(stored: &str) -> String {
+    let Some(h) = stored.strip_prefix(DPAPI) else {
+        return stored.to_string();
+    };
+    hex::decode(h)
+        .ok()
+        .and_then(|b| dpapi::unprotect(&b))
+        .and_then(|b| String::from_utf8(b).ok())
+        .unwrap_or_default()
+}
+
+#[cfg(windows)]
+mod dpapi {
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Cryptography::{
+        CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+
+    fn run(data: &[u8], encrypt: bool) -> Option<Vec<u8>> {
+        let input = CRYPT_INTEGER_BLOB {
+            cbData: u32::try_from(data.len()).ok()?,
+            pbData: data.as_ptr().cast_mut(),
+        };
+        let mut out = CRYPT_INTEGER_BLOB::default();
+        // SAFETY: входной буфер жив до конца вызова; выходной освобождаем
+        // LocalFree, как требует документация
+        unsafe {
+            let res = if encrypt {
+                CryptProtectData(
+                    &input,
+                    None,
+                    None,
+                    None,
+                    None,
+                    CRYPTPROTECT_UI_FORBIDDEN,
+                    &mut out,
+                )
+            } else {
+                CryptUnprotectData(
+                    &input,
+                    None,
+                    None,
+                    None,
+                    None,
+                    CRYPTPROTECT_UI_FORBIDDEN,
+                    &mut out,
+                )
+            };
+            res.ok()?;
+            let bytes = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
+            let _ = LocalFree(Some(HLOCAL(out.pbData.cast())));
+            Some(bytes)
+        }
+    }
+
+    pub fn protect(data: &[u8]) -> Option<Vec<u8>> {
+        run(data, true)
+    }
+
+    pub fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
+        run(data, false)
+    }
+}
+
+/// Не в Windows шифровать нечем: ключи хранятся как есть.
+#[cfg(not(windows))]
+mod dpapi {
+    pub fn protect(_: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+
+    pub fn unprotect(_: &[u8]) -> Option<Vec<u8>> {
+        None
     }
 }
 
@@ -94,5 +215,26 @@ mod tests {
         assert!(!Settings::load_from(&p).auto_lookup);
         assert!(d.join("settings.json.broken").is_file());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn trusted_hashes_and_unreadable_dpapi() {
+        let s = Settings {
+            trusted: vec![
+                Trusted {
+                    key: "sha256:ABC".into(),
+                    label: "x".into(),
+                },
+                Trusted {
+                    key: "finding:y".into(),
+                    label: "y".into(),
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(s.trusted_sha256(), vec!["abc".to_string()]);
+        // Ключ, который нельзя расшифровать, считается незаданным
+        assert_eq!(unprotect("dpapi:zz"), "");
+        assert_eq!(unprotect("plain"), "plain");
     }
 }

@@ -44,6 +44,9 @@ pub enum Verdict {
     NotFound,
     Error {
         message: String,
+        /// Код для перевода в интерфейсе: `bad_key`, `rate_limit`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        code: Option<&'static str>,
     },
 }
 
@@ -62,12 +65,17 @@ fn is_sha256(h: &str) -> bool {
 }
 
 fn http_error(service: &str, e: ureq::Error) -> Verdict {
-    let message = match e {
-        ureq::Error::StatusCode(401 | 403) => format!("{service}: ключ не подошёл"),
-        ureq::Error::StatusCode(429) => format!("{service}: превышен лимит запросов"),
-        e => format!("{service}: {e}"),
+    let (message, code) = match e {
+        ureq::Error::StatusCode(401 | 403) => {
+            (format!("{service}: ключ не подошёл"), Some("bad_key"))
+        }
+        ureq::Error::StatusCode(429) => (
+            format!("{service}: превышен лимит запросов"),
+            Some("rate_limit"),
+        ),
+        e => (format!("{service}: {e}"), None),
     };
-    Verdict::Error { message }
+    Verdict::Error { message, code }
 }
 
 /// Разобрать ответ MalwareBazaar `get_info`.
@@ -77,6 +85,7 @@ pub fn parse_malwarebazaar(sha256: &str, body: &str) -> Verdict {
         Err(e) => {
             return Verdict::Error {
                 message: format!("MalwareBazaar: {e}"),
+                code: None,
             }
         }
     };
@@ -107,9 +116,11 @@ pub fn parse_malwarebazaar(sha256: &str, body: &str) -> Verdict {
         Some("hash_not_found") | Some("no_results") => Verdict::NotFound,
         Some(other) => Verdict::Error {
             message: format!("MalwareBazaar: {other}"),
+            code: None,
         },
         None => Verdict::Error {
             message: "MalwareBazaar: непонятный ответ".into(),
+            code: None,
         },
     }
 }
@@ -121,6 +132,7 @@ pub fn parse_virustotal(sha256: &str, body: &str) -> Verdict {
         Err(e) => {
             return Verdict::Error {
                 message: format!("VirusTotal: {e}"),
+                code: None,
             }
         }
     };

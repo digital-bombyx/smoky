@@ -1,5 +1,8 @@
 //! Команды для фронтенда. Долгие операции (триаж, проверка, загрузка
 //! базы) идут в отдельном потоке и шлют прогресс событиями.
+//!
+//! Ошибки, которые интерфейс переводит сам, приходят кодом:
+//! `@код` или `@код|параметр` (см. `errorText` в `api.ts`). Прочие — как есть.
 
 use serde::Serialize;
 use smoky_app::{paths, reports};
@@ -19,6 +22,7 @@ pub struct State {
     scan_busy: AtomicBool,
     update_busy: AtomicBool,
     scan_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    triage_cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 type Res<T> = Result<T, String>;
@@ -27,9 +31,10 @@ type Res<T> = Result<T, String>;
 struct Busy<'a>(&'a AtomicBool);
 
 impl<'a> Busy<'a> {
+    /// `what` — код занятой операции: `triage`, `scan`, `update`.
     fn take(flag: &'a AtomicBool, what: &str) -> Res<Self> {
         if flag.swap(true, Ordering::SeqCst) {
-            return Err(format!("{what} уже выполняется"));
+            return Err(format!("@busy_{what}"));
         }
         Ok(Self(flag))
     }
@@ -127,7 +132,7 @@ pub async fn update_rules(
     state: tauri::State<'_, State>,
     package: String,
 ) -> Res<DbInfo> {
-    let _busy = Busy::take(&state.update_busy, "Обновление базы")?;
+    let _busy = Busy::take(&state.update_busy, "update")?;
     let dir = paths::signatures_dir();
     blocking(move || {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -173,8 +178,10 @@ pub async fn run_triage(
     state: tauri::State<'_, State>,
     no_baseline: bool,
 ) -> Res<RunResult> {
-    let _busy = Busy::take(&state.triage_busy, "Триаж")?;
-    blocking(move || {
+    let _busy = Busy::take(&state.triage_busy, "triage")?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    *state.triage_cancel.lock().map_err(|e| e.to_string())? = Some(cancel.clone());
+    let result = blocking(move || {
         let mut progress = |step: usize, total: usize, what: &str| {
             let _ = app.emit(
                 "triage-progress",
@@ -187,7 +194,10 @@ pub async fn run_triage(
         };
         // Без прав триаж уходит в отдельный процесс через UAC
         if !smoky_collectors::system::is_admin() {
-            let v = crate::elevated::run(no_baseline, &mut progress)?;
+            let flag = cancel.clone();
+            let v = crate::elevated::run(no_baseline, &mut progress, &move || {
+                flag.load(Ordering::Relaxed)
+            })?;
             return Ok(RunResult {
                 report_id: report_id(&v.path),
                 report_path: v.path.display().to_string(),
@@ -196,6 +206,7 @@ pub async fn run_triage(
         }
         let opts = smoky_app::TriageOptions {
             no_baseline,
+            cancel: Some(cancel),
             ..Default::default()
         };
         let res = smoky_app::triage(&opts, &mut progress).map_err(|e| e.to_string())?;
@@ -205,7 +216,19 @@ pub async fn run_triage(
             report: res.report,
         })
     })
-    .await
+    .await;
+    *state.triage_cancel.lock().map_err(|e| e.to_string())? = None;
+    result
+}
+
+/// Отменить триаж: он остановится после текущего шага.
+#[tauri::command]
+pub fn cancel_triage(state: tauri::State<'_, State>) {
+    if let Ok(guard) = state.triage_cancel.lock() {
+        if let Some(c) = guard.as_ref() {
+            c.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -234,9 +257,9 @@ pub async fn scan_paths(
     quarantine: bool,
 ) -> Res<ScanResult> {
     if paths.is_empty() {
-        return Err("Не выбрано ни одного файла или папки".into());
+        return Err("@no_targets".into());
     }
-    let _busy = Busy::take(&state.scan_busy, "Проверка")?;
+    let _busy = Busy::take(&state.scan_busy, "scan")?;
     let cancel = Arc::new(AtomicBool::new(false));
     *state.scan_cancel.lock().map_err(|e| e.to_string())? = Some(cancel.clone());
 
@@ -258,9 +281,11 @@ pub async fn scan_paths(
 
     let result = blocking(move || {
         let targets: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-        let clamav = smoky_app::clamav_from_settings(&smoky_app::settings::Settings::load());
+        let settings = smoky_app::settings::Settings::load();
+        let clamav = smoky_app::clamav_from_settings(&settings);
         let opts = smoky_app::ScanFilesOptions {
             clamav,
+            trusted_sha256: settings.trusted_sha256(),
             scan: ScanOptions {
                 cancel: Some(cancel),
                 ..Default::default()
@@ -322,6 +347,21 @@ fn quarantine() -> Quarantine {
 // Карантин и отчёты читают и хэшируют файлы целиком: в фоновом потоке,
 // иначе синхронная команда в главном потоке замораживает окно.
 
+/// Ошибка карантина — кодом для интерфейса.
+fn q_err(e: smoky_scanner::quarantine::QuarantineError) -> String {
+    use smoky_scanner::quarantine::QuarantineError as E;
+    match e {
+        E::NotFound(id) => format!("@q_not_found|{id}"),
+        E::Exists(p) => format!("@q_exists|{}", p.display()),
+        E::Corrupted(id) => format!("@q_corrupted|{id}"),
+        E::Changed(p) => format!("@q_changed|{}", p.display()),
+        E::Io(p, e) if e.kind() == std::io::ErrorKind::NotFound => {
+            format!("@file_missing|{}", p.display())
+        }
+        e => e.to_string(),
+    }
+}
+
 #[tauri::command]
 pub async fn quarantine_list() -> Res<Vec<QuarantineEntry>> {
     blocking(|| Ok(quarantine().list())).await
@@ -338,31 +378,25 @@ pub async fn quarantine_file(
     blocking(move || {
         quarantine()
             .put_checked(Path::new(&path), rules, sha256.as_deref())
-            .map_err(|e| e.to_string())
+            .map_err(q_err)
     })
     .await
 }
 
 #[tauri::command]
-pub async fn quarantine_restore(id: String) -> Res<String> {
+pub async fn quarantine_restore(id: String, to: Option<String>) -> Res<String> {
     blocking(move || {
         quarantine()
-            .restore(&id, None)
+            .restore(&id, to.as_deref().map(Path::new))
             .map(|p| p.display().to_string())
-            .map_err(|e| e.to_string())
+            .map_err(q_err)
     })
     .await
 }
 
 #[tauri::command]
 pub async fn quarantine_delete(id: String) -> Res<()> {
-    blocking(move || {
-        quarantine()
-            .delete(&id)
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-    })
-    .await
+    blocking(move || quarantine().delete(&id).map(|_| ()).map_err(q_err)).await
 }
 
 #[tauri::command]
@@ -371,19 +405,143 @@ pub async fn reports_list() -> Res<Vec<reports::ReportEntry>> {
 }
 
 #[tauri::command]
+pub async fn report_delete(id: String) -> Res<()> {
+    blocking(move || reports::delete_by_id(&paths::scans_dir(), &id).map_err(|e| e.to_string()))
+        .await
+}
+
+#[tauri::command]
 pub async fn report_load(id: String) -> Res<Report> {
     blocking(move || reports::load_by_id(&paths::scans_dir(), &id).map_err(|e| e.to_string())).await
 }
 
-/// Перезапустить smoky с правами администратора (запрос UAC).
-#[tauri::command]
-pub fn settings_get() -> smoky_app::settings::Settings {
-    smoky_app::settings::Settings::load()
+/// Состояние ключа без самого ключа: в окно ключи не отдаются.
+#[derive(Serialize)]
+pub struct KeyStatus {
+    set: bool,
+    /// Последние 4 символа — чтобы узнать, какой ключ задан.
+    last4: String,
+}
+
+impl KeyStatus {
+    fn of(key: &str) -> Self {
+        let key = key.trim();
+        let chars: Vec<char> = key.chars().collect();
+        Self {
+            set: !key.is_empty(),
+            last4: chars[chars.len().saturating_sub(4)..].iter().collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct KeysView {
+    malwarebazaar: KeyStatus,
+    virustotal: KeyStatus,
+}
+
+/// Настройки для окна: ключи — только статусом.
+#[derive(Serialize)]
+pub struct SettingsView {
+    reputation: KeysView,
+    auto_lookup: bool,
+    clamav: smoky_app::settings::ClamSettings,
+    trusted: Vec<smoky_app::settings::Trusted>,
+}
+
+fn settings_view(s: &smoky_app::settings::Settings) -> SettingsView {
+    SettingsView {
+        reputation: KeysView {
+            malwarebazaar: KeyStatus::of(&s.reputation.malwarebazaar),
+            virustotal: KeyStatus::of(&s.reputation.virustotal),
+        },
+        auto_lookup: s.auto_lookup,
+        clamav: s.clamav.clone(),
+        trusted: s.trusted.clone(),
+    }
 }
 
 #[tauri::command]
-pub fn settings_set(settings: smoky_app::settings::Settings) -> Res<()> {
-    settings.save().map_err(|e| e.to_string())
+pub fn settings_get() -> SettingsView {
+    settings_view(&smoky_app::settings::Settings::load())
+}
+
+/// Изменение настроек: заданные поля заменяют сохранённые, прочие не
+/// трогаются. Ключ `""` — удалить.
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct SettingsPatch {
+    malwarebazaar: Option<String>,
+    virustotal: Option<String>,
+    auto_lookup: Option<bool>,
+    clamav: Option<smoky_app::settings::ClamSettings>,
+    trusted: Option<Vec<smoky_app::settings::Trusted>>,
+}
+
+fn apply_patch(s: &mut smoky_app::settings::Settings, p: SettingsPatch) {
+    if let Some(k) = p.malwarebazaar {
+        s.reputation.malwarebazaar = k.trim().to_string();
+    }
+    if let Some(k) = p.virustotal {
+        s.reputation.virustotal = k.trim().to_string();
+    }
+    if let Some(v) = p.auto_lookup {
+        s.auto_lookup = v;
+    }
+    if let Some(c) = p.clamav {
+        s.clamav = c;
+    }
+    if let Some(t) = p.trusted {
+        s.trusted = t;
+    }
+}
+
+#[tauri::command]
+pub fn settings_set(patch: SettingsPatch) -> Res<SettingsView> {
+    let mut s = smoky_app::settings::Settings::load();
+    apply_patch(&mut s, patch);
+    s.save().map_err(|e| e.to_string())?;
+    Ok(settings_view(&s))
+}
+
+fn key_of(keys: &smoky_scanner::reputation::Keys, service: &str) -> Res<String> {
+    match service {
+        "malwarebazaar" => Ok(keys.malwarebazaar.clone()),
+        "virustotal" => Ok(keys.virustotal.clone()),
+        _ => Err(format!("unknown service {service}")),
+    }
+}
+
+/// Показать ключ по явной просьбе пользователя (кнопка «Показать»).
+#[tauri::command]
+pub fn settings_reveal_key(service: String) -> Res<String> {
+    key_of(&smoky_app::settings::Settings::load().reputation, &service)
+}
+
+/// SHA-256 тестового файла EICAR: его знают оба сервиса.
+const EICAR_SHA256: &str = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f";
+
+/// Проверить ключ одним запросом с хэшем EICAR.
+#[tauri::command]
+pub async fn settings_check_key(service: String) -> Res<smoky_scanner::reputation::Verdict> {
+    let all = smoky_app::settings::Settings::load().reputation;
+    let key = key_of(&all, &service)?;
+    if key.trim().is_empty() {
+        return Err("@no_keys".into());
+    }
+    let mut keys = smoky_scanner::reputation::Keys::default();
+    if service == "malwarebazaar" {
+        keys.malwarebazaar = key;
+    } else {
+        keys.virustotal = key;
+    }
+    blocking(move || {
+        let r = smoky_scanner::reputation::lookup(&keys, &[EICAR_SHA256.to_string()]);
+        r.into_iter()
+            .next()
+            .and_then(|r| r.malwarebazaar.or(r.virustotal))
+            .ok_or_else(|| "no answer".to_string())
+    })
+    .await
 }
 
 /// Репутация хэшей по ключам из настроек.
@@ -391,7 +549,7 @@ pub fn settings_set(settings: smoky_app::settings::Settings) -> Res<()> {
 pub async fn lookup_hashes(hashes: Vec<String>) -> Res<Vec<smoky_scanner::reputation::Reputation>> {
     let keys = smoky_app::settings::Settings::load().reputation;
     if !keys.any() {
-        return Err("Нет ключа MalwareBazaar или VirusTotal: добавьте его в «О программе»".into());
+        return Err("@no_keys".into());
     }
     blocking(move || Ok(smoky_scanner::reputation::lookup(&keys, &hashes))).await
 }
@@ -445,7 +603,7 @@ pub fn mcp_connect() -> Res<()> {
     let exe = this_exe()?;
     let configs = desktop_configs();
     if configs.is_empty() {
-        return Err("Claude Desktop не найден: установите его с claude.ai/download".into());
+        return Err("@no_claude_desktop".into());
     }
     for c in configs {
         smoky_app::mcp::claude_desktop::register(&c, &exe, &[MCP_FLAG])?;
@@ -510,6 +668,33 @@ mod tests {
         assert!(Busy::take(&f, "x").is_err());
         drop(b);
         assert!(Busy::take(&f, "x").is_ok());
+    }
+
+    #[test]
+    fn key_status_hides_key() {
+        let k = KeyStatus::of("  abcdef123456 ");
+        assert!(k.set);
+        assert_eq!(k.last4, "3456");
+        let e = KeyStatus::of("");
+        assert!(!e.set);
+        assert_eq!(e.last4, "");
+    }
+
+    #[test]
+    fn patch_changes_only_given_fields() {
+        let mut s = smoky_app::settings::Settings::default();
+        s.reputation.virustotal = "vt".into();
+        s.auto_lookup = true;
+        apply_patch(
+            &mut s,
+            SettingsPatch {
+                malwarebazaar: Some(" mb ".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(s.reputation.malwarebazaar, "mb");
+        assert_eq!(s.reputation.virustotal, "vt");
+        assert!(s.auto_lookup);
     }
 
     #[test]

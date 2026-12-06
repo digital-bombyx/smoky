@@ -35,6 +35,8 @@ impl Kind {
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
 struct Summary {
     started: DateTime<Local>,
+    #[serde(default)]
+    targets: Vec<String>,
     alerts: usize,
     warns: usize,
     infos: usize,
@@ -44,6 +46,7 @@ impl Summary {
     fn of(r: &Report) -> Self {
         Self {
             started: r.started,
+            targets: r.targets.clone(),
             alerts: r.count(Severity::Alert),
             warns: r.count(Severity::Warn),
             infos: r.count(Severity::Info),
@@ -95,6 +98,8 @@ pub struct ReportEntry {
     pub kind: Kind,
     pub path: String,
     pub started: DateTime<Local>,
+    /// Что проверяли (для проверки файлов).
+    pub targets: Vec<String>,
     pub alerts: usize,
     pub warns: usize,
     pub infos: usize,
@@ -114,6 +119,15 @@ pub fn load_by_id(scans: &Path, id: &str) -> Result<Report> {
         return Err(AppError::Io(format!("неверный id отчёта: {id}")));
     }
     load(&scans.join(id).join("scan.json"))
+}
+
+/// Удалить отчёт по id.
+pub fn delete_by_id(scans: &Path, id: &str) -> Result<()> {
+    if id.contains(['/', '\\']) || id.contains("..") || Kind::from_dir(id).is_none() {
+        return Err(AppError::Io(format!("неверный id отчёта: {id}")));
+    }
+    let dir = scans.join(id);
+    std::fs::remove_dir_all(&dir).map_err(|e| AppError::Io(format!("{}: {e}", dir.display())))
 }
 
 /// Все отчёты, новые первыми.
@@ -148,6 +162,7 @@ pub fn list(scans: &Path) -> Vec<ReportEntry> {
                 kind,
                 path: path.display().to_string(),
                 started: sum.started,
+                targets: sum.targets,
                 alerts: sum.alerts,
                 warns: sum.warns,
                 infos: sum.infos,
@@ -174,6 +189,7 @@ mod tests {
                 Finding::new("A", Severity::Alert, "a"),
                 Finding::new("B", Severity::Info, "b"),
             ],
+            targets: Vec::new(),
         }
     }
 
@@ -196,5 +212,8 @@ mod tests {
         assert_eq!(back.findings.len(), 2);
         assert!(load_by_id(&dir, "../etc").is_err());
         assert!(load_by_id(&dir, "junk").is_err());
+        assert!(delete_by_id(&dir, "../etc").is_err());
+        delete_by_id(&dir, &list[0].id).unwrap();
+        assert_eq!(super::list(&dir).len(), 2);
     }
 }
