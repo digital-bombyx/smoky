@@ -22,6 +22,20 @@ It doesn't sit in the background: run it when you want to check the system or a 
 > [!NOTE]
 > **Early development, no releases yet.** The app, the command line, the installer and the portable build work; builds are on the [Actions](https://github.com/digital-bombyx/smoky/actions) page. smoky is an on-demand scanner and incident triage tool. It doesn't replace a real-time antivirus ([see the comparison](#%EF%B8%8F-smoky-and-microsoft-defender)).
 
+## 📸 Screenshots
+
+| **Overview** | **System check** |
+|:---:|:---:|
+| <a href="docs/screenshots/en/overview.png"><img src="docs/screenshots/en/overview.png" alt="Overview" /></a> | <a href="docs/screenshots/en/triage.png"><img src="docs/screenshots/en/triage.png" alt="System check" /></a> |
+| **File scan** | **Quarantine** |
+| <a href="docs/screenshots/en/scan.png"><img src="docs/screenshots/en/scan.png" alt="File scan" /></a> | <a href="docs/screenshots/en/quarantine.png"><img src="docs/screenshots/en/quarantine.png" alt="Quarantine" /></a> |
+| **Reports** | **Settings** |
+| <a href="docs/screenshots/en/reports.png"><img src="docs/screenshots/en/reports.png" alt="Reports" /></a> | <a href="docs/screenshots/en/settings.png"><img src="docs/screenshots/en/settings.png" alt="Settings" /></a> |
+| **About** |  |
+| <a href="docs/screenshots/en/about.png"><img src="docs/screenshots/en/about.png" alt="About" /></a> |  |
+
+<sub>Test data: names, paths and detections on the screenshots are made up.</sub>
+
 ## 🧩 Features
 
 ### 🔎 System triage
