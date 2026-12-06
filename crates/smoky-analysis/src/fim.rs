@@ -128,6 +128,76 @@ fn judge(c: &FileChange, rules: &FimRules) -> (Severity, String, Vec<String>) {
     }
 }
 
+fn is_accessibility(path: &str, rules: &FimRules) -> bool {
+    let name = file_name(path);
+    rules
+        .accessibility
+        .iter()
+        .any(|a| a.eq_ignore_ascii_case(&name))
+}
+
+/// Программы, которыми подменяют специальные возможности.
+const BACKDOOR_SHELLS: &[&str] = &[
+    "cmd.exe",
+    "powershell.exe",
+    "explorer.exe",
+    "taskmgr.exe",
+    "conhost.exe",
+];
+
+/// Изменённая программа специальных возможностей: совпадение хэша с
+/// cmd.exe/powershell.exe из того же каталога — ALERT («бэкдор»), без
+/// подписи — ALERT, с подписью — WARN: обновление Windows тоже меняет
+/// sethc.exe, но проверить это стоит руками.
+fn judge_accessibility(c: &FileChange, trusted: bool, files: &dyn FileInspector) -> Finding {
+    let dir = c
+        .path
+        .rsplit_once(['\\', '/'])
+        .map(|(d, _)| d)
+        .unwrap_or_default();
+    let twin = c
+        .new_sha256
+        .as_deref()
+        .filter(|h| !h.is_empty())
+        .and_then(|h| {
+            BACKDOOR_SHELLS.iter().find(|shell| {
+                files
+                    .sha256(&format!("{dir}\\{shell}"))
+                    .is_some_and(|x| x.eq_ignore_ascii_case(h))
+            })
+        });
+    let what = match c.change {
+        ChangeKind::Added => "added",
+        _ => "modified",
+    };
+    let (severity, message) = match (twin, trusted) {
+        (Some(shell), _) => (
+            Severity::Alert,
+            format!(
+                "Accessibility program replaced with a copy of {shell}: {} — logon-screen backdoor",
+                c.path
+            ),
+        ),
+        (None, false) => (
+            Severity::Alert,
+            format!(
+                "Accessibility program {what}, not trusted: {} — classic logon-screen backdoor",
+                c.path
+            ),
+        ),
+        (None, true) => (
+            Severity::Warn,
+            format!(
+                "Accessibility program {what} with a valid signature: {} — verify it is a Windows update",
+                c.path
+            ),
+        ),
+    };
+    Finding::new(CAT, severity, message)
+        .with_mitre(vec!["T1546.008".into()])
+        .with_data(c)
+}
+
 /// Сравнить хэши с прошлым запуском. `previous = None` — первый запуск.
 pub fn diff(
     previous: Option<&FimState>,
@@ -150,8 +220,17 @@ pub fn diff(
 
     let paths: BTreeSet<&String> = old.files.keys().chain(current.files.keys()).collect();
     let mut changes = Vec::new();
+    let mut unreadable = Vec::new();
     for path in paths {
         let (before, now) = (old.files.get(path), current.files.get(path));
+        // Был читаемым, стал нечитаемым: изменение не проверить — это
+        // само по себе стоит показать (файл могли заблокировать нарочно)
+        if let (Some(b), Some(n)) = (before, now) {
+            if !b.sha256.is_empty() && n.sha256.is_empty() {
+                unreadable.push(path.clone());
+                continue;
+            }
+        }
         let change = match (before, now) {
             (None, Some(n)) if !n.sha256.is_empty() => ChangeKind::Added,
             (Some(b), None) if !b.sha256.is_empty() => ChangeKind::Removed,
@@ -172,7 +251,7 @@ pub fn diff(
         });
     }
 
-    if changes.is_empty() {
+    if changes.is_empty() && unreadable.is_empty() {
         return vec![Finding::new(
             CAT,
             Severity::Info,
@@ -191,6 +270,12 @@ pub fn diff(
         let sig = files.signature(&c.path);
         c.signer = sig.signer.clone();
         c.signature = sig.status.clone();
+        // Программы экрана входа (sethc, utilman…) подписью не оправдываются:
+        // копия cmd.exe поверх sethc.exe подписана Microsoft
+        if is_accessibility(&c.path, rules) {
+            out.push(judge_accessibility(&c, sig.trusted, files));
+            continue;
+        }
         if sig.trusted {
             trusted.push(c);
             continue;
@@ -217,6 +302,19 @@ pub fn diff(
                 ),
             )
             .with_data(&trusted),
+        );
+    }
+    if !unreadable.is_empty() {
+        out.push(
+            Finding::new(
+                CAT,
+                Severity::Warn,
+                format!(
+                    "{} protected file(s) became unreadable since {when} — changes cannot be verified",
+                    unreadable.len()
+                ),
+            )
+            .with_data(&unreadable),
         );
     }
     if !removed.is_empty() {
@@ -324,5 +422,41 @@ mod tests {
         let new = state(&[(r"C:\W\System32\lsass.exe", "A")]);
         let f = diff(Some(&old), &new, &rules(), &Sig);
         assert!(f[0].message.starts_with("No changes"));
+    }
+
+    struct CmdTwin;
+    impl FileInspector for CmdTwin {
+        fn signature(&self, _: &str) -> SignatureInfo {
+            SignatureInfo {
+                status: "Valid".into(),
+                signer: "Microsoft Windows".into(),
+                trusted: true,
+            }
+        }
+        fn sha256(&self, path: &str) -> Option<String> {
+            path.ends_with("cmd.exe").then(|| "CMD".into())
+        }
+    }
+
+    #[test]
+    fn signed_sethc_equal_to_cmd_is_alert() {
+        let old = state(&[(r"C:\W\System32\sethc.exe", "A")]);
+        let new = state(&[(r"C:\W\System32\sethc.exe", "cmd")]);
+        let f = diff(Some(&old), &new, &rules(), &CmdTwin);
+        assert_eq!(f[0].severity, Severity::Alert);
+        assert!(f[0].message.contains("copy of cmd.exe"));
+        // Подписанный и не совпадающий с оболочками — WARN, не INFO
+        let new = state(&[(r"C:\W\System32\sethc.exe", "B")]);
+        let f = diff(Some(&old), &new, &rules(), &CmdTwin);
+        assert_eq!(f[0].severity, Severity::Warn);
+    }
+
+    #[test]
+    fn file_that_became_unreadable_is_reported() {
+        let old = state(&[(r"C:\W\System32\x.dll", "A")]);
+        let new = state(&[(r"C:\W\System32\x.dll", "")]);
+        let f = diff(Some(&old), &new, &rules(), &Sig);
+        assert_eq!(f[0].severity, Severity::Warn);
+        assert!(f[0].message.contains("became unreadable"));
     }
 }

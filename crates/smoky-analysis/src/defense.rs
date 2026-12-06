@@ -2,6 +2,7 @@
 //! защиты (RDP, администраторы, фаервол). Порт `Invoke-IRAdditionalChecks`
 //! (часть) и `Invoke-IRDefenseChecks` из IRScout.
 
+use crate::FileInspector;
 use serde::Serialize;
 use smoky_core::snapshot::{SecurityEvent, SystemSnapshot};
 use smoky_core::{Finding, Rules, Severity};
@@ -20,17 +21,37 @@ fn info(category: &str, message: impl Into<String>) -> Finding {
 pub fn wmi(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
     let wl = &rules.persistence.wmi_whitelist;
     let listed = |name: &str| wl.iter().any(|w| w.eq_ignore_ascii_case(name));
-    let mentions = |s: &str| {
-        let s = s.to_lowercase();
-        wl.iter().any(|w| s.contains(&w.to_lowercase()))
+    // Исполняющие потребители — то, ради чего ставят WMI-закрепление;
+    // системные подписки из whitelist такими не бывают, поэтому имя из
+    // whitelist у CommandLine/ActiveScript-потребителя не спасает
+    let executes = |class: &str| {
+        let c = class.to_ascii_lowercase();
+        c.starts_with("commandlineeventconsumer") || c.starts_with("activescripteventconsumer")
+    };
+    // `__EventFilter.Name="X"` → (класс, X)
+    let parse_ref = |r: &str| -> (String, String) {
+        let class = r.split('.').next().unwrap_or_default().to_string();
+        let name = r
+            .split_once("Name=")
+            .map(|(_, n)| n.trim_matches(|c| c == '"' || c == '\\').to_string())
+            .unwrap_or_default();
+        (class, name)
     };
     let w = &snapshot.wmi;
     let filters: Vec<_> = w.filters.iter().filter(|f| !listed(&f.name)).collect();
-    let consumers: Vec<_> = w.consumers.iter().filter(|c| !listed(&c.name)).collect();
+    let consumers: Vec<_> = w
+        .consumers
+        .iter()
+        .filter(|c| !listed(&c.name) || executes(&c.kind))
+        .collect();
     let bindings: Vec<_> = w
         .bindings
         .iter()
-        .filter(|b| !mentions(&b.filter) && !mentions(&b.consumer))
+        .filter(|b| {
+            let (_, filter) = parse_ref(&b.filter);
+            let (class, consumer) = parse_ref(&b.consumer);
+            !(listed(&filter) && listed(&consumer) && !executes(&class))
+        })
         .collect();
 
     let total = filters.len() + consumers.len() + bindings.len();
@@ -103,6 +124,19 @@ pub fn bits(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
     out
 }
 
+/// Регистрация стороннего антивируса подтверждена: его exe подписан и
+/// лежит в защищённом каталоге. Пустую запись в SecurityCenter2 (как
+/// делает defendnot) так не подделать без прав на Program Files.
+fn third_party_av_verified(snapshot: &SystemSnapshot, files: &dyn FileInspector) -> bool {
+    snapshot.defense.av_product_exes.iter().any(|exe| {
+        crate::winpath::is_protected_install_dir(
+            exe,
+            &snapshot.env.system_root,
+            &snapshot.env.program_files,
+        ) && files.signature(exe).trusted
+    })
+}
+
 /// Сторонние антивирусы из Центра безопасности (всё, что не Defender).
 fn third_party_av(snapshot: &SystemSnapshot) -> Vec<&str> {
     snapshot
@@ -118,9 +152,14 @@ fn third_party_av(snapshot: &SystemSnapshot) -> Vec<&str> {
 ///
 /// Отличие от IRScout: если в Центре безопасности зарегистрирован
 /// сторонний антивирус, выключенный Defender — это норма (INFO).
-pub fn defender(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
+pub fn defender(
+    snapshot: &SystemSnapshot,
+    rules: &Rules,
+    files: &dyn FileInspector,
+) -> Vec<Finding> {
     let d = &snapshot.defense;
     let other_av = third_party_av(snapshot);
+    let av_verified = third_party_av_verified(snapshot, files);
     let mut out = Vec::new();
 
     match &d.defender {
@@ -146,6 +185,16 @@ pub fn defender(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
                         "Defender",
                         Severity::Alert,
                         "Real-time protection is DISABLED",
+                    )
+                    .with_mitre(mitre(&["T1562.001"]))
+                } else if !av_verified {
+                    Finding::new(
+                        "Defender",
+                        Severity::Warn,
+                        format!(
+                            "Defender real-time protection is off — registered antivirus could not be verified (no signed product exe): {}",
+                            other_av.join(", ")
+                        ),
                     )
                     .with_mitre(mitre(&["T1562.001"]))
                 } else {
@@ -416,8 +465,16 @@ pub fn config(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
                 disabled_profiles: &'a [P],
                 third_party: &'a [String],
             }
-            info(
+            // Только по имени процесса (не зарегистрирован в Центре
+            // безопасности) — WARN: имя процесса подделать легко
+            let sev = if d.firewall_products.is_empty() {
+                Severity::Warn
+            } else {
+                Severity::Info
+            };
+            Finding::new(
                 "Firewall",
+                sev,
                 format!(
                     "Windows Firewall disabled ({names}) — third-party firewall active: {}",
                     third_party.join(", ")
@@ -493,6 +550,34 @@ mod tests {
         RdpInfo, WmiBinding, WmiConsumer, WmiFilter,
     };
 
+    struct NoFiles;
+    impl FileInspector for NoFiles {
+        fn signature(&self, _: &str) -> smoky_core::snapshot::SignatureInfo {
+            smoky_core::snapshot::SignatureInfo {
+                status: "NotSigned".into(),
+                signer: String::new(),
+                trusted: false,
+            }
+        }
+        fn sha256(&self, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    struct AllSigned;
+    impl FileInspector for AllSigned {
+        fn signature(&self, _: &str) -> smoky_core::snapshot::SignatureInfo {
+            smoky_core::snapshot::SignatureInfo {
+                status: "Valid".into(),
+                signer: "CN=Vendor".into(),
+                trusted: true,
+            }
+        }
+        fn sha256(&self, _: &str) -> Option<String> {
+            None
+        }
+    }
+
     fn rules() -> Rules {
         Rules::builtin()
     }
@@ -531,6 +616,23 @@ mod tests {
     }
 
     #[test]
+    fn wmi_whitelisted_name_with_command_consumer_is_alert() {
+        let mut s = SystemSnapshot::default();
+        s.wmi.consumers.push(WmiConsumer {
+            name: "SCM Event Log Consumer".into(),
+            kind: "CommandLineEventConsumer".into(),
+            command: "cmd /c evil".into(),
+        });
+        s.wmi.bindings.push(WmiBinding {
+            filter: r#"__EventFilter.Name="SCM Event Log Filter""#.into(),
+            consumer: r#"CommandLineEventConsumer.Name="SCM Event Log Consumer""#.into(),
+        });
+        let f = wmi(&s, &rules());
+        assert_eq!(f[0].severity, Severity::Alert);
+        assert!(f[0].message.contains("(2 objects)"));
+    }
+
+    #[test]
     fn bits_split_by_cdn() {
         let mut s = SystemSnapshot::default();
         assert_eq!(bits(&s, &rules())[0].message, "No active BITS jobs");
@@ -561,17 +663,24 @@ mod tests {
         };
         s.defense.defender = Some(healthy_defender());
         s.defense.exclusions = Some(DefenderExclusions::default());
-        let f = defender(&s, &r);
+        let f = defender(&s, &r, &NoFiles);
         assert!(f.iter().all(|f| f.severity == Severity::Info));
 
         // Real-time выключен и стороннего антивируса нет — ALERT
         s.defense.defender.as_mut().unwrap().realtime_enabled = false;
-        let f = defender(&s, &r);
+        let f = defender(&s, &r, &NoFiles);
         assert_eq!(f[0].severity, Severity::Alert);
 
-        // ...а с Kaspersky в Центре безопасности — INFO
+        // ...с Kaspersky в Центре безопасности, но exe не подтверждён — WARN
         s.defense.av_products = vec!["Windows Defender".into(), "Kaspersky".into()];
-        let f = defender(&s, &r);
+        let f = defender(&s, &r, &NoFiles);
+        assert_eq!(f[0].severity, Severity::Warn);
+        assert!(f[0].message.contains("could not be verified"));
+        // ...с подписанным exe из Program Files — INFO
+        s.env.system_root = r"C:\Windows".into();
+        s.env.program_files = r"C:\Program Files".into();
+        s.defense.av_product_exes = vec![r"C:\Program Files\Kaspersky\avp.exe".into()];
+        let f = defender(&s, &r, &AllSigned);
         assert_eq!(f[0].severity, Severity::Info);
         assert!(f[0].message.contains("Kaspersky"));
 
@@ -585,7 +694,7 @@ mod tests {
             paths: vec![r"C:\Tools".into()],
             ..Default::default()
         });
-        let f = defender(&s, &r);
+        let f = defender(&s, &r, &NoFiles);
         assert_eq!(f.len(), 2);
         assert!(f.iter().all(|f| f.severity == Severity::Warn));
     }
@@ -594,7 +703,7 @@ mod tests {
     fn exclusions_without_admin_is_info() {
         let mut s = SystemSnapshot::default();
         s.defense.defender = Some(healthy_defender());
-        let f = defender(&s, &rules());
+        let f = defender(&s, &rules(), &NoFiles);
         assert!(f.iter().all(|f| f.severity == Severity::Info));
         assert!(f[1].message.contains("run as administrator"));
     }
@@ -654,9 +763,14 @@ mod tests {
             name: "simplewall.exe".into(),
             ..Default::default()
         });
+        // Только по имени процесса — WARN (имя легко подделать)
+        let f = config(&s, &r);
+        assert_eq!(f[0].severity, Severity::Warn);
+        assert!(f[0].message.contains("simplewall.exe"));
+        // Зарегистрирован в Центре безопасности — INFO
+        s.defense.firewall_products = vec!["ESET Firewall".into()];
         let f = config(&s, &r);
         assert_eq!(f[0].severity, Severity::Info);
-        assert!(f[0].message.contains("simplewall.exe"));
     }
 
     #[test]

@@ -23,6 +23,9 @@ smoky-app.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
+sha2.workspace = true
+hex.workspace = true
+uuid.workspace = true
 tauri = { version = "2.13", features = [] }
 tauri-plugin-dialog = "2.9"
 tauri-plugin-opener = "2.7"

@@ -201,11 +201,20 @@ mod imp {
             row.exclusion_process.unwrap_or_default(),
             row.exclusion_extension.unwrap_or_default(),
         ];
-        if lists.iter().flatten().any(|s| s.starts_with("N/A")) {
+        // «N/A: Must be an administrator» приходит вместо списка целиком;
+        // нет прав — не видно ни одного списка. Отдельную запись,
+        // начинающуюся с N/A, среди настоящих путей не считаем отказом.
+        let denied = |l: &Vec<String>| l.len() == 1 && l[0].starts_with("N/A");
+        if lists.iter().any(denied) && lists.iter().all(|l| l.is_empty() || denied(l)) {
             return None;
         }
-        let [paths, processes, extensions] =
-            lists.map(|l| l.into_iter().filter(|s| !s.is_empty()).collect());
+        let [paths, processes, extensions] = lists.map(|l| {
+            if denied(&l) {
+                Vec::new()
+            } else {
+                l.into_iter().filter(|s| !s.is_empty()).collect()
+            }
+        });
         Some(DefenderExclusions {
             paths,
             processes,
@@ -230,6 +239,55 @@ mod imp {
         names.sort();
         names.dedup();
         names
+    }
+
+    /// Пути к exe сторонних антивирусов из Центра безопасности.
+    fn av_product_exes() -> Vec<String> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Row {
+            display_name: Option<String>,
+            path_to_signed_product_exe: Option<String>,
+        }
+        let mut out: Vec<String> = wmi_query::<Row>(
+            r"ROOT\SecurityCenter2",
+            "SELECT displayName, pathToSignedProductExe FROM AntiVirusProduct",
+        )
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| {
+            !r.display_name
+                .as_deref()
+                .unwrap_or_default()
+                .to_lowercase()
+                .contains("defender")
+        })
+        .filter_map(|r| r.path_to_signed_product_exe)
+        // Значение бывает REG_EXPAND_SZ-подобным: `%ProgramFiles%\…`
+        .map(|p| expand_env(&p))
+        .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn expand_env(p: &str) -> String {
+        let mut out = p.to_string();
+        for var in [
+            "ProgramFiles",
+            "ProgramFiles(x86)",
+            "ProgramW6432",
+            "SystemRoot",
+            "windir",
+        ] {
+            if let Ok(val) = std::env::var(var) {
+                let pat = format!("%{var}%");
+                if let Some(pos) = out.to_ascii_lowercase().find(&pat.to_ascii_lowercase()) {
+                    out.replace_range(pos..pos + pat.len(), &val);
+                }
+            }
+        }
+        out
     }
 
     fn rdp() -> Option<RdpInfo> {
@@ -431,6 +489,7 @@ mod imp {
             builtin_admin_enabled: builtin_admin_enabled(),
             firewall_profiles: firewall_profiles(),
             av_products: security_center("AntiVirusProduct"),
+            av_product_exes: av_product_exes(),
             firewall_products: security_center("FirewallProduct"),
             firewall_inbound_allow: firewall_inbound_allow(),
         }

@@ -35,11 +35,20 @@ pub fn file() -> PathBuf {
 
 impl Settings {
     /// Прочитать настройки; нет файла или он битый — по умолчанию.
+    ///
+    /// Битый файл не затирается молча при следующем сохранении: его копия
+    /// остаётся рядом как `settings.json.broken`.
     pub fn load_from(path: &Path) -> Self {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok())
-            .unwrap_or_default()
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return Self::default();
+        };
+        match serde_json::from_str(text.trim_start_matches('\u{feff}')) {
+            Ok(s) => s,
+            Err(_) => {
+                let _ = std::fs::copy(path, path.with_extension("json.broken"));
+                Self::default()
+            }
+        }
     }
 
     pub fn load() -> Self {
@@ -51,7 +60,8 @@ impl Settings {
             std::fs::create_dir_all(dir)?;
         }
         let text = serde_json::to_string_pretty(self).expect("serializable");
-        std::fs::write(path, text)
+        // Атомарно: оборванная запись не оставит битый файл
+        smoky_scanner::store::write_atomic(path, text.as_bytes())
     }
 
     pub fn save(&self) -> std::io::Result<()> {
@@ -82,6 +92,7 @@ mod tests {
         assert_eq!(back.reputation.malwarebazaar, "mb");
         std::fs::write(&p, "{ broken").unwrap();
         assert!(!Settings::load_from(&p).auto_lookup);
+        assert!(d.join("settings.json.broken").is_file());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

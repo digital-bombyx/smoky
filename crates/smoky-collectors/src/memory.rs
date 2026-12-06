@@ -14,8 +14,9 @@ pub fn for_each_exec_region(
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
     use windows::Win32::System::Memory::{
-        VirtualQueryEx, MEMORY_BASIC_INFORMATION, MEM_COMMIT, MEM_PRIVATE, PAGE_EXECUTE_READ,
-        PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS,
+        VirtualQueryEx, MEMORY_BASIC_INFORMATION, MEM_COMMIT, MEM_IMAGE, MEM_MAPPED, MEM_PRIVATE,
+        PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD,
+        PAGE_NOACCESS,
     };
     use windows::Win32::System::Threading::{
         OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
@@ -48,10 +49,15 @@ pub fn for_each_exec_region(
         ]
         .iter()
         .find(|p| prot.0 & 0xff == p.0);
-        if mbi.State == MEM_COMMIT
-            && mbi.Type == MEM_PRIVATE
-            && (prot.0 & (PAGE_GUARD.0 | PAGE_NOACCESS.0)) == 0
-        {
+        // Частная исполняемая память — внедрённый код. Из образов и
+        // отображений — только RWX: у штатных DLL секция кода RX, а
+        // записываемый исполняемый участок образа бывает после правки
+        // кода в памяти (module stomping, патчи). Все RX-образы читать
+        // нельзя — это гигабайты системных DLL.
+        let kind_ok = mbi.Type == MEM_PRIVATE
+            || ((mbi.Type == MEM_IMAGE || mbi.Type == MEM_MAPPED)
+                && prot.0 & 0xff == PAGE_EXECUTE_READWRITE.0);
+        if mbi.State == MEM_COMMIT && kind_ok && (prot.0 & (PAGE_GUARD.0 | PAGE_NOACCESS.0)) == 0 {
             if let Some(p) = readable_exec {
                 let len = size.min(max_region);
                 buf.resize(len, 0);

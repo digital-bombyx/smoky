@@ -46,7 +46,7 @@
     "licenseFile": "../../../LICENSE",
     "windows": {
       "nsis": {
-        "installMode": "currentUser",
+        "installMode": "perMachine",
         "languages": [
           "English",
           "Russian"

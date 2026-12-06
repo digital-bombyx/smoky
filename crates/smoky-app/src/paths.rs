@@ -65,6 +65,53 @@ pub fn quarantine_dir() -> PathBuf {
 }
 
 /// Свой файл правил триажа: `rules.toml` в каталоге данных.
+///
+/// Процесс с правами администратора берёт правила только рядом с exe в
+/// Program Files (туда пишет только администратор) — `rules.toml` из
+/// каталога пользователя мог бы подложить вредонос, добавив себя в
+/// исключения. Без такого файла — встроенные правила.
 pub fn rules_file() -> PathBuf {
+    if elevated() {
+        return exe_dir().join("rules.toml");
+    }
     data_dir().join("rules.toml")
+}
+
+/// Процесс работает с правами администратора.
+pub fn elevated() -> bool {
+    smoky_collectors::system::is_admin()
+}
+
+/// exe лежит в Program Files: писать туда может только администратор,
+/// значит, ни exe, ни DLL рядом, ни файлы в `state\` процесс без прав не
+/// подменит. Портативная копия и установка «для текущего пользователя»
+/// этого не дают.
+pub fn exe_dir_protected() -> bool {
+    if !cfg!(windows) || is_portable() {
+        return false;
+    }
+    let dir = exe_dir().display().to_string();
+    ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"]
+        .iter()
+        .filter_map(|v| std::env::var(v).ok().filter(|v| !v.is_empty()))
+        .any(|pf| smoky_analysis::winpath::is_under(&dir, &pf))
+}
+
+/// Где триаж хранит своё состояние (`baseline.json`, `fim.json`).
+///
+/// С правами администратора и exe в Program Files — `state\` рядом с exe:
+/// иначе вредонос без прав переписал бы прошлый снимок и спрятал свои
+/// изменения от сравнения. В остальных случаях — `scans\` в каталоге
+/// данных, как раньше.
+pub fn state_dir() -> PathBuf {
+    if elevated() && exe_dir_protected() {
+        exe_dir().join("state")
+    } else {
+        scans_dir()
+    }
+}
+
+/// Состояние триажа защищено от процессов без прав (см. [`state_dir`]).
+pub fn state_trusted() -> bool {
+    elevated() && exe_dir_protected()
 }

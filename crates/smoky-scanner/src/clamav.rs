@@ -6,7 +6,7 @@
 //! ClamAV и разбирает его вывод. Базу ClamAV обновляет его собственный
 //! `freshclam`.
 
-use crate::scan::{severity, Detection, RuleMatch, ScanSummary};
+use crate::scan::{detection_severity, Detection, RuleMatch, ScanSummary};
 use serde::Serialize;
 use smoky_analysis::FileInspector;
 use std::io::{BufRead, BufReader, Write};
@@ -45,7 +45,11 @@ fn no_window(cmd: &mut Command) {
 #[cfg(not(windows))]
 fn no_window(_: &mut Command) {}
 
-/// Где искать `clamscan`: свой путь из настроек, PATH, стандартные папки.
+/// Где искать `clamscan`: свой путь из настроек, стандартные папки, PATH.
+///
+/// Program Files — раньше PATH: туда пишет только администратор, а
+/// подложить `clamscan.exe` в каталог из PATH пользователя может любой
+/// процесс. Относительные элементы PATH (от текущего каталога) пропускаем.
 fn candidates(custom: Option<&str>) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(c) = custom.map(str::trim).filter(|c| !c.is_empty()) {
@@ -53,22 +57,36 @@ fn candidates(custom: Option<&str>) -> Vec<PathBuf> {
         // Указали папку — ищем в ней
         out.push(if p.is_dir() { p.join(EXE) } else { p });
     }
-    if let Some(path) = std::env::var_os("PATH") {
-        out.extend(std::env::split_paths(&path).map(|d| d.join(EXE)));
-    }
     for var in ["ProgramFiles", "ProgramFiles(x86)"] {
         if let Some(pf) = std::env::var_os(var) {
             out.push(Path::new(&pf).join("ClamAV").join(EXE));
         }
     }
+    if let Some(path) = std::env::var_os("PATH") {
+        out.extend(
+            std::env::split_paths(&path)
+                .filter(|d| d.is_absolute())
+                .map(|d| d.join(EXE)),
+        );
+    }
     out
+}
+
+/// Запускаем только файл с именем `clamscan(.exe)`: путь приходит из
+/// настроек и от интерфейса, и «проба» `--version` иначе запустила бы
+/// что угодно.
+fn is_clamscan(p: &Path) -> bool {
+    p.is_absolute()
+        && p.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case(EXE))
 }
 
 /// Найти ClamAV и узнать его версию. `None` — не установлен.
 pub fn detect(custom: Option<&str>) -> Option<ClamInfo> {
     candidates(custom)
         .into_iter()
-        .filter(|p| p.is_file())
+        .filter(|p| is_clamscan(p) && p.is_file())
         .find_map(|p| {
             let mut cmd = Command::new(&p);
             cmd.arg("--version")
@@ -127,13 +145,18 @@ pub fn scan(
     if files.is_empty() {
         return Ok(Vec::new());
     }
-    let list = std::env::temp_dir().join(format!(
-        "smoky-clam-{}-{}.txt",
-        std::process::id(),
-        chrono::Local::now().timestamp_millis()
-    ));
+    if !is_clamscan(exe) {
+        return Err(format!("{}: not clamscan", exe.display()));
+    }
+    // Случайное имя и create_new: заранее подложенный файл или ссылка с
+    // предсказуемым именем не перехватят список
+    let list = std::env::temp_dir().join(format!("smoky-clam-{}.txt", uuid::Uuid::new_v4()));
     {
-        let mut f = std::fs::File::create(&list).map_err(|e| e.to_string())?;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&list)
+            .map_err(|e| e.to_string())?;
         for p in files {
             writeln!(f, "{}", p.display()).map_err(|e| e.to_string())?;
         }
@@ -175,11 +198,22 @@ pub fn scan(
             false
         });
         let mut done = 0;
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if let Some(h) = parse_line(&line) {
+        // Строки читаем байтами: строка не в UTF-8 (путь в кодировке ANSI)
+        // не должна обрывать чтение и терять все следующие FOUND
+        let mut reader = BufReader::new(stdout);
+        let mut raw = Vec::new();
+        loop {
+            raw.clear();
+            match reader.read_until(b'\n', &mut raw) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            let line = String::from_utf8_lossy(&raw);
+            let line = line.trim_end_matches(['\r', '\n']);
+            if let Some(h) = parse_line(line) {
                 hits.push(h);
             }
-            if is_file_line(&line) {
+            if is_file_line(line) {
                 done += 1;
                 let path = line.rsplit_once(": ").map_or("", |(p, _)| p);
                 progress(done.min(total), total, Path::new(path));
@@ -202,7 +236,11 @@ pub fn scan(
     }
     // 0 — чисто, 1 — найдено, 2 — ошибка (но найденное до ошибки верно)
     match status.and_then(|s| s.code()) {
-        Some(0 | 1) => Ok(hits),
+        Some(0) => Ok(hits),
+        Some(1) if !hits.is_empty() => Ok(hits),
+        // Код «найдено», но ни одной строки FOUND не разобрали — считать
+        // это «чисто» нельзя
+        Some(1) => Err("clamscan reported detections that could not be parsed".into()),
         _ if !hits.is_empty() => Ok(hits),
         _ => {
             let msg = stderr
@@ -229,22 +267,29 @@ pub fn merge(summary: &mut ScanSummary, hits: Vec<ClamHit>, files: &(dyn FileIns
             score: score(&h.signature),
             reference: String::new(),
         };
-        let same = |d: &&mut Detection| d.path.eq_ignore_ascii_case(&h.path);
+        // Регистр — по Unicode: пути с кириллицей в разном регистре — один файл
+        let key = h.path.to_lowercase();
+        let same = |d: &&mut Detection| d.path.to_lowercase() == key;
         if let Some(d) = summary.detections.iter_mut().find(same) {
             if !d.matches.iter().any(|x| x.rule == m.rule) {
                 d.matches.push(m);
                 d.matches
                     .sort_by(|a, b| b.score.cmp(&a.score).then(a.rule.cmp(&b.rule)));
-                d.severity = severity(d.max_score(), d.signature.as_ref());
+                d.severity = detection_severity(&d.matches, d.signature.as_ref());
             }
             continue;
         }
         let signature = files.signature(&h.path);
         let signature = (signature.status != "NotSigned").then_some(signature);
         let size = std::fs::metadata(&h.path).map(|m| m.len()).unwrap_or(0);
+        let (sha256, hash_error) = match crate::scan::sha256_file(Path::new(&h.path)) {
+            Ok(x) => (x, None),
+            Err(e) => (String::new(), Some(e.to_string())),
+        };
         summary.detections.push(Detection {
-            sha256: crate::scan::sha256_file(Path::new(&h.path)).unwrap_or_default(),
-            severity: severity(m.score, signature.as_ref()),
+            sha256,
+            hash_error,
+            severity: detection_severity(std::slice::from_ref(&m), signature.as_ref()),
             path: h.path,
             size,
             matches: vec![m],
@@ -303,6 +348,7 @@ mod tests {
             path: r"C:\a.exe".into(),
             size: 1,
             sha256: "x".into(),
+            hash_error: None,
             severity: Severity::Warn,
             matches: vec![RuleMatch {
                 rule: "SUSP_Packer".into(),

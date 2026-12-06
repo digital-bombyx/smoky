@@ -30,27 +30,60 @@ impl Kind {
     }
 }
 
+/// Краткая сводка рядом с отчётом: список отчётов читает её, а не весь
+/// `scan.json` (отчёт триажа — мегабайты JSON).
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+struct Summary {
+    started: DateTime<Local>,
+    alerts: usize,
+    warns: usize,
+    infos: usize,
+}
+
+impl Summary {
+    fn of(r: &Report) -> Self {
+        Self {
+            started: r.started,
+            alerts: r.count(Severity::Alert),
+            warns: r.count(Severity::Warn),
+            infos: r.count(Severity::Info),
+        }
+    }
+}
+
+const SUMMARY_FILE: &str = "summary.json";
+
 /// Сохранить отчёт, вернуть путь к `scan.json`.
 pub fn save(scans: &Path, kind: Kind, report: &Report) -> Result<PathBuf> {
-    let mut dir = scans.join(format!(
+    std::fs::create_dir_all(scans)
+        .map_err(|e| AppError::Io(format!("{}: {e}", scans.display())))?;
+    let base = format!(
         "{}{}",
         kind.prefix(),
         report.started.format("%Y%m%d_%H%M%S")
-    ));
-    // Два запуска в одну секунду — не перезаписываем первый
+    );
+    // Два запуска в одну секунду — не перезаписываем первый. create_dir, а
+    // не проверка exists(): каталог создаётся атомарно, без гонки
     let mut n = 1;
-    while dir.exists() {
-        n += 1;
-        dir = scans.join(format!(
-            "{}{}_{n}",
-            kind.prefix(),
-            report.started.format("%Y%m%d_%H%M%S")
-        ));
-    }
-    std::fs::create_dir_all(&dir).map_err(|e| AppError::Io(format!("{}: {e}", dir.display())))?;
+    let dir = loop {
+        let dir = if n == 1 {
+            scans.join(&base)
+        } else {
+            scans.join(format!("{base}_{n}"))
+        };
+        match std::fs::create_dir(&dir) {
+            Ok(()) => break dir,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => n += 1,
+            Err(e) => return Err(AppError::Io(format!("{}: {e}", dir.display()))),
+        }
+    };
     let path = dir.join("scan.json");
     let json = serde_json::to_string_pretty(report).map_err(|e| AppError::Io(e.to_string()))?;
-    std::fs::write(&path, json).map_err(|e| AppError::Io(format!("{}: {e}", path.display())))?;
+    smoky_scanner::store::write_atomic(&path, json.as_bytes())
+        .map_err(|e| AppError::Io(format!("{}: {e}", path.display())))?;
+    if let Ok(sum) = serde_json::to_string(&Summary::of(report)) {
+        let _ = smoky_scanner::store::write_atomic(&dir.join(SUMMARY_FILE), sum.as_bytes());
+    }
     Ok(path)
 }
 
@@ -94,15 +127,30 @@ pub fn list(scans: &Path) -> Vec<ReportEntry> {
             let id = e.file_name().to_string_lossy().into_owned();
             let kind = Kind::from_dir(&id)?;
             let path = e.path().join("scan.json");
-            let r = load(&path).ok()?;
+            if !path.is_file() {
+                return None;
+            }
+            // Сводка, если есть; у старых отчётов — разбираем целиком и
+            // сохраняем сводку на будущее
+            let sum_path = e.path().join(SUMMARY_FILE);
+            let sum = std::fs::read(&sum_path)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Summary>(&b).ok())
+                .or_else(|| {
+                    let sum = Summary::of(&load(&path).ok()?);
+                    if let Ok(t) = serde_json::to_string(&sum) {
+                        let _ = smoky_scanner::store::write_atomic(&sum_path, t.as_bytes());
+                    }
+                    Some(sum)
+                })?;
             Some(ReportEntry {
                 id,
                 kind,
                 path: path.display().to_string(),
-                started: r.started,
-                alerts: r.count(Severity::Alert),
-                warns: r.count(Severity::Warn),
-                infos: r.count(Severity::Info),
+                started: sum.started,
+                alerts: sum.alerts,
+                warns: sum.warns,
+                infos: sum.infos,
             })
         })
         .collect();

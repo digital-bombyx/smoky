@@ -7,10 +7,10 @@
 //! - процессы с баллом 1–3 без сильных индикаторов сворачиваются в одну
 //!   INFO-запись «Minor heuristic hits».
 
-use crate::FileInspector;
+use crate::{winpath, FileInspector};
 use serde::Serialize;
 use smoky_core::entropy::is_high_entropy_cmdline;
-use smoky_core::snapshot::{Connection, ProcessInfo, SystemSnapshot, TcpState};
+use smoky_core::snapshot::{Connection, ProcessInfo, SignatureInfo, SystemSnapshot, TcpState};
 use smoky_core::{Finding, Rules, Severity};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -239,10 +239,10 @@ pub fn correlate(
     let susp_services: Vec<_> = snapshot
         .services
         .iter()
-        .filter(|s| is_suspicious_service(s))
+        .filter(|s| is_suspicious_service(s, &snapshot.env))
         .collect();
 
-    let system_root_prefix = format!("{}\\", snapshot.env.system_root);
+    let system_root = &snapshot.env.system_root;
     let windows_apps = format!("{}\\WindowsApps\\", snapshot.env.program_files);
 
     // Процессы для анализа: без себя, без системного шума из %SystemRoot%
@@ -251,14 +251,27 @@ pub fn correlate(
     // иначе fake-svchost из Temp не дошёл бы до проверки на маскарад.
     let mut groups: BTreeMap<String, Vec<&ProcessInfo>> = BTreeMap::new();
     for p in &snapshot.processes {
-        if p.pid == snapshot.self_pid || Some(p.pid) == snapshot.parent_pid {
+        if p.pid == snapshot.self_pid {
+            continue;
+        }
+        // Родитель (оболочка, из которой запущен CLI) пропускается, только
+        // если это системный бинарник без сильных индикаторов: иначе
+        // вредонос, запустивший smoky, ушёл бы из анализа
+        if Some(p.pid) == snapshot.parent_pid
+            && p.exe
+                .as_deref()
+                .is_some_and(|e| winpath::is_trusted_system_binary(e, system_root))
+            && !rules.patterns.strong_cmdline.is_match(&p.cmdline)
+        {
             continue;
         }
         let base = p.base_name();
+        // Только точные системные каталоги: подкаталоги %SystemRoot% вроде
+        // Temp и spool\drivers\color доступны пользователю на запись
         let in_windows = p
             .exe
             .as_deref()
-            .is_none_or(|e| starts_with_ci(e, &system_root_prefix));
+            .is_none_or(|e| winpath::is_trusted_system_binary(e, system_root));
         if (pr.system.contains(&base) && in_windows) || pr.user_whitelist.contains(&base) {
             continue;
         }
@@ -291,20 +304,31 @@ pub fn correlate(
             reasons.extend(ctx.reasons);
         }
 
-        let sig = paths.first().map(|p| files.signature(p));
-        let is_untrusted = sig.as_ref().is_some_and(|s| !s.trusted);
+        // Подпись и маскарад — по КАЖДОМУ пути: в одной группе по имени
+        // могут оказаться легитимный и поддельный chrome.exe. В отчёт идёт
+        // подпись худшего пути (первого неподписанного).
+        let sigs: Vec<(String, SignatureInfo)> = paths
+            .iter()
+            .map(|p| (p.clone(), files.signature(p)))
+            .collect();
+        let worst = sigs.iter().find(|(_, s)| !s.trusted).or(sigs.first());
+        let sig = worst.map(|(_, s)| s.clone());
+        let sig_path = worst.map(|(p, _)| p.clone());
+        let is_untrusted = sigs.iter().any(|(_, s)| !s.trusted);
 
         // MSIX-приложения из WindowsApps подписаны на уровне пакета:
         // WinVerifyTrust их не видит, но каталог защищён ACL TrustedInstaller
-        let is_store_app = paths
-            .first()
-            .is_some_and(|p| starts_with_ci(p, &windows_apps));
+        let is_store = |p: &str| starts_with_ci(p, &windows_apps);
+        let is_store_app = !paths.is_empty() && paths.iter().all(|p| is_store(p));
 
         // Маскарад: системное имя не из System32/SysWOW64.
         // notepad/calc в Win11 живут в WindowsApps — это не маскарад.
         let mut is_masquerade = false;
-        if let Some(path) = paths.first() {
-            if !is_store_app && pr.system_sounding.contains(&base) && !is_system_location(path) {
+        if pr.system_sounding.contains(&base) {
+            if let Some(path) = paths
+                .iter()
+                .find(|p| !is_store(p) && !is_system_location(p, system_root))
+            {
                 is_masquerade = true;
                 score += 5;
                 reasons.push(format!(
@@ -391,13 +415,15 @@ pub fn correlate(
 
         // Сильные индикаторы не объясняются легитимным софтом
         // и не подавляются наличием подписи
-        let has_strong = is_known_bad
+        // Индикаторы самого процесса (не стиля командной строки): их не
+        // гасит и доверенный запускающий инструмент
+        let has_strong_artifact = is_known_bad
             || is_masquerade
             || is_tunnel_tool
             || has_cred_access
             || has_injection_api
-            || has_sec_disabled
-            || any_cmd(&pt.strong_cmdline);
+            || has_sec_disabled;
+        let has_strong = has_strong_artifact || any_cmd(&pt.strong_cmdline);
 
         if score == 0 {
             continue;
@@ -409,7 +435,7 @@ pub fn correlate(
             _ => ("LOW".to_string(), Severity::Info),
         };
 
-        let sig_trusted = sig.as_ref().is_some_and(|s| s.trusted);
+        let sig_trusted = !sigs.is_empty() && !is_untrusted;
         if (sig_trusted || is_store_app) && !has_strong && severity != Severity::Info {
             severity = Severity::Info;
             risk = format!("{risk}→INFO (signed)");
@@ -423,7 +449,11 @@ pub fn correlate(
         }
 
         // Запущен доверенным подписанным инструментом (Claude Code и т.п.)
-        if severity != Severity::Info {
+        // Сильные индикаторы самого процесса (mimikatz, маскарад, known-bad,
+        // отключение защиты) этим не гасятся: иначе prompt-injection в
+        // инструмент прятала бы атаку в INFO. Стиль команд (Bypass,
+        // Invoke-Expression) — гасится: так Claude Code запускает всё.
+        if severity != Severity::Info && !has_strong_artifact {
             if let Some(launcher) = trusted_launcher(&instances, &by_pid, rules, files) {
                 severity = Severity::Info;
                 risk = format!("{risk}→INFO (trusted launcher)");
@@ -480,7 +510,7 @@ pub fn correlate(
             process_chain: process_chain(pids[0], &by_pid, 6),
             parent_processes,
             signature: sig,
-            sha256: paths.first().and_then(|p| files.sha256(p)),
+            sha256: sig_path.as_deref().and_then(|p| files.sha256(p)),
             suspicious_reasons: reasons,
             external_connections,
             listening_ports: linked_ports,
@@ -532,6 +562,11 @@ fn trusted_launcher(
             let Some(p) = current.and_then(|pid| by_pid.get(&pid)) else {
                 break;
             };
+            // PID мог быть переиспользован: «родитель», запущенный позже
+            // потомка, — чужой процесс
+            if p.start_time != 0 && inst.start_time != 0 && p.start_time > inst.start_time {
+                break;
+            }
             if launchers.contains(&p.name.to_lowercase()) {
                 if let Some(exe) = p.exe.as_deref() {
                     if files.signature(exe).trusted {
@@ -558,24 +593,41 @@ fn contains_ci(haystack: &str, needle: &str) -> bool {
     haystack.to_lowercase().contains(&needle.to_lowercase())
 }
 
-/// Системный путь для проверки маскарада: System32, SysWOW64 или explorer.exe.
-fn is_system_location(path: &str) -> bool {
-    let p = path.to_lowercase();
-    p.contains(r"c:\windows\system32")
-        || p.contains(r"c:\windows\syswow64")
-        || p.contains(r"c:\windows\explorer.exe")
+/// Системный путь для проверки маскарада: прямо в System32/SysWOW64,
+/// `%SystemRoot%` (explorer.exe) или пакет SystemApps.
+fn is_system_location(path: &str, system_root: &str) -> bool {
+    winpath::is_trusted_system_binary(path, system_root)
 }
 
-/// Подозрительная служба: бинарник не из System32/SysWOW64 и запускается
-/// не от встроенной учётной записи (как `Get-IRServices` в IRScout).
-pub fn is_suspicious_service(s: &smoky_core::snapshot::ServiceInfo) -> bool {
-    let path = s.path_name.trim_start_matches('"').to_lowercase();
-    !s.path_name.is_empty()
-        && !(path.starts_with(r"c:\windows\system32\") || path.starts_with(r"c:\windows\syswow64\"))
+/// Подозрительная служба:
+/// - бинарник вне защищённых каталогов (System32, Program Files, платформа
+///   Defender) — независимо от учётной записи: вредоносные службы почти
+///   всегда работают от LocalSystem;
+/// - или бинарник не из System32/SysWOW64 и учётная запись не встроенная
+///   (как `Get-IRServices` в IRScout).
+pub fn is_suspicious_service(
+    s: &smoky_core::snapshot::ServiceInfo,
+    env: &smoky_core::snapshot::EnvPaths,
+) -> bool {
+    if s.path_name.trim().is_empty() {
+        return false;
+    }
+    let exe = winpath::exe_of_cmdline(&s.path_name);
+    // Относительный путь или голое имя — Windows ищет его по своим
+    // правилам, считаем это необычным
+    if !winpath::is_protected_install_dir(&exe, &env.system_root, &env.program_files) {
+        return true;
+    }
+    let sr = winpath::normalize(&env.system_root);
+    let norm = winpath::normalize(&exe);
+    let in_system = norm.starts_with(&format!(r"{sr}\system32\"))
+        || norm.starts_with(&format!(r"{sr}\syswow64\"));
+    !in_system
         && ![
             "localsystem",
             r"nt authority\localservice",
             r"nt authority\networkservice",
+            r"nt authority\system",
         ]
         .contains(&s.start_name.to_lowercase().as_str())
 }
@@ -583,7 +635,7 @@ pub fn is_suspicious_service(s: &smoky_core::snapshot::ServiceInfo) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smoky_core::snapshot::{EnvPaths, SignatureInfo};
+    use smoky_core::snapshot::EnvPaths;
 
     struct FakeFiles {
         trusted: HashSet<String>,
@@ -638,6 +690,7 @@ mod tests {
             exe: Some(exe.into()),
             cmdline: cmd.into(),
             owner: Some("u".into()),
+            start_time: 0,
         }
     }
 
@@ -772,6 +825,93 @@ mod tests {
         let f = correlate(&s, &Rules::builtin(), &files(&[cmd]));
         let c = f.iter().find(|f| f.message.starts_with("cmd.exe")).unwrap();
         assert_eq!(c.severity, Severity::Alert);
+    }
+
+    #[test]
+    fn trusted_launcher_does_not_hide_strong_indicators() {
+        let claude = r"C:\Users\u\.local\bin\claude.exe";
+        let mimi = r"C:\Users\u\Downloads\m.exe";
+        let s = snap(vec![
+            proc(
+                60,
+                61,
+                "m.exe",
+                mimi,
+                "m.exe privilege::debug sekurlsa::logonpasswords",
+            ),
+            proc(61, 4, "claude.exe", claude, "claude"),
+        ]);
+        let f = correlate(&s, &Rules::builtin(), &files(&[claude]));
+        let m = f.iter().find(|f| f.message.starts_with("m.exe")).unwrap();
+        assert_ne!(m.severity, Severity::Info);
+        assert!(!m.message.contains("trusted launcher"));
+    }
+
+    #[test]
+    fn launcher_with_reused_pid_is_ignored() {
+        let claude = r"C:\Users\u\.local\bin\claude.exe";
+        let cmd = r"C:\Windows\System32\cmd.exe";
+        let line = "cmd.exe /c pwsh -ExecutionPolicy Bypass -Command Invoke-Expression $x";
+        let mut child = proc(60, 61, "cmd.exe", cmd, line);
+        child.start_time = 100;
+        let mut parent = proc(61, 4, "claude.exe", claude, "claude");
+        parent.start_time = 200;
+        let s = snap(vec![child, parent]);
+        let f = correlate(&s, &Rules::builtin(), &files(&[claude, cmd]));
+        let c = f.iter().find(|f| f.message.starts_with("cmd.exe")).unwrap();
+        assert_ne!(c.severity, Severity::Info);
+    }
+
+    #[test]
+    fn system_name_from_windows_temp_is_checked() {
+        let path = r"C:\Windows\Temp\svchost.exe";
+        let s = snap(vec![proc(10, 4, "svchost.exe", path, path)]);
+        let f = correlate(&s, &Rules::builtin(), &files(&[]));
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].severity, Severity::Alert);
+    }
+
+    #[test]
+    fn masquerade_is_checked_for_every_path() {
+        let good = r"C:\Windows\System32\svchost.exe";
+        let bad = r"C:\Users\Public\svchost.exe";
+        let s = snap(vec![
+            proc(10, 4, "svchost.exe", good, "svchost.exe -k x"),
+            proc(11, 4, "svchost.exe", bad, bad),
+        ]);
+        let f = correlate(&s, &Rules::builtin(), &files(&[good]));
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].severity, Severity::Alert);
+    }
+
+    #[test]
+    fn localsystem_service_outside_protected_dirs_is_suspicious() {
+        let env = snap(vec![]).env;
+        let svc = |path: &str, acct: &str| smoky_core::snapshot::ServiceInfo {
+            path_name: path.into(),
+            start_name: acct.into(),
+            ..Default::default()
+        };
+        assert!(is_suspicious_service(
+            &svc(r"C:\Users\Public\evil.exe", "LocalSystem"),
+            &env
+        ));
+        assert!(is_suspicious_service(
+            &svc(r"C:\Windows\Temp\e.exe -k", "LocalSystem"),
+            &env
+        ));
+        assert!(!is_suspicious_service(
+            &svc(r"C:\Windows\system32\svchost.exe -k netsvcs", "LocalSystem"),
+            &env
+        ));
+        assert!(!is_suspicious_service(
+            &svc(r"C:\Program Files\Vendor App\svc.exe /run", "LocalSystem"),
+            &env
+        ));
+        assert!(is_suspicious_service(
+            &svc(r"C:\Program Files\Vendor\svc.exe", r".\bob"),
+            &env
+        ));
     }
 
     #[test]

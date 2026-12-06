@@ -13,7 +13,11 @@ use std::path::{Path, PathBuf};
 
 pub const PACKAGES: &[&str] = &["core", "extended", "full"];
 const REPO: &str = "https://github.com/YARAHQ/yara-forge/releases";
+const API_LATEST: &str = "https://api.github.com/repos/YARAHQ/yara-forge/releases/latest";
 const MAX_ZIP: u64 = 64 * 1024 * 1024;
+/// Предел распакованного `.yar`: архив 64 МБ при сжатии 1000:1 иначе
+/// разворачивался бы в десятки гигабайт (zip-бомба).
+pub const MAX_RULES_TEXT: u64 = 400 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
@@ -23,6 +27,8 @@ pub enum UpdateError {
     Http(String),
     #[error("архив: {0}")]
     Zip(String),
+    #[error("integrity: {0}")]
+    Integrity(String),
     #[error("{0}: {1}")]
     Io(PathBuf, std::io::Error),
     #[error(transparent)]
@@ -90,10 +96,24 @@ pub fn extract_rules(zip_bytes: &[u8], package: &str) -> Result<String, UpdateEr
             .map_err(|e| UpdateError::Zip(e.to_string()))?
             .into_owned();
         if name.rsplit('/').next() == Some(wanted.as_str()) {
-            let mut text = String::new();
-            f.read_to_string(&mut text)
+            if f.size() > MAX_RULES_TEXT {
+                return Err(UpdateError::Zip(format!(
+                    "{wanted}: {} bytes unpacked, limit {MAX_RULES_TEXT}",
+                    f.size()
+                )));
+            }
+            // Заявленному размеру не верим: читаем не больше предела
+            let mut bytes = Vec::new();
+            (&mut f)
+                .take(MAX_RULES_TEXT + 1)
+                .read_to_end(&mut bytes)
                 .map_err(|e| UpdateError::Zip(e.to_string()))?;
-            return Ok(text);
+            if bytes.len() as u64 > MAX_RULES_TEXT {
+                return Err(UpdateError::Zip(format!(
+                    "{wanted}: unpacked size over {MAX_RULES_TEXT} bytes"
+                )));
+            }
+            return String::from_utf8(bytes).map_err(|e| UpdateError::Zip(e.to_string()));
         }
     }
     Err(UpdateError::Zip(format!("в архиве нет {wanted}")))
@@ -107,7 +127,74 @@ pub struct Updated {
 }
 
 fn write(path: &Path, data: &[u8]) -> Result<(), UpdateError> {
-    std::fs::write(path, data).map_err(|e| UpdateError::Io(path.to_path_buf(), e))
+    crate::store::write_atomic(path, data).map_err(|e| UpdateError::Io(path.to_path_buf(), e))
+}
+
+/// SHA-256 ассета из API релизов GitHub (поле `digest`, `sha256:…`).
+/// `Ok(None)` — GitHub не опубликовал хэш для этого ассета.
+fn published_digest(agent: &ureq::Agent, asset_name: &str) -> Result<Option<String>, UpdateError> {
+    let mut resp = agent
+        .get(API_LATEST)
+        .header("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|e| UpdateError::Http(format!("{API_LATEST}: {e}")))?;
+    let body = resp
+        .body_mut()
+        .with_config()
+        .limit(4 * 1024 * 1024)
+        .read_to_vec()
+        .map_err(|e| UpdateError::Http(format!("{API_LATEST}: {e}")))?;
+    Ok(digest_from_release(&body, asset_name))
+}
+
+/// Разобрать ответ `releases/latest`: digest нужного ассета.
+pub fn digest_from_release(json: &[u8], asset_name: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_slice(json).ok()?;
+    v.get("assets")?
+        .as_array()?
+        .iter()
+        .find(|a| a.get("name").and_then(|n| n.as_str()) == Some(asset_name))?
+        .get("digest")?
+        .as_str()?
+        .strip_prefix("sha256:")
+        .map(|h| h.to_ascii_lowercase())
+}
+
+/// Контрольные файлы, на которых новая база не должна давать ALERT:
+/// подменённый пакет с правилом «всё с MZ — вредонос» при включённом
+/// автокарантине иначе унёс бы в карантин половину системы.
+fn reference_files() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(sr) = std::env::var_os("SystemRoot") {
+        let sys = Path::new(&sr).join("System32");
+        for f in ["ntdll.dll", "kernel32.dll", "notepad.exe", "cmd.exe"] {
+            out.push(sys.join(f));
+        }
+        out.push(Path::new(&sr).join("explorer.exe"));
+    }
+    out.into_iter().filter(|p| p.is_file()).collect()
+}
+
+/// Правила базы с высокой оценкой, сработавшие на контрольных файлах.
+pub fn sanity_check(rules: &yara_x::Rules, files: &[PathBuf]) -> Vec<String> {
+    let mut scanner = yara_x::Scanner::new(rules);
+    scanner.set_timeout(std::time::Duration::from_secs(30));
+    let mut bad = Vec::new();
+    for f in files {
+        let Ok(res) = scanner.scan_file(f) else {
+            continue;
+        };
+        for r in res.matching_rules() {
+            if r.namespace() == signatures::BUILTIN_NAMESPACE {
+                continue;
+            }
+            let m = crate::scan::meta_rule(&r);
+            if m.score >= crate::scan::ALERT_SCORE {
+                bad.push(format!("{} on {}", m.rule, f.display()));
+            }
+        }
+    }
+    bad
 }
 
 /// Скачать пакет и установить его в `dir`.
@@ -123,8 +210,20 @@ pub fn update(
 
     let asset_name = format!("yara-forge-rules-{package}.zip");
     log(&format!("Скачиваю {asset_name}..."));
+    // Хэш берём из API релизов отдельным запросом и сверяем со скачанным:
+    // подмена или порча архива на CDN не пройдёт
+    let expected = published_digest(&agent, &asset_name)?;
     let zip_bytes = get(&agent, &format!("{REPO}/latest/download/{asset_name}"))?;
     let sha256 = hex::encode(Sha256::digest(&zip_bytes));
+    match &expected {
+        Some(e) if *e != sha256 => {
+            return Err(UpdateError::Integrity(format!(
+                "{asset_name}: sha256 {sha256}, published {e}"
+            )))
+        }
+        Some(_) => log("SHA-256 совпадает с опубликованным в релизе"),
+        None => log("Релиз не публикует SHA-256 ассета — проверяю контрольными файлами"),
+    }
     let rules_text = extract_rules(&zip_bytes, package)?;
     let version = package_version(&rules_text).unwrap_or_else(|| "unknown".into());
 
@@ -149,13 +248,29 @@ pub fn install(
     log: &mut dyn FnMut(&str),
 ) -> Result<Updated, UpdateError> {
     log("Компилирую правила...");
-    let staging = dir.join(".staging");
-    let _ = std::fs::remove_dir_all(&staging);
+    // Свой каталог на каждое обновление: параллельные обновления из окна
+    // и из командной строки не мешают друг другу
+    let staging = dir.join(format!(".staging-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&staging).map_err(|e| UpdateError::Io(staging.clone(), e))?;
     let staged = staging.join(signatures::FORGE_FILE);
     crate::store::write(&staged, rules_text.as_bytes())
         .map_err(|e| UpdateError::Io(staged.clone(), e))?;
-    let (rules, sources) = signatures::compile(std::slice::from_ref(&staged))?;
+    let compiled = signatures::compile(std::slice::from_ref(&staged));
+    let (rules, sources) = match compiled {
+        Ok(x) => x,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(e.into());
+        }
+    };
+    let bad = sanity_check(&rules, &reference_files());
+    if !bad.is_empty() {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(UpdateError::Integrity(format!(
+            "package flags core Windows files: {}",
+            bad.join("; ")
+        )));
+    }
     // Встроенные правила не считаем — это число правил пакета
     let rule_count = rules
         .iter()
@@ -237,6 +352,33 @@ mod tests {
         let db = SignatureDb::load(&dir).unwrap();
         assert!(!db.builtin_only);
         assert_eq!(db.info.unwrap().version, "20261129");
+    }
+
+    #[test]
+    fn digest_parsed_from_release_json() {
+        let json = br#"{"assets":[{"name":"a.zip","digest":"sha256:ABCD"},{"name":"b.zip"}]}"#;
+        assert_eq!(digest_from_release(json, "a.zip").as_deref(), Some("abcd"));
+        assert_eq!(digest_from_release(json, "b.zip"), None);
+        assert_eq!(digest_from_release(b"oops", "a.zip"), None);
+    }
+
+    #[test]
+    fn sanity_check_rejects_rules_hitting_reference_files() {
+        let dir = std::env::temp_dir().join(format!("smoky-sanity-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let reference = dir.join("ntdll.dll");
+        std::fs::write(&reference, b"MZ\x90\x00clean system file").unwrap();
+        let rules_file = dir.join("r.yar");
+        std::fs::write(
+            &rules_file,
+            "rule all_pe { meta: score = 100 condition: uint16(0) == 0x5A4D }\n\
+             rule weak_pe { meta: score = 40 condition: uint16(0) == 0x5A4D }",
+        )
+        .unwrap();
+        let (rules, _) = signatures::compile(&[rules_file]).unwrap();
+        let bad = sanity_check(&rules, std::slice::from_ref(&reference));
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].starts_with("all_pe"));
     }
 
     #[test]

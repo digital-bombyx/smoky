@@ -187,12 +187,11 @@ pub async fn run_triage(
         };
         // Без прав триаж уходит в отдельный процесс через UAC
         if !smoky_collectors::system::is_admin() {
-            let path = crate::elevated::run(no_baseline, &mut progress)?;
-            let report = smoky_app::reports::load(&path).map_err(|e| e.to_string())?;
+            let v = crate::elevated::run(no_baseline, &mut progress)?;
             return Ok(RunResult {
-                report_id: report_id(&path),
-                report_path: path.display().to_string(),
-                report,
+                report_id: report_id(&v.path),
+                report_path: v.path.display().to_string(),
+                report: v.report,
             });
         }
         let opts = smoky_app::TriageOptions {
@@ -320,42 +319,60 @@ fn quarantine() -> Quarantine {
     Quarantine::new(paths::quarantine_dir())
 }
 
+// Карантин и отчёты читают и хэшируют файлы целиком: в фоновом потоке,
+// иначе синхронная команда в главном потоке замораживает окно.
+
 #[tauri::command]
-pub fn quarantine_list() -> Vec<QuarantineEntry> {
-    quarantine().list()
+pub async fn quarantine_list() -> Res<Vec<QuarantineEntry>> {
+    blocking(|| Ok(quarantine().list())).await
+}
+
+/// `sha256` — хэш файла на момент проверки: если файл с тех пор подменили,
+/// в карантин он не уйдёт (и не будет удалён).
+#[tauri::command]
+pub async fn quarantine_file(
+    path: String,
+    rules: Vec<String>,
+    sha256: Option<String>,
+) -> Res<QuarantineEntry> {
+    blocking(move || {
+        quarantine()
+            .put_checked(Path::new(&path), rules, sha256.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn quarantine_file(path: String, rules: Vec<String>) -> Res<QuarantineEntry> {
-    quarantine()
-        .put(Path::new(&path), rules)
-        .map_err(|e| e.to_string())
+pub async fn quarantine_restore(id: String) -> Res<String> {
+    blocking(move || {
+        quarantine()
+            .restore(&id, None)
+            .map(|p| p.display().to_string())
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn quarantine_restore(id: String) -> Res<String> {
-    quarantine()
-        .restore(&id, None)
-        .map(|p| p.display().to_string())
-        .map_err(|e| e.to_string())
+pub async fn quarantine_delete(id: String) -> Res<()> {
+    blocking(move || {
+        quarantine()
+            .delete(&id)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn quarantine_delete(id: String) -> Res<()> {
-    quarantine()
-        .delete(&id)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+pub async fn reports_list() -> Res<Vec<reports::ReportEntry>> {
+    blocking(|| Ok(reports::list(&paths::scans_dir()))).await
 }
 
 #[tauri::command]
-pub fn reports_list() -> Vec<reports::ReportEntry> {
-    reports::list(&paths::scans_dir())
-}
-
-#[tauri::command]
-pub fn report_load(id: String) -> Res<Report> {
-    reports::load_by_id(&paths::scans_dir(), &id).map_err(|e| e.to_string())
+pub async fn report_load(id: String) -> Res<Report> {
+    blocking(move || reports::load_by_id(&paths::scans_dir(), &id).map_err(|e| e.to_string())).await
 }
 
 /// Перезапустить smoky с правами администратора (запрос UAC).

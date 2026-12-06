@@ -80,7 +80,7 @@ The result is `scans\IR_Scan_<date_time>\scan.json` in the [data folder](#-where
 - **Stored encoded.** YARA rules are full of malware strings by design, so other antiviruses (Defender included) used to flag the database itself. The YARA Forge package and the compiled cache are kept XOR-encoded on disk and decoded only in memory. A database from older versions is converted automatically.
 - **Your own rules:** any `.yar` in `signatures\custom\` is picked up automatically.
 - **Built-in EICAR rule** works even without a database, handy to check the scanner is alive.
-- **Severity** follows the rule's score (`score` ≥ 80 is ALERT, lower is WARN). A valid trusted signature lowers it one step: hack-tool and packer rules often fire on legitimate signed software.
+- **Severity** follows the rule's score (`score` ≥ 80 is ALERT, lower is WARN). A valid signature lowers WARN to INFO (hack-tool and packer rules often fire on legitimate signed software); ALERT is lowered only for Microsoft-signed files, so malware signed with a stolen certificate still goes to quarantine. Revoked certificates don't count, and ClamAV ALERTs are never lowered.
 - **Quarantine:** with `--quarantine` files with an ALERT are moved to `quarantine\` in altered form (they can't be run by accident). `smoky-cli quarantine list | restore <id> | delete <id>`.
 
 - **ClamAV as a second engine (optional):** if [ClamAV](https://www.clamav.net) is installed, smoky also runs `clamscan` over the same files after YARA and merges its detections (PUA and heuristics are WARN, the rest ALERT). Turn it on in About, or per scan with `smoky-cli scan --clamav` (`--no-clamav` to skip). smoky looks for it in PATH and `Program Files\ClamAV`, or takes the path you give. ClamAV is called as a separate program: its library is GPLv2-only and can't be linked into GPL-3.0 code. Its database is updated by its own `freshclam`.
@@ -216,7 +216,7 @@ smoky has a built-in [MCP](https://modelcontextprotocol.io) server, so you can a
 
 GitHub Actions builds two artifacts on every push, on the [Actions](https://github.com/digital-bombyx/smoky/actions) page:
 
-- `smoky-setup`: the installer. Installs for the current user without administrator rights, into `%LOCALAPPDATA%\smoky` (next to its data), and adds the Explorer menu item. Uninstalling keeps reports, the signature database and quarantine.
+- `smoky-setup`: the installer. Installs for all users into `Program Files\smoky` (needs administrator rights once) and adds the Explorer menu item. Only an administrator can change files there, so a program without rights can't swap the exe that triage runs with elevated rights. Uninstalling keeps reports, the signature database and quarantine.
 - `smoky-portable`: `smoky.exe` (the app) and `smoky-cli.exe` (command line) in one folder, data is kept next to them.
 
 ```powershell
@@ -236,6 +236,8 @@ Reports, `baseline.json`, the signature database and quarantine are kept in:
 - the folder next to the exe, if there is a `portable` file next to it (the portable build has one, so it works from a USB stick);
 - `%LOCALAPPDATA%\smoky` otherwise;
 - `SMOKY_DATA_DIR` overrides both.
+
+Triage with administrator rights keeps `baseline.json` and `fim.json` in `state\` next to the exe in Program Files and takes `rules.toml` only from there: files in `%LOCALAPPDATA%` can be changed by any program running as you. From a portable copy it falls back to the data folder and says so in the report.
 
 ## 🛠️ Building from source
 
@@ -268,7 +270,7 @@ Analysis doesn't depend on Windows, so tests also run on Linux (`cargo test --wo
 
 ## 📜 Rules
 
-Detection rules live in [`rules/default.toml`](rules/default.toml) and are built into the binary. To change them, put your own `rules.toml` next to the exe or pass `--rules path`. A starting point:
+Detection rules live in [`rules/default.toml`](rules/default.toml) and are built into the binary. To change them, put your own `rules.toml` in the data folder or pass `--rules path`; triage with administrator rights only takes `rules.toml` from next to the exe. A starting point:
 
 ```powershell
 .\smoky-cli.exe dump-rules > rules.toml

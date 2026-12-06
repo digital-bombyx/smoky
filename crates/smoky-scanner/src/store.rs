@@ -43,9 +43,32 @@ pub fn read(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
     std::fs::read(path).map(decode)
 }
 
-/// Закодировать и записать файл.
+/// Закодировать и записать файл атомарно (временный файл + переименование):
+/// оборванная запись не оставит битый файл.
 pub fn write(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
-    std::fs::write(path, encode(data))
+    write_atomic(path, &encode(data))
+}
+
+/// Записать файл атомарно: во временный рядом, затем переименовать.
+pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let tmp = dir.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4().simple()));
+    let res = (|| {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res
 }
 
 #[cfg(test)]

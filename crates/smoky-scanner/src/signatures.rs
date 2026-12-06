@@ -16,7 +16,6 @@
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 pub const FORGE_FILE: &str = "yara-forge.smk";
 /// Пакет в открытом виде от версий smoky до кодирования базы.
@@ -96,8 +95,23 @@ pub fn migrate(dir: &Path) {
     }
 }
 
-fn mtime(p: &Path) -> Option<SystemTime> {
-    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+/// SHA-256 от путей и содержимого всех исходников (по порядку).
+fn sources_fingerprint(files: &[PathBuf]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(env!("CARGO_PKG_VERSION").as_bytes());
+    for f in files {
+        h.update(f.to_string_lossy().as_bytes());
+        h.update([0]);
+        match std::fs::read(f) {
+            Ok(b) => {
+                h.update((b.len() as u64).to_le_bytes());
+                h.update(&b);
+            }
+            Err(_) => h.update(b"unreadable"),
+        }
+    }
+    h.finalize().into()
 }
 
 /// Все `.yar`/`.yara` базы: пакет Forge и свои правила из `custom\`.
@@ -182,7 +196,21 @@ impl SignatureDb {
     /// Загрузить базу из каталога: из кэша, если он свежий, иначе собрать
     /// заново и обновить кэш.
     pub fn load(dir: &Path) -> Result<Self, DbError> {
-        migrate(dir);
+        Self::load_with(dir, true)
+    }
+
+    /// Собрать базу из исходников, не читая и не записывая кэш. Для
+    /// процесса с правами администратора: скомпилированный кэш лежит в
+    /// каталоге пользователя, и десериализовать его там, где его мог
+    /// подменить процесс без прав, нельзя.
+    pub fn load_uncached(dir: &Path) -> Result<Self, DbError> {
+        Self::load_with(dir, false)
+    }
+
+    fn load_with(dir: &Path, use_cache: bool) -> Result<Self, DbError> {
+        if use_cache {
+            migrate(dir);
+        }
         let files = source_files(dir);
         if files.is_empty() {
             let (rules, sources) = compile(&[])?;
@@ -201,14 +229,14 @@ impl SignatureDb {
             .and_then(|t| serde_json::from_str(&t).ok());
 
         let cache = dir.join(compiled_file());
-        let newest_source = files.iter().filter_map(|f| mtime(f)).max();
-        let cache_fresh = match (mtime(&cache), newest_source) {
-            (Some(c), Some(s)) => c >= s,
-            _ => false,
-        };
-        if cache_fresh {
+        // Свежесть кэша — по отпечатку содержимого и списка исходников, а не
+        // по mtime: удалённый `custom\x.yar` или файл, скопированный со
+        // старой датой, иначе не пересобрали бы кэш
+        let key = sources_fingerprint(&files);
+        if use_cache {
             if let Some(rules) = crate::store::read(&cache)
                 .ok()
+                .and_then(|b| b.strip_prefix(key.as_slice()).map(<[u8]>::to_vec))
                 .and_then(|b| yara_x::Rules::deserialize(b).ok())
             {
                 let rule_count = rules.iter().len();
@@ -233,9 +261,13 @@ impl SignatureDb {
                 }
             }
         }
-        if let Ok(bytes) = rules.serialize() {
-            // Кэш — только ускорение: не записался, и ладно
-            let _ = crate::store::write(&cache, &bytes);
+        if use_cache {
+            if let Ok(bytes) = rules.serialize() {
+                // Кэш — только ускорение: не записался, и ладно
+                let mut data = key.to_vec();
+                data.extend_from_slice(&bytes);
+                let _ = crate::store::write(&cache, &data);
+            }
         }
         let rule_count = rules.iter().len();
         Ok(Self {
@@ -316,6 +348,30 @@ mod tests {
         let again = SignatureDb::load(&d).unwrap();
         assert!(!again.rebuilt);
         assert_eq!(again.rule_count, 3 + builtin);
+    }
+
+    #[test]
+    fn cache_rebuilt_after_rule_file_removed() {
+        let d = tmp("removed");
+        std::fs::write(d.join(FORGE_FILE), "rule a { condition: true }").unwrap();
+        let extra = d.join(CUSTOM_DIR).join("x.yar");
+        std::fs::write(&extra, "rule x { condition: true }").unwrap();
+        let first = SignatureDb::load(&d).unwrap();
+        assert!(first.rules.iter().any(|r| r.identifier() == "x"));
+        // Кэш новее всех исходников, но файл удалили — правило пропадает
+        std::fs::remove_file(&extra).unwrap();
+        let again = SignatureDb::load(&d).unwrap();
+        assert!(again.rebuilt);
+        assert!(!again.rules.iter().any(|r| r.identifier() == "x"));
+    }
+
+    #[test]
+    fn uncached_load_ignores_cache() {
+        let d = tmp("uncached");
+        std::fs::write(d.join(FORGE_FILE), "rule a { condition: true }").unwrap();
+        SignatureDb::load(&d).unwrap();
+        let db = SignatureDb::load_uncached(&d).unwrap();
+        assert!(db.rebuilt);
     }
 
     #[test]

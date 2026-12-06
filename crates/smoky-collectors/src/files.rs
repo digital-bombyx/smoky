@@ -88,8 +88,8 @@ mod win {
     use windows::Win32::Security::WinTrust::{
         WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust,
         WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_CATALOG_INFO, WINTRUST_DATA, WINTRUST_DATA_0,
-        WINTRUST_FILE_INFO, WTD_CHOICE_CATALOG, WTD_CHOICE_FILE, WTD_REVOKE_NONE,
-        WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE,
+        WINTRUST_FILE_INFO, WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_CATALOG, WTD_CHOICE_FILE,
+        WTD_REVOKE_WHOLECHAIN, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE,
     };
     use windows::Win32::Storage::FileSystem::{
         CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ, FILE_SHARE_READ, FILE_SHARE_WRITE,
@@ -99,6 +99,11 @@ mod win {
     const TRUST_E_NOSIGNATURE: i32 = 0x800B0100u32 as i32;
     const TRUST_E_SUBJECT_FORM_UNKNOWN: i32 = 0x800B0003u32 as i32;
     const TRUST_E_PROVIDER_UNKNOWN: i32 = 0x800B0001u32 as i32;
+    /// Список отзыва не получить офлайн (кэш пуст) — подпись в остальном
+    /// валидна; считаем доверенной, но помечаем в статусе.
+    const CRYPT_E_NO_REVOCATION_CHECK: i32 = 0x80092012u32 as i32;
+    const CRYPT_E_REVOCATION_OFFLINE: i32 = 0x80092013u32 as i32;
+    const CERT_E_REVOKED: i32 = 0x800B010Cu32 as i32;
     /// BCRYPT_SHA256_ALGORITHM
     const SHA256_ALG: windows::core::PCWSTR = windows::core::w!("SHA256");
 
@@ -119,7 +124,11 @@ mod win {
         let mut data = WINTRUST_DATA {
             cbStruct: size_of::<WINTRUST_DATA>() as u32,
             dwUIChoice: WTD_UI_NONE,
-            fdwRevocationChecks: WTD_REVOKE_NONE,
+            // Отзыв по всей цепочке, но только из кэша CRL/OCSP: без сети
+            // и без зависаний. Украденные и отозванные сертификаты иначе
+            // считались бы доверенными.
+            fdwRevocationChecks: WTD_REVOKE_WHOLECHAIN,
+            dwProvFlags: WTD_CACHE_ONLY_URL_RETRIEVAL,
             dwUnionChoice: WTD_CHOICE_FILE,
             Anonymous: WINTRUST_DATA_0 {
                 pFile: &mut file_info,
@@ -132,6 +141,10 @@ mod win {
             || status == TRUST_E_SUBJECT_FORM_UNKNOWN
             || status == TRUST_E_PROVIDER_UNKNOWN
         {
+            // Состояние WinVerifyTrust закрывается и для неподписанных
+            // файлов — иначе утечка на каждом файле
+            data.dwStateAction = WTD_STATEACTION_CLOSE;
+            run(&mut data);
             if let Some(info) = verify_catalog(path, &path_w) {
                 return info;
             }
@@ -158,7 +171,10 @@ mod win {
     }
 
     fn to_info(status: i32, mut data: WINTRUST_DATA) -> SignatureInfo {
-        let signer = if status == 0 {
+        let unchecked =
+            status == CRYPT_E_NO_REVOCATION_CHECK || status == CRYPT_E_REVOCATION_OFFLINE;
+        let ok = status == 0 || unchecked;
+        let signer = if ok {
             signer_name(&data)
         } else {
             String::new()
@@ -166,13 +182,14 @@ mod win {
         data.dwStateAction = WTD_STATEACTION_CLOSE;
         run(&mut data);
         SignatureInfo {
-            status: if status == 0 {
-                "Valid".into()
-            } else {
-                format!("Invalid (0x{:08X})", status as u32)
+            status: match status {
+                0 => "Valid".into(),
+                _ if unchecked => "Valid (revocation not checked)".into(),
+                CERT_E_REVOKED => "Revoked".into(),
+                _ => format!("Invalid (0x{:08X})", status as u32),
             },
             signer,
-            trusted: status == 0,
+            trusted: ok,
         }
     }
 
@@ -272,7 +289,8 @@ mod win {
                         let mut data = WINTRUST_DATA {
                             cbStruct: size_of::<WINTRUST_DATA>() as u32,
                             dwUIChoice: WTD_UI_NONE,
-                            fdwRevocationChecks: WTD_REVOKE_NONE,
+                            fdwRevocationChecks: WTD_REVOKE_WHOLECHAIN,
+                            dwProvFlags: WTD_CACHE_ONLY_URL_RETRIEVAL,
                             dwUnionChoice: WTD_CHOICE_CATALOG,
                             Anonymous: WINTRUST_DATA_0 { pCatalog: &mut wc },
                             dwStateAction: WTD_STATEACTION_VERIFY,

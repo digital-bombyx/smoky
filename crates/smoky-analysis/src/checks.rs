@@ -7,7 +7,7 @@
 //! Defender, события безопасности, BITS.
 
 use crate::process::is_suspicious_service;
-use crate::FileInspector;
+use crate::{winpath, FileInspector};
 use serde::Serialize;
 use smoky_core::snapshot::{DnsEntry, IfeoEntry, PrefetchEntry, SystemSnapshot};
 use smoky_core::{Finding, Rules, Severity};
@@ -178,13 +178,34 @@ pub fn prefetch(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
     out
 }
 
-/// Раскрыть `%windir%` и `%SystemRoot%` в пути (в XML задач они не раскрыты).
-fn expand_windir(s: &str, system_root: &str) -> String {
-    let mut out = s.to_string();
-    for var in ["%windir%", "%systemroot%"] {
-        while let Some(pos) = out.to_lowercase().find(var) {
-            out.replace_range(pos..pos + var.len(), system_root);
+/// Раскрыть `%windir%`, `%SystemRoot%`, `%ProgramFiles%` в пути (в XML
+/// задач они не раскрыты). Сравнение по ASCII-регистру: позиции считаются
+/// в той же строке, поэтому не-ASCII символы (`İ`) не сдвигают границы.
+fn expand_vars(s: &str, env: &smoky_core::snapshot::EnvPaths) -> String {
+    let pf86 = format!("{} (x86)", env.program_files);
+    let vars: [(&str, &str); 5] = [
+        ("%windir%", &env.system_root),
+        ("%systemroot%", &env.system_root),
+        ("%programfiles%", &env.program_files),
+        ("%programfiles(x86)%", &pf86),
+        ("%programw6432%", &env.program_files),
+    ];
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    'outer: while !rest.is_empty() {
+        for (var, value) in vars {
+            if rest.len() >= var.len()
+                && rest.is_char_boundary(var.len())
+                && rest[..var.len()].eq_ignore_ascii_case(var)
+            {
+                out.push_str(value);
+                rest = &rest[var.len()..];
+                continue 'outer;
+            }
         }
+        let ch = rest.chars().next().unwrap_or_default();
+        out.push(ch);
+        rest = &rest[ch.len_utf8()..];
     }
     out
 }
@@ -217,41 +238,137 @@ pub fn tasks_services_autoruns(
     let mut out = Vec::new();
     let sr = &snapshot.env.system_root;
 
-    let non_std: Vec<_> = snapshot
-        .tasks
-        .iter()
-        .filter(|t| {
-            let action = expand_windir(&t.actions, sr);
-            let action = action.trim_start_matches('"');
-            !t.actions.is_empty()
-                && !starts_with_ci(action, &format!(r"{sr}\System32\"))
-                && !starts_with_ci(action, &format!(r"{sr}\explorer.exe"))
-                && !rules
-                    .persistence
-                    .task_whitelist
-                    .iter()
-                    .any(|re| re.is_match(&t.name))
-        })
-        .collect();
-    // Задачи, чья программа имеет валидную подпись (обновления Visual Studio,
-    // браузеров и т.п.), — INFO; неподписанные — WARN, как в IRScout
+    // Каждое действие задачи: программа + аргументы. Задача «стандартная»,
+    // только если ВСЕ её программы лежат в System32/SysWOW64 (после
+    // нормализации `..`) и аргументы не похожи на атаку: иначе
+    // `powershell -enc …`, `rundll32 C:\Users\…\x.dll` и `mshta http://…`
+    // из System32 были бы невидимы.
     #[derive(Serialize)]
     struct TaskHit<'a> {
         #[serde(flatten)]
         task: &'a smoky_core::snapshot::ScheduledTask,
         signature: smoky_core::snapshot::SignatureInfo,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        reasons: Vec<String>,
+        #[serde(skip)]
+        strong: bool,
     }
-    let (signed, unsigned): (Vec<TaskHit>, Vec<TaskHit>) = non_std
-        .into_iter()
-        .map(|task| {
-            let first = task.actions.split("; ").next().unwrap_or_default();
-            let exe = expand_windir(first.trim().trim_matches('"'), sr);
-            TaskHit {
-                task,
-                signature: files.signature(&exe),
+    let env = &snapshot.env;
+    let pr = &rules.processes;
+    let mut hits: Vec<TaskHit> = Vec::new();
+    for task in snapshot.tasks.iter().filter(|t| !t.actions.is_empty()) {
+        let actions: Vec<&str> = task.actions.split("; ").collect();
+        let args: Vec<&str> = task.arguments.split("; ").collect();
+        let mut reasons = Vec::new();
+        let mut strong = false;
+        let mut all_system = true;
+        let mut main_exe = String::new();
+        for (i, action) in actions.iter().enumerate() {
+            let mut exe = expand_vars(action.trim().trim_matches('"'), env);
+            let arg = expand_vars(args.get(i).copied().unwrap_or_default(), env);
+            // Голое имя (`sc.exe`) планировщик ищет по PATH, начиная с
+            // System32: считаем системным, только если там лежит
+            // подписанный файл с этим именем
+            let bare = !exe.contains(['\\', '/']);
+            if bare {
+                exe = format!(r"{sr}\System32\{exe}");
             }
-        })
-        .partition(|h| h.signature.trusted);
+            let in_system = if bare {
+                files.signature(&exe).trusted
+            } else {
+                winpath::is_in_system_dirs(&exe, sr)
+                    || winpath::normalize(&exe)
+                        == winpath::normalize(&format!(r"{sr}\explorer.exe"))
+            };
+            if !in_system && main_exe.is_empty() {
+                main_exe = exe.clone();
+            }
+            all_system &= in_system;
+            let line = format!("{exe} {arg}");
+            if rules.patterns.strong_cmdline.is_match(&line) {
+                strong = true;
+                reasons.push("Strong indicator in task command line".to_string());
+            }
+            reasons.extend(
+                pr.suspicious_args
+                    .iter()
+                    .filter(|a| a.pattern.is_match(&arg))
+                    .map(|a| a.reason.clone()),
+            );
+            let exe_name = winpath::normalize(&exe)
+                .rsplit('\\')
+                .next()
+                .unwrap_or_default()
+                .to_string();
+            if pr.lolbins.contains(&exe_name) {
+                if rules.patterns.proxy_exec_target.is_match(&arg) {
+                    reasons.push(format!("{exe_name} runs a script or URL: {arg}"));
+                }
+                // rundll32/regsvr32 с DLL вне системных каталогов
+                let target = winpath::exe_of_cmdline(&arg);
+                let target = target.split(',').next().unwrap_or_default();
+                if (exe_name == "rundll32.exe" || exe_name == "regsvr32.exe")
+                    && target.contains('\\')
+                    && !winpath::is_protected_install_dir(target, sr, &env.program_files)
+                {
+                    reasons.push(format!("{exe_name} loads a DLL from {target}"));
+                }
+            }
+        }
+        if main_exe.is_empty() {
+            main_exe = expand_vars(actions[0].trim().trim_matches('"'), env);
+        }
+        let reasons: Vec<String> = {
+            let mut seen = std::collections::BTreeSet::new();
+            reasons
+                .into_iter()
+                .filter(|r| seen.insert(r.clone()))
+                .collect()
+        };
+        if all_system && reasons.is_empty() {
+            continue;
+        }
+        let signature = files.signature(&main_exe);
+        // Whitelist по имени (с якорем в начале) действует только для
+        // подписанной программы без подозрительных аргументов
+        let whitelisted = rules
+            .persistence
+            .task_whitelist
+            .iter()
+            .any(|re| re.is_match(&task.name));
+        if whitelisted && signature.trusted && reasons.is_empty() {
+            continue;
+        }
+        hits.push(TaskHit {
+            task,
+            signature,
+            reasons,
+            strong,
+        });
+    }
+    let (suspicious, rest): (Vec<TaskHit>, Vec<TaskHit>) =
+        hits.into_iter().partition(|h| !h.reasons.is_empty());
+    let (signed, unsigned): (Vec<TaskHit>, Vec<TaskHit>) =
+        rest.into_iter().partition(|h| h.signature.trusted);
+    if !suspicious.is_empty() {
+        let sev = if suspicious.iter().any(|h| h.strong) {
+            Severity::Alert
+        } else {
+            Severity::Warn
+        };
+        out.push(
+            Finding::new(
+                "Scheduled Tasks",
+                sev,
+                format!(
+                    "Scheduled tasks with suspicious command lines ({})",
+                    suspicious.len()
+                ),
+            )
+            .with_mitre(mitre(&["T1053.005", "T1218"]))
+            .with_data(&suspicious),
+        );
+    }
     if !unsigned.is_empty() {
         out.push(
             Finding::new(
@@ -276,7 +393,7 @@ pub fn tasks_services_autoruns(
             .with_data(&signed),
         );
     }
-    if unsigned.is_empty() && signed.is_empty() {
+    if suspicious.is_empty() && unsigned.is_empty() && signed.is_empty() {
         out.push(info(
             "Scheduled Tasks",
             "No non-standard scheduled tasks found",
@@ -286,7 +403,7 @@ pub fn tasks_services_autoruns(
     let susp: Vec<_> = snapshot
         .services
         .iter()
-        .filter(|s| is_suspicious_service(s))
+        .filter(|s| is_suspicious_service(s, &snapshot.env))
         .collect();
     out.push(if susp.is_empty() {
         info("Windows Services", "No suspicious services found")
@@ -325,7 +442,9 @@ pub fn winlogon(snapshot: &SystemSnapshot) -> Vec<Finding> {
     let shell = w.shell.trim();
     let userinit = w.userinit.trim().trim_end_matches(',');
     let default_userinit = format!(r"{}\system32\userinit.exe", snapshot.env.system_root);
-    let shell_ok = shell.is_empty() || shell.eq_ignore_ascii_case("explorer.exe");
+    let user_shell = w.user_shell.trim();
+    let shell_ok = (shell.is_empty() || shell.eq_ignore_ascii_case("explorer.exe"))
+        && (user_shell.is_empty() || user_shell.eq_ignore_ascii_case("explorer.exe"));
     let userinit_ok = userinit.is_empty() || userinit.eq_ignore_ascii_case(&default_userinit);
     if shell_ok && userinit_ok {
         vec![info(CAT, "Winlogon Shell/Userinit are default")]
@@ -353,9 +472,23 @@ pub fn ifeo(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
         .ifeo
         .iter()
         .filter(|e| {
-            !ps.ifeo_whitelist
-                .iter()
-                .any(|w| e.debugger.to_lowercase().contains(w))
+            // Whitelist — точное имя файла отладчика, и путь (если указан)
+            // в защищённом каталоге: `C:\Temp\vsjitdebugger.exe` не проходит.
+            // Голое имя Windows ищет в System32 — так его и прописывает VS.
+            let exe = winpath::exe_of_cmdline(&e.debugger);
+            let file = winpath::normalize(&exe)
+                .rsplit('\\')
+                .next()
+                .unwrap_or_default()
+                .to_string();
+            let bare = !exe.contains(['\\', '/']);
+            !(ps.ifeo_whitelist.contains(&file)
+                && (bare
+                    || winpath::is_protected_install_dir(
+                        &exe,
+                        &snapshot.env.system_root,
+                        &snapshot.env.program_files,
+                    )))
         })
         .collect();
     let is_taskkill = |e: &&IfeoEntry| {
@@ -461,9 +594,49 @@ pub fn ifeo(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
 }
 
 /// Папки автозагрузки, профили PowerShell, COM в HKCU.
-pub fn startup_profiles_com(snapshot: &SystemSnapshot) -> Vec<Finding> {
+pub fn startup_profiles_com(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
     let p = &snapshot.persistence;
     let mut out = Vec::new();
+
+    // Ярлык в автозагрузке, который запускает интерпретатор со скриптом,
+    // URL или закодированной командой, — то же, что скрипт в автозагрузке
+    let pt = &rules.patterns;
+    let bad_links: Vec<_> = p
+        .startup
+        .iter()
+        .filter(|s| s.extension == ".lnk" && !s.link_strings.is_empty())
+        .filter(|s| {
+            let l = s.link_strings.to_lowercase();
+            let lolbin = rules
+                .processes
+                .lolbins
+                .iter()
+                .chain(["cmd.exe".to_string()].iter())
+                .any(|b| l.contains(b.as_str()));
+            pt.strong_cmdline.is_match(&s.link_strings)
+                || pt.powershell_suspicious.is_match(&s.link_strings)
+                || (lolbin && pt.proxy_exec_target.is_match(&s.link_strings))
+                || snapshot
+                    .env
+                    .temp_roots
+                    .iter()
+                    .any(|t| !t.is_empty() && l.contains(&t.to_lowercase()))
+        })
+        .collect();
+    if !bad_links.is_empty() {
+        out.push(
+            Finding::new(
+                "Startup Folder",
+                Severity::Warn,
+                format!(
+                    "Startup shortcuts run scripts, URLs or programs from temp folders ({})",
+                    bad_links.len()
+                ),
+            )
+            .with_mitre(mitre(&["T1547.001", "T1547.009"]))
+            .with_data(&bad_links),
+        );
+    }
 
     const RISKY: &[&str] = &[
         ".exe", ".vbs", ".js", ".jse", ".bat", ".cmd", ".ps1", ".hta", ".scr",
@@ -685,10 +858,65 @@ mod tests {
             r"C:\Program Files (x86)\Microsoft Visual Studio\BackgroundDownload.exe",
         ]);
         let f = tasks_services_autoruns(&s, &Rules::builtin(), &files);
+        // OneDrive в whitelist, но программа не подписана — whitelist не действует
         assert_eq!(f[0].severity, Severity::Warn);
-        assert!(f[0].message.contains("(1)"));
+        assert!(f[0].message.contains("(2)"));
         assert_eq!(f[1].severity, Severity::Info);
         assert!(f[1].message.contains("signed programs (1)"));
+    }
+
+    #[test]
+    fn system32_tasks_with_suspicious_args_are_reported() {
+        let mut s = snap();
+        let t = |name: &str, action: &str, args: &str| ScheduledTask {
+            name: name.into(),
+            path: "\\Microsoft\\Windows\\X\\".into(),
+            actions: action.into(),
+            arguments: args.into(),
+            ..Default::default()
+        };
+        s.tasks = vec![
+            t(
+                "Enc",
+                r"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe",
+                "-w hidden -enc SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoA",
+            ),
+            t(
+                "Dll",
+                r"%windir%\system32\rundll32.exe",
+                r"C:\Users\u\x.dll,Run",
+            ),
+            t(
+                "Ok",
+                r"%windir%\system32\rundll32.exe",
+                "Startupscan.dll,SusRunTask",
+            ),
+            t("Trav", r"C:\Windows\System32\..\..\Users\u\evil.exe", ""),
+        ];
+        let f = tasks_services_autoruns(&s, &Rules::builtin(), &SignedFiles(&[]));
+        assert_eq!(f[0].severity, Severity::Alert);
+        assert!(f[0].message.contains("suspicious command lines (2)"));
+        assert_eq!(f[1].severity, Severity::Warn);
+        assert!(f[1].message.contains("(1)"));
+    }
+
+    #[test]
+    fn task_whitelist_is_anchored() {
+        let r = Rules::builtin();
+        let wl = |n: &str| r.persistence.task_whitelist.iter().any(|re| re.is_match(n));
+        assert!(wl("GoogleUpdateTaskMachineUA"));
+        assert!(!wl("Evil_GoogleUpdateTask"));
+    }
+
+    #[test]
+    fn expand_vars_does_not_panic_on_unicode() {
+        let env = snap().env;
+        // `İ`.to_lowercase() длиннее исходного символа — раньше это паника
+        let out = expand_vars("\u{130}%windir%\u{e9}%SystemRoot%", &env);
+        assert_eq!(
+            out,
+            format!("\u{130}{}\u{e9}{}", env.system_root, env.system_root)
+        );
     }
 
     #[test]
@@ -697,8 +925,12 @@ mod tests {
         s.persistence.winlogon = Some(WinlogonInfo {
             shell: "explorer.exe".into(),
             userinit: r"C:\Windows\system32\userinit.exe,".into(),
+            ..Default::default()
         });
         assert_eq!(winlogon(&s)[0].severity, Severity::Info);
+        s.persistence.winlogon.as_mut().unwrap().user_shell = r"C:\Users\u\x.exe".into();
+        assert_eq!(winlogon(&s)[0].severity, Severity::Alert);
+        s.persistence.winlogon.as_mut().unwrap().user_shell.clear();
         s.persistence.winlogon.as_mut().unwrap().shell = r"explorer.exe, C:\Temp\x.exe".into();
         assert_eq!(winlogon(&s)[0].severity, Severity::Alert);
     }
@@ -746,28 +978,40 @@ mod tests {
                 name: "a.lnk".into(),
                 extension: ".lnk".into(),
                 last_write: None,
+                link_strings: String::new(),
+            },
+            StartupItem {
+                folder: "f".into(),
+                name: "c.lnk".into(),
+                extension: ".lnk".into(),
+                last_write: None,
+                link_strings: r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe | -w hidden -c IEX(x)".into(),
             },
             StartupItem {
                 folder: "f".into(),
                 name: "b.vbs".into(),
                 extension: ".vbs".into(),
                 last_write: None,
+                link_strings: String::new(),
             },
         ];
         s.persistence.com = vec![ComEntry {
             clsid: "{X}".into(),
             dll: r"C:\Users\u\Downloads\x.dll".into(),
         }];
-        let f = startup_profiles_com(&s);
+        let f = startup_profiles_com(&s, &Rules::builtin());
         let sev: Vec<Severity> = f.iter().map(|f| f.severity).collect();
+        // ярлык с IEX, скрипт, список, COM из Temp, COM (все)
         assert_eq!(
             sev,
             vec![
+                Severity::Warn,
                 Severity::Warn,
                 Severity::Info,
                 Severity::Warn,
                 Severity::Info
             ]
         );
+        assert!(f[0].message.contains("shortcuts"));
     }
 }
