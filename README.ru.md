@@ -134,14 +134,14 @@ flowchart LR
     UAC["Процесс триажа<br/>с правами через UAC"]
 
     subgraph core["Крейты Rust"]
-        APP["smoky-app<br/>триаж, проверка, настройки, папка данных"]
+        APP["smoky-app<br/>триаж, проверка, настройки, папка данных,<br/>MCP-сервер"]
         COL["smoky-collectors<br/>процессы, автозапуск, службы, журналы,<br/>Defender, брандмауэр, память процессов,<br/>хэши файлов для FIM"]
-        ANA["smoky-analysis<br/>эвристики, правила MITRE, сравнение с baseline"]
+        ANA["smoky-analysis<br/>эвристики, правила MITRE, сравнение с baseline,<br/>целостность файлов"]
         SCN["smoky-scanner<br/>YARA-X, база сигнатур, карантин,<br/>проверка памяти, репутация, ClamAV"]
         CORE["smoky-core<br/>находки, уровни, модель отчёта"]
     end
 
-    DATA[("Папка данных<br/>scans, baseline.json,<br/>signatures, quarantine, settings.json")]
+    DATA[("Папка данных<br/>scans, baseline.json, fim.json,<br/>signatures, quarantine, settings.json")]
     FORGE(["YARA Forge<br/>релизы на GitHub"])
     REP(["MalwareBazaar / VirusTotal<br/>по желанию, только хэш"])
     CLAM(["clamscan<br/>второй движок по желанию"])

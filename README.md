@@ -134,14 +134,14 @@ flowchart LR
     UAC["Triage worker<br/>elevated via UAC"]
 
     subgraph core["Rust crates"]
-        APP["smoky-app<br/>triage, scan, settings, data dir"]
+        APP["smoky-app<br/>triage, scan, settings, data dir,<br/>MCP server"]
         COL["smoky-collectors<br/>processes, autoruns, services, logs,<br/>Defender, firewall, process memory,<br/>file hashes for FIM"]
-        ANA["smoky-analysis<br/>heuristics, MITRE rules, baseline diff"]
+        ANA["smoky-analysis<br/>heuristics, MITRE rules, baseline diff,<br/>file integrity"]
         SCN["smoky-scanner<br/>YARA-X, signature DB, quarantine,<br/>memory scan, reputation, ClamAV"]
         CORE["smoky-core<br/>findings, severity, report model"]
     end
 
-    DATA[("Data folder<br/>scans, baseline.json,<br/>signatures, quarantine, settings.json")]
+    DATA[("Data folder<br/>scans, baseline.json, fim.json,<br/>signatures, quarantine, settings.json")]
     FORGE(["YARA Forge<br/>GitHub releases"])
     REP(["MalwareBazaar / VirusTotal<br/>opt-in, hash only"])
     CLAM(["clamscan<br/>optional second engine"])
