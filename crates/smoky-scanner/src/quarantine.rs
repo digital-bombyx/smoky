@@ -109,11 +109,34 @@ fn open_source(path: &Path) -> std::io::Result<std::fs::File> {
     }
     // Каталоги по пути тоже могли подменить junction-ом между проверкой и
     // карантином: настоящий путь открытого файла должен совпасть с заданным
+    // Короткие имена 8.3 (`RUNNER~1`) раскрываем: итоговый путь всегда длинный.
+    // GetLongPathNameW не идёт по junction-ам, так что подмена каталога
+    // по-прежнему даёт расхождение
     let real = final_path(&f)?;
-    if normalize(&real) != normalize(&std::path::absolute(path)?.display().to_string()) {
+    let asked = long_path(&std::path::absolute(path)?)?;
+    if normalize(&real) != normalize(&asked) {
         return Err(std::io::Error::other(format!("path resolves to {real}")));
     }
     Ok(f)
+}
+
+#[cfg(windows)]
+fn long_path(p: &Path) -> std::io::Result<String> {
+    use windows::core::HSTRING;
+    use windows::Win32::Storage::FileSystem::GetLongPathNameW;
+    let wide = HSTRING::from(p.as_os_str());
+    let mut buf = vec![0u16; 1024];
+    loop {
+        // SAFETY: строка и буфер наши и живы до конца вызова.
+        let n = unsafe { GetLongPathNameW(&wide, Some(&mut buf)) } as usize;
+        if n == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if n < buf.len() {
+            return Ok(String::from_utf16_lossy(&buf[..n]));
+        }
+        buf.resize(n + 1, 0);
+    }
 }
 
 #[cfg(windows)]
