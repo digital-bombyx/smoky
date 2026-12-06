@@ -20,7 +20,7 @@ It doesn't sit in the background: run it when you want to check the system or a 
 </div>
 
 > [!NOTE]
-> **Early development.** Only the command line `smoky-cli` exists for now: system triage and a file scanner. The UI comes next (see the plan below).
+> **Early development, no releases yet.** The app, the command line, the installer and the portable build work; builds are on the [Actions](https://github.com/digital-bombyx/smoky/actions) page. smoky is an on-demand scanner and incident triage tool. It doesn't replace a real-time antivirus ([see the comparison](#%EF%B8%8F-smoky-and-microsoft-defender)).
 
 ## 🧩 Features
 
@@ -76,6 +76,26 @@ The result is `scans\IR_Scan_<date_time>\scan.json` in the [data folder](#-where
 
 Files are scanned in parallel on all cores; files over 100 MB are skipped (`--max-size-mb`). The result is `scans\File_Scan_<date_time>\scan.json`.
 
+### 🧬 Process memory
+
+Triage also runs the YARA rules over the memory of running processes. That's where fileless malware, injected shellcode and unpacked payloads live: the file on disk can be clean or gone.
+
+- Only private executable regions are read (RX, RWX and copy-on-write): that's where injected code ends up, and it keeps the scan fast.
+- Limits: 16 MB per region, 128 MB per process, 5 seconds per region; processes are scanned in parallel.
+- Hits come with MITRE T1055 (process injection) and T1620 (reflective code loading). Severity follows the rule's score.
+- Needs the downloaded signature database. Turn off with `--no-memory`.
+
+### 🌐 Hash reputation
+
+Optional and off by default. With your own free key, the SHA-256 of what the scan found is checked against [MalwareBazaar](https://bazaar.abuse.ch) and/or [VirusTotal](https://www.virustotal.com): the malware family, how many engines detect it, first seen. **Only the hash is sent, never the file.**
+
+- Keys are entered in the app under About (or in `settings.json` in the data folder). Lookup can run automatically after every scan or by a button.
+- CLI: `smoky-cli scan <path> --lookup`.
+
+### ⏰ Fresh signatures
+
+If the signature database is older than 7 days or not downloaded, the Overview and File scan pages show a reminder with a one-click update button. The CLI prints the same hint.
+
 ### 🖥️ Interface
 
 `smoky.exe` is a desktop app on Tauri 2 + React, in English and Russian:
@@ -88,6 +108,76 @@ Files are scanned in parallel on all cores; files over 100 MB are skipped (`--ma
 - **Explorer menu:** "Scan with smoky" on files, folders and drives opens the app and starts the scan; several selected files go into one scan. The installer adds the item, the portable version turns it on in About. On Windows 11 it is under "Show more options".
 
 The window runs without administrator rights, so files can be dragged in from Explorer. Triage asks for rights through UAC and runs as a separate hidden process; progress and the report come back to the window. The CLI and the app share the same code and data.
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+    subgraph front["Front ends"]
+        UI["smoky.exe<br/>Tauri 2 + React"]
+        CLI["smoky-cli.exe"]
+        EXP["Explorer menu<br/>Scan with smoky"]
+    end
+
+    UAC["Triage worker<br/>elevated via UAC"]
+
+    subgraph core["Rust crates"]
+        APP["smoky-app<br/>triage, scan, settings, data dir"]
+        COL["smoky-collectors<br/>processes, autoruns, services, logs,<br/>Defender, firewall, process memory"]
+        ANA["smoky-analysis<br/>heuristics, MITRE rules, baseline diff"]
+        SCN["smoky-scanner<br/>YARA-X, signature DB, quarantine,<br/>memory scan, reputation"]
+        CORE["smoky-core<br/>findings, severity, report model"]
+    end
+
+    DATA[("Data folder<br/>scans, baseline.json,<br/>signatures, quarantine, settings.json")]
+    FORGE(["YARA Forge<br/>GitHub releases"])
+    REP(["MalwareBazaar / VirusTotal<br/>opt-in, hash only"])
+
+    EXP -- "--scan paths" --> UI
+    UI -- "runas" --> UAC
+    UAC -- "progress over JSONL" --> UI
+    UI --> APP
+    UAC --> APP
+    CLI --> APP
+    APP --> COL
+    APP --> ANA
+    APP --> SCN
+    COL --> CORE
+    ANA --> CORE
+    SCN --> CORE
+    APP <--> DATA
+    SCN -- "update-rules" --> FORGE
+    SCN -. "SHA-256" .-> REP
+```
+
+- **smoky-core:** shared types: findings, severity, the report.
+- **smoky-collectors:** reads the system through the Windows API, WMI and the registry. Collects facts, doesn't judge.
+- **smoky-analysis:** turns facts into findings: heuristics, MITRE rules from `rules/default.toml`, the diff against the previous run.
+- **smoky-scanner:** YARA-X, the encoded signature database and its updates, quarantine, memory scan, hash reputation.
+- **smoky-app:** glues it together for both front ends: triage and scan pipelines, progress, the data folder, settings.
+
+The UI and the CLI are thin: all the logic is in the crates, so both behave the same.
+
+## ⚖️ smoky and Microsoft Defender
+
+smoky doesn't compete with Defender, it fills in what Defender doesn't show. Keep Defender (or another antivirus) on and use smoky when you want to look closer.
+
+| | smoky | Microsoft Defender |
+|---|---|---|
+| Real-time protection | ❌ on demand only, by design | ✅ always on |
+| Signatures | open YARA rules ([YARA Forge](https://github.com/YARAHQ/yara-forge)) plus your own `.yar` | closed Microsoft signatures, cloud and ML |
+| Incident triage | ✅ processes, persistence, logs, network, configuration in one report | ❌ alerts on individual threats only |
+| Explains why | ✅ every finding has a reason and MITRE ATT&CK techniques | partly: threat name and category |
+| What changed since last time | ✅ new autoruns, services, tasks, ports, admins, exclusions | ❌ |
+| Process memory | YARA over executable memory during triage | ✅ continuous behavior and memory monitoring |
+| Hash reputation | opt-in, your own key, only the hash is sent | automatic, may upload samples to Microsoft |
+| Checks Defender itself | ✅ exclusions, tamper protection, real-time state, signature age | ❌ |
+| Portable | ✅ runs from a USB stick, no install | built into Windows |
+| Open source | ✅ GPL-3.0, rules are data | ❌ |
+| Load when idle | none, nothing runs in the background | always running |
+| Cleanup | quarantine of found files; persistence is shown, you decide | automatic removal and remediation |
+
+**Where smoky helps:** a second opinion after Defender says "all clear", a quick look at a suspicious machine, checking what got into autoruns since last week, hunting with your own YARA rules, and finding out whether Defender itself was weakened (exclusions, tamper protection off).
 
 ## 📦 Running
 
@@ -161,7 +251,14 @@ Detection rules live in [`rules/default.toml`](rules/default.toml) and are built
 1. ~~Skeleton and IR triage in the CLI~~ — done.
 2. ~~File scanner: YARA-X + YARA Forge, quarantine, database updates~~ — done.
 3. ~~App on Tauri 2 + React ([palette](docs/palette.md))~~ — done.
-4. "Scan with smoky" in the Explorer context menu, installer and portable version — **in progress**.
+4. ~~"Scan with smoky" in the Explorer context menu, installer and portable version~~ — done.
+5. ~~YARA over process memory, hash reputation (MalwareBazaar / VirusTotal), stale database reminder~~ — done.
+
+Next ideas:
+
+- **File integrity monitoring** (like Wazuh FIM): hashes of critical system files and folders, with changes shown between triage runs.
+- **ClamAV as a second engine:** call `clamscan` as a separate program if it's installed (its license doesn't allow linking).
+- First release v0.1.0 with a signed installer.
 
 ## 🙏 Acknowledgements
 
