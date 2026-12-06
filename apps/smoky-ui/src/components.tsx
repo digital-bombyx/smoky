@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
-import { ChevronDown, ChevronRight, FolderOpen, Minus, Square, X } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, FolderOpen, Minus, Square, X } from "lucide-react";
 import logo from "./assets/logo.png";
 import { counts, type Finding, type Severity } from "./api";
 import { useI18n } from "./i18n";
@@ -88,8 +88,8 @@ function FindingItem({ f, defaultOpen }: { f: Finding; defaultOpen: boolean }) {
           {f.mitre && f.mitre.length > 0 && (
             <div className="mitre">
               {f.mitre.map((m) => (
-                <a key={m} onClick={() => openUrl(mitreUrl(m))}>
-                  {m}
+                <a key={m} title={mitreUrl(m)} onClick={() => openUrl(mitreUrl(m)).catch(() => {})}>
+                  {m} <ExternalLink size={11} />
                 </a>
               ))}
             </div>
