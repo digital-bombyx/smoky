@@ -363,11 +363,10 @@ code,
   font-weight: 600;
   border: 1px solid transparent;
 }
-.pill.ALERT:not(.count)::before,
-.pill.WARN:not(.count)::before,
-.pill.INFO:not(.count)::before,
-.pill.clean:not(.count)::before,
-.pill .dot {
+.pill.ALERT::before,
+.pill.WARN::before,
+.pill.INFO::before,
+.pill.clean::before {
   content: "";
   width: 6px;
   height: 6px;
@@ -688,9 +687,4 @@ a.link:hover {
 }
 .kv .k {
   color: var(--muted);
-}
-
-/* в счётчиках точка стоит между числом и подписью: «1 • Тревога» */
-.pill .dot {
-  display: inline-block;
 }
