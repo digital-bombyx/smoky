@@ -165,7 +165,7 @@ Detection rules live in [`rules/default.toml`](rules/default.toml) and are built
 - **[YARA-X](https://github.com/VirusTotal/yara-x)** (VirusTotal, BSD-3-Clause) — the signature engine of the file scanner.
 - **[YARA Forge](https://github.com/YARAHQ/yara-forge)** (YARAHQ) — curated YARA rule packages; they are downloaded by `update-rules` and are not part of the repository, every rule keeps its author's license.
 - Crates **[sysinfo](https://github.com/GuillaumeGomez/sysinfo)**, **[netstat2](https://github.com/ohadravid/netstat2-rs)**, **[winreg](https://github.com/gentoo90/winreg-rs)**, **[wmi](https://github.com/ohadravid/wmi-rs)** and **[windows-rs](https://github.com/microsoft/windows-rs)** — Windows data collection.
-- **[Cascadia Code](https://github.com/microsoft/cascadia-code)** (Microsoft, SIL OFL 1.1) — the app's font, bundled via [Fontsource](https://fontsource.org/).
+- Fonts **[Onest](https://github.com/simpals/onest)**, **[Literata](https://github.com/googlefonts/literata)** and **[Martian Mono](https://github.com/evilmartians/mono)** (SIL OFL 1.1), bundled via [Fontsource](https://fontsource.org/).
 
 ## ⚖️ License
 
