@@ -273,8 +273,10 @@ pub fn link_strings(bytes: &[u8]) -> String {
     let printable = |c: u16| (0x20..0x7f).contains(&c) || (0x400..0x500).contains(&c);
     // UTF-16LE
     let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| u16::from_le_bytes(c))
         .collect();
     let mut cur = Vec::new();
     for &u in &units {
