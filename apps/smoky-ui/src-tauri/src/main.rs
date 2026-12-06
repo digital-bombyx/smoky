@@ -52,6 +52,7 @@ fn main() {
             commands::settings_get,
             commands::settings_set,
             commands::lookup_hashes,
+            commands::clamav_status,
             commands::shell_status,
             commands::shell_register,
             commands::shell_unregister,

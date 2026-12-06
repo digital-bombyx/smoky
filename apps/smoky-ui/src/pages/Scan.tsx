@@ -68,7 +68,8 @@ function DetectionItem({ d }: { d: Detection }) {
         <ReputationLine sha256={d.sha256} />
         {d.matches.map((m) => (
           <div key={`${m.namespace}:${m.rule}`} className="small" style={{ marginBottom: 4 }}>
-            <span className="pill tag">{m.score}</span> <b>{m.rule}</b>
+            <span className="pill tag">{m.score}</span>{" "}
+            {m.namespace === "ClamAV" && <span className="pill tag">ClamAV</span>} <b>{m.rule}</b>
             {m.description && <span className="muted"> — {m.description}</span>}
           </div>
         ))}
@@ -177,7 +178,11 @@ export function Scan() {
             <div className="stack" style={{ gap: 8 }}>
               <Progress value={p && p.total ? p.done / p.total : 0} indeterminate={!p} />
               <div className="muted small path mono">
-                {p ? `${p.done} / ${p.total} · ${p.file}` : "…"}
+                {!p
+                  ? "…"
+                  : p.engine === "ClamAV" && !p.file
+                    ? t("scan.clamLoading")
+                    : `${p.engine === "ClamAV" ? "ClamAV · " : ""}${p.done} / ${p.total} · ${p.file}`}
               </div>
             </div>
           )}

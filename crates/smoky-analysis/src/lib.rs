@@ -7,6 +7,7 @@
 pub mod baseline;
 pub mod checks;
 pub mod defense;
+pub mod fim;
 pub mod process;
 
 use smoky_core::snapshot::{SignatureInfo, SystemSnapshot};

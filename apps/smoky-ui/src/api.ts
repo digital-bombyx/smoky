@@ -106,6 +106,8 @@ export interface TriageProgress {
 }
 
 export interface ScanProgress {
+  /** "YARA", затем "ClamAV" */
+  engine: string;
   done: number;
   total: number;
   file: string;
@@ -123,6 +125,7 @@ export const api = {
   settingsGet: () => invoke<Settings>("settings_get"),
   settingsSet: (settings: Settings) => invoke<void>("settings_set", { settings }),
   lookupHashes: (hashes: string[]) => invoke<Reputation[]>("lookup_hashes", { hashes }),
+  clamavStatus: (path: string) => invoke<ClamInfo | null>("clamav_status", { path }),
   shellStatus: () => invoke<ShellStatus>("shell_status"),
   shellRegister: (lang: string) => invoke<void>("shell_register", { lang }),
   shellUnregister: () => invoke<void>("shell_unregister"),
@@ -138,6 +141,12 @@ export const api = {
 export interface Settings {
   reputation: { malwarebazaar: string; virustotal: string };
   auto_lookup: boolean;
+  clamav: { enabled: boolean; path: string };
+}
+
+export interface ClamInfo {
+  path: string;
+  version: string;
 }
 
 export type Verdict =

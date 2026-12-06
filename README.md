@@ -52,6 +52,15 @@ It doesn't sit in the background: run it when you want to check the system or a 
 
 Every run saves `scans\baseline.json`: autoruns, services, tasks, WMI, listening ports, IFEO, Defender exclusions, administrators, firewall. The next run shows what was added and removed; new persistence entries are WARN. Turn off with `--no-baseline`.
 
+### 🧾 File integrity (FIM)
+
+Like Wazuh FIM: every triage hashes (SHA-256) a list of critical files and compares them with the previous run, saved in `scans\fim.json`.
+
+- **What's watched:** `hosts`, accessibility programs (sethc, utilman, osk…), cmd, PowerShell and its all-users profile, lsass, winlogon, svchost, ntdll, kernel32, amsi.dll, explorer, every driver in `System32\drivers`, Group Policy startup and logon scripts. The list is in `[fim]` in `rules/default.toml`, so you can add your own.
+- **Low noise:** a changed file with a valid trusted signature (usually Windows Update) is one INFO line.
+- **Real alarms:** a replaced accessibility program is ALERT (T1546.008, the logon-screen backdoor); a new or changed unsigned driver or system binary is ALERT; a changed `hosts`, PowerShell profile (T1546.013) or logon script (T1037) is WARN.
+- Turned off together with the baseline by `--no-baseline`.
+
 ### 🧠 Low noise
 
 False-positive suppression:
@@ -73,6 +82,8 @@ The result is `scans\IR_Scan_<date_time>\scan.json` in the [data folder](#-where
 - **Built-in EICAR rule** works even without a database, handy to check the scanner is alive.
 - **Severity** follows the rule's score (`score` ≥ 80 is ALERT, lower is WARN). A valid trusted signature lowers it one step: hack-tool and packer rules often fire on legitimate signed software.
 - **Quarantine:** with `--quarantine` files with an ALERT are moved to `quarantine\` in altered form (they can't be run by accident). `smoky-cli quarantine list | restore <id> | delete <id>`.
+
+- **ClamAV as a second engine (optional):** if [ClamAV](https://www.clamav.net) is installed, smoky also runs `clamscan` over the same files after YARA and merges its detections (PUA and heuristics are WARN, the rest ALERT). Turn it on in About, or per scan with `smoky-cli scan --clamav` (`--no-clamav` to skip). smoky looks for it in PATH and `Program Files\ClamAV`, or takes the path you give. ClamAV is called as a separate program: its library is GPLv2-only and can't be linked into GPL-3.0 code. Its database is updated by its own `freshclam`.
 
 Files are scanned in parallel on all cores; files over 100 MB are skipped (`--max-size-mb`). The result is `scans\File_Scan_<date_time>\scan.json`.
 
@@ -123,15 +134,16 @@ flowchart LR
 
     subgraph core["Rust crates"]
         APP["smoky-app<br/>triage, scan, settings, data dir"]
-        COL["smoky-collectors<br/>processes, autoruns, services, logs,<br/>Defender, firewall, process memory"]
+        COL["smoky-collectors<br/>processes, autoruns, services, logs,<br/>Defender, firewall, process memory,<br/>file hashes for FIM"]
         ANA["smoky-analysis<br/>heuristics, MITRE rules, baseline diff"]
-        SCN["smoky-scanner<br/>YARA-X, signature DB, quarantine,<br/>memory scan, reputation"]
+        SCN["smoky-scanner<br/>YARA-X, signature DB, quarantine,<br/>memory scan, reputation, ClamAV"]
         CORE["smoky-core<br/>findings, severity, report model"]
     end
 
     DATA[("Data folder<br/>scans, baseline.json,<br/>signatures, quarantine, settings.json")]
     FORGE(["YARA Forge<br/>GitHub releases"])
     REP(["MalwareBazaar / VirusTotal<br/>opt-in, hash only"])
+    CLAM(["clamscan<br/>optional second engine"])
 
     EXP -- "--scan paths" --> UI
     UI -- "runas" --> UAC
@@ -148,12 +160,13 @@ flowchart LR
     APP <--> DATA
     SCN -- "update-rules" --> FORGE
     SCN -. "SHA-256" .-> REP
+    SCN -. "file list" .-> CLAM
 ```
 
 - **smoky-core:** shared types: findings, severity, the report.
 - **smoky-collectors:** reads the system through the Windows API, WMI and the registry. Collects facts, doesn't judge.
-- **smoky-analysis:** turns facts into findings: heuristics, MITRE rules from `rules/default.toml`, the diff against the previous run.
-- **smoky-scanner:** YARA-X, the encoded signature database and its updates, quarantine, memory scan, hash reputation.
+- **smoky-analysis:** turns facts into findings: heuristics, MITRE rules from `rules/default.toml`, the diff against the previous run, file integrity.
+- **smoky-scanner:** YARA-X, the encoded signature database and its updates, quarantine, memory scan, hash reputation, ClamAV.
 - **smoky-app:** glues it together for both front ends: triage and scan pipelines, progress, the data folder, settings.
 
 The UI and the CLI are thin: all the logic is in the crates, so both behave the same.
@@ -165,7 +178,8 @@ smoky doesn't compete with Defender, it fills in what Defender doesn't show. Kee
 | | smoky | Microsoft Defender |
 |---|---|---|
 | Real-time protection | ❌ on demand only, by design | ✅ always on |
-| Signatures | open YARA rules ([YARA Forge](https://github.com/YARAHQ/yara-forge)) plus your own `.yar` | closed Microsoft signatures, cloud and ML |
+| Signatures | open YARA rules ([YARA Forge](https://github.com/YARAHQ/yara-forge)) plus your own `.yar`, optionally ClamAV | closed Microsoft signatures, cloud and ML |
+| File integrity | ✅ hashes of system binaries, drivers, `hosts`; signed updates kept quiet | ❌ |
 | Incident triage | ✅ processes, persistence, logs, network, configuration in one report | ❌ alerts on individual threats only |
 | Explains why | ✅ every finding has a reason and MITRE ATT&CK techniques | partly: threat name and category |
 | What changed since last time | ✅ new autoruns, services, tasks, ports, admins, exclusions | ❌ |
@@ -253,12 +267,9 @@ Detection rules live in [`rules/default.toml`](rules/default.toml) and are built
 3. ~~App on Tauri 2 + React ([palette](docs/palette.md))~~ — done.
 4. ~~"Scan with smoky" in the Explorer context menu, installer and portable version~~ — done.
 5. ~~YARA over process memory, hash reputation (MalwareBazaar / VirusTotal), stale database reminder~~ — done.
+6. ~~File integrity monitoring (like Wazuh FIM), ClamAV as a second engine~~ — done.
 
-Next ideas:
-
-- **File integrity monitoring** (like Wazuh FIM): hashes of critical system files and folders, with changes shown between triage runs.
-- **ClamAV as a second engine:** call `clamscan` as a separate program if it's installed (its license doesn't allow linking).
-- First release v0.1.0 with a signed installer.
+Next: the first release v0.1.0 with a signed installer.
 
 ## 🙏 Acknowledgements
 

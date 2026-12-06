@@ -1,6 +1,6 @@
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useEffect, useState } from "react";
-import { api, errorText, type ShellStatus } from "../api";
+import { api, errorText, type ClamInfo, type ShellStatus } from "../api";
 import logo from "../assets/logo.png";
 import { useI18n, type Lang } from "../i18n";
 import { useStore } from "../store";
@@ -33,6 +33,8 @@ export function About() {
           <ShellMenu />
           <div className="k">{t("about.rep")}</div>
           <ReputationSettings />
+          <div className="k">ClamAV</div>
+          <ClamavSettings />
           {info && (
             <>
               <div className="k">{t("about.dataDir")}</div>
@@ -130,7 +132,8 @@ function ReputationSettings() {
     setDraft({ ...draft, reputation: { ...draft.reputation, ...patch } });
   const save = async () => {
     try {
-      await saveSettings(draft);
+      // Только свои поля: ClamAV сохраняется отдельно
+      await saveSettings({ ...(settings ?? draft), reputation: draft.reputation, auto_lookup: draft.auto_lookup });
       setState("saved");
     } catch (e) {
       setState(errorText(e));
@@ -178,6 +181,84 @@ function ReputationSettings() {
         {state !== "idle" && state !== "saved" && <span className="small" style={{ color: "var(--alert)" }}>{state}</span>}
       </div>
       <div className="muted small">{t("about.repHint")}</div>
+    </div>
+  );
+}
+
+/** ClamAV как второй движок проверки файлов. */
+function ClamavSettings() {
+  const { t } = useI18n();
+  const { settings, saveSettings } = useStore();
+  const [path, setPath] = useState<string | null>(null);
+  const [found, setFound] = useState<ClamInfo | null | undefined>(undefined);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (settings && path === null) setPath(settings.clamav.path);
+  }, [settings, path]);
+  const check = (p: string) => {
+    setFound(undefined);
+    api.clamavStatus(p).then(setFound).catch((e) => setErr(errorText(e)));
+  };
+  useEffect(() => {
+    if (path !== null) check(path);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path === null]);
+  if (!settings || path === null) return <div />;
+  const save = async (clamav: Settings["clamav"]) => {
+    try {
+      setErr(null);
+      await saveSettings({ ...settings, clamav });
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  };
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={settings.clamav.enabled}
+          disabled={!found && !settings.clamav.enabled}
+          onChange={(e) => save({ enabled: e.target.checked, path })}
+        />
+        {t("about.clamUse")}
+      </label>
+      <div className="small">
+        {found === undefined ? (
+          <span className="muted">…</span>
+        ) : found ? (
+          <>
+            <span style={{ color: "var(--clean)" }}>{found.version}</span>
+            <div className="muted mono">{found.path}</div>
+          </>
+        ) : (
+          <span className="muted">
+            {t("about.clamMissing")}{" "}
+            <a className="link" onClick={() => openUrl("https://www.clamav.net/downloads").catch(() => {})}>
+              clamav.net
+            </a>
+          </span>
+        )}
+      </div>
+      <div className="row" style={{ gap: 8 }}>
+        <input
+          className="input"
+          placeholder={t("about.clamPath")}
+          value={path}
+          onChange={(e) => setPath(e.target.value)}
+        />
+        <button
+          className="btn sm"
+          onClick={() => {
+            check(path);
+            save({ ...settings.clamav, path });
+          }}
+        >
+          {t("about.clamCheck")}
+        </button>
+      </div>
+      {err && <span className="small" style={{ color: "var(--alert)" }}>{err}</span>}
+      <div className="muted small">{t("about.clamHint")}</div>
     </div>
   );
 }

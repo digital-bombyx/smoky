@@ -35,7 +35,8 @@ enum Command {
         /// Свой файл правил (по умолчанию rules.toml в каталоге данных, иначе встроенные)
         #[arg(long)]
         rules: Option<PathBuf>,
-        /// Не сравнивать с прошлым запуском и не сохранять baseline.json
+        /// Не сравнивать с прошлым запуском: ни baseline.json, ни хэши
+        /// важных файлов (fim.json)
         #[arg(long)]
         no_baseline: bool,
         /// Не проверять память процессов сигнатурами YARA
@@ -66,6 +67,13 @@ enum Command {
         /// settings.json каталога данных или в приложении, «О программе»)
         #[arg(long)]
         lookup: bool,
+        /// Проверить ещё и ClamAV (clamscan), даже если он выключен в
+        /// настройках
+        #[arg(long, conflicts_with = "no_clamav")]
+        clamav: bool,
+        /// Не использовать ClamAV, даже если он включён в настройках
+        #[arg(long)]
+        no_clamav: bool,
     },
     /// Скачать свежую базу YARA Forge
     UpdateRules {
@@ -258,9 +266,17 @@ fn scan_files(
     }
 
     let color = out.color;
-    let res = smoky_app::scan_files(&paths, &db, &opts, &|n, total, _p| {
-        if color && (n % 50 == 0 || n == total) {
-            print!("\r  проверено {n} из {total}");
+    if let Some(c) = &opts.clamav {
+        println!("ClamAV: {}", c.version);
+    }
+    let res = smoky_app::scan_files(&paths, &db, &opts, &|engine, n, total, p| {
+        if !color {
+            return;
+        }
+        if engine == "ClamAV" && n == 0 && p.as_os_str().is_empty() {
+            println!("  ClamAV загружает базу…");
+        } else if n % 50 == 0 || n == total {
+            print!("\r  {engine}: проверено {n} из {total}");
             if n == total {
                 println!();
             }
@@ -423,7 +439,21 @@ fn main() -> ExitCode {
             quarantine,
             out_dir,
             lookup,
+            clamav,
+            no_clamav,
         } => {
+            let mut settings = smoky_app::settings::Settings::load();
+            settings.clamav.enabled = (settings.clamav.enabled || clamav) && !no_clamav;
+            let clam = smoky_app::clamav_from_settings(&settings);
+            if clamav && clam.is_none() {
+                eprintln!(
+                    "{}",
+                    out.paint(
+                        "33",
+                        "ClamAV не найден: установите его (https://www.clamav.net) или укажите путь к clamscan.exe в settings.json"
+                    )
+                );
+            }
             let opts = smoky_app::ScanFilesOptions {
                 scan: smoky_scanner::ScanOptions {
                     max_file_size: max_size_mb * 1024 * 1024,
@@ -433,6 +463,7 @@ fn main() -> ExitCode {
                 db_dir: db_dir.clone(),
                 out_dir,
                 quarantine_alerts: quarantine,
+                clamav: clam,
             };
             match scan_files(&out, paths, db_dir, opts, lookup) {
                 Ok(code) => ExitCode::from(code as u8),
