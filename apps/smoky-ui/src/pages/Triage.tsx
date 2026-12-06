@@ -1,17 +1,18 @@
 import { useState } from "react";
-import { Loader2, Play, ShieldCheck, ShieldX, TriangleAlert } from "lucide-react";
-import { counts } from "../api";
-import { FindingList, Progress } from "../components";
+import { Loader2, Play, ShieldCheck, ShieldX, Square, TriangleAlert } from "lucide-react";
+import { counts, isTrusted } from "../api";
+import { ErrorLine, FindingList, Progress, problemsText } from "../components";
 import { formatDate, useI18n } from "../i18n";
 import { useStore } from "../store";
 
 export function Triage() {
-  const { t, lang } = useI18n();
-  const { info, triage, runTriage } = useStore();
+  const { t, lang, tStep } = useI18n();
+  const { info, triage, runTriage, cancelTriage, settings } = useStore();
   const [noBaseline, setNoBaseline] = useState(false);
   const p = triage.progress;
   const result = triage.result;
-  const c = result ? counts(result.report.findings) : null;
+  // Доверенные находки в итог не входят
+  const c = result ? counts(result.report.findings.filter((f) => !isTrusted(f, settings))) : null;
 
   return (
     <>
@@ -22,39 +23,60 @@ export function Triage() {
       <div className="stack">
         <div className="card stack">
           <div className="row between">
-            <button className="btn primary" onClick={() => runTriage(noBaseline)} disabled={triage.running}>
-              {triage.running ? <Loader2 size={15} className="spin" /> : <Play size={15} />}
-              {triage.running ? t("triage.running") : t("triage.run")}
-            </button>
-            <label className="check">
+            <div className="row">
+              <button className="btn primary" onClick={() => runTriage(noBaseline)} disabled={triage.running}>
+                {triage.running ? <Loader2 size={15} className="spin" /> : <Play size={15} />}
+                {triage.running ? t("triage.running") : t("triage.run")}
+              </button>
+              {triage.running && (
+                <button className="btn" onClick={cancelTriage} disabled={triage.cancelling}>
+                  {triage.cancelling ? <Loader2 size={13} className="spin" /> : <Square size={13} />}
+                  {triage.cancelling ? t("triage.cancelling") : t("triage.cancel")}
+                </button>
+              )}
+            </div>
+            <label className="check" title={t("triage.noBaselineHint")}>
               <input
                 type="checkbox"
                 checked={noBaseline}
                 onChange={(e) => setNoBaseline(e.target.checked)}
                 disabled={triage.running}
+                aria-describedby="nobase-hint"
               />
               {t("triage.noBaseline")}
             </label>
           </div>
+          {noBaseline && (
+            <div id="nobase-hint" className="muted small">
+              {t("triage.noBaselineHint")}
+            </div>
+          )}
           {info && !info.is_admin && <div className="muted small">{t("triage.uac")}</div>}
           {triage.running && (
             <div className="stack" style={{ gap: 8 }}>
-              <Progress value={p ? p.step / p.total : 0} indeterminate={!p} />
-              <div className="muted small">{p ? `[${p.step}/${p.total}] ${p.what}…` : "…"}</div>
+              <Progress value={p ? p.step / p.total : 0} indeterminate={!p} label={t("triage.running")} />
+              <div className="muted small" aria-live="polite">
+                {p ? t("triage.step", { step: p.step, total: p.total, what: tStep(p.what) }) : "…"}
+              </div>
             </div>
           )}
-          {triage.error && <div style={{ color: "var(--alert)" }}>{triage.error}</div>}
+          <ErrorLine text={triage.error} />
         </div>
 
         {result && c && (
           <>
-            <div className="card big-result">
-              <div className={`icon ${c.ALERT ? "bad" : c.WARN ? "warn" : "clean"}`}>
+            <div className="card big-result" role="status">
+              <div className={`icon ${c.ALERT ? "bad" : c.WARN ? "warn" : "clean"}`} aria-hidden>
                 {c.ALERT ? <ShieldX size={24} /> : c.WARN ? <TriangleAlert size={24} /> : <ShieldCheck size={24} />}
               </div>
               <div>
-                <h2>{t("triage.done")}</h2>
-                <div className="muted small">
+                <h2>
+                  {c.ALERT || c.WARN ? t("triage.verdictBad", { parts: problemsText(c, lang) }) : t("triage.verdictClean")}
+                </h2>
+                <div className="small" style={{ marginTop: 4 }}>
+                  {c.ALERT ? t("triage.todoAlert") : c.WARN ? t("triage.todoWarn") : t("triage.todoClean")}
+                </div>
+                <div className="muted small" style={{ marginTop: 4 }}>
                   {formatDate(result.report.started, lang)} · {result.report.system.computer_name}
                 </div>
               </div>
