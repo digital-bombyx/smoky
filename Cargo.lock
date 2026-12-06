@@ -4993,6 +4993,7 @@ name = "smoky-app"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "hex",
  "serde",
  "serde_json",
  "smoky-analysis",
@@ -5000,6 +5001,7 @@ dependencies = [
  "smoky-core",
  "smoky-scanner",
  "thiserror 2.0.21",
+ "windows 0.62.2",
 ]
 
 [[package]]

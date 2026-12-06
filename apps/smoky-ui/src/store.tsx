@@ -15,11 +15,14 @@ import {
   type ScanProgress,
   type ScanResult,
   type Settings,
+  type SettingsPatch,
   type TriageProgress,
+  type Trusted,
 } from "./api";
 
 interface TriageState {
   running: boolean;
+  cancelling: boolean;
   progress: TriageProgress | null;
   result: RunResult | null;
   error: string | null;
@@ -28,7 +31,12 @@ interface TriageState {
 interface ScanState {
   targets: string[];
   running: boolean;
+  cancelling: boolean;
+  /** Когда началась проверка (мс) — для таймера. */
+  startedAt: number | null;
   progress: ScanProgress | null;
+  /** Сколько файлов собирались проверить (последний прогресс YARA). */
+  total: number | null;
   result: ScanResult | null;
   error: string | null;
   quarantine: boolean;
@@ -41,13 +49,15 @@ interface Store {
   updating: boolean;
   updateLog: string[];
   updateDb: (pkg: string) => Promise<void>;
-  reports: ReportEntry[];
+  /** `null` — ещё загружаются. */
+  reports: ReportEntry[] | null;
   refreshReports: () => void;
   quarantineCount: number;
   refreshQuarantine: () => void;
 
   triage: TriageState;
   runTriage: (noBaseline: boolean) => Promise<void>;
+  cancelTriage: () => void;
 
   scan: ScanState;
   setTargets: (t: string[]) => void;
@@ -59,7 +69,9 @@ interface Store {
   openPaths: (paths: string[]) => void;
 
   settings: Settings | null;
-  saveSettings: (s: Settings) => Promise<void>;
+  saveSettings: (patch: SettingsPatch) => Promise<void>;
+  /** Доверять (или перестать) находке или файлу. */
+  setTrusted: (item: Trusted, on: boolean) => Promise<void>;
   /** Репутация хэшей найденного: sha256 → ответ сервисов. */
   reputation: Record<string, Reputation>;
   lookupBusy: boolean;
@@ -75,10 +87,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [dbError, setDbError] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
   const [updateLog, setUpdateLog] = useState<string[]>([]);
-  const [reports, setReports] = useState<ReportEntry[]>([]);
+  const [reports, setReports] = useState<ReportEntry[] | null>(null);
   const [quarantineCount, setQuarantineCount] = useState(0);
   const [triage, setTriage] = useState<TriageState>({
     running: false,
+    cancelling: false,
     progress: null,
     result: null,
     error: null,
@@ -86,7 +99,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [scan, setScan] = useState<ScanState>({
     targets: [],
     running: false,
+    cancelling: false,
+    startedAt: null,
     progress: null,
+    total: null,
     result: null,
     error: null,
     quarantine: false,
@@ -123,7 +139,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
     const unl = [
       on.triageProgress((p) => setTriage((s) => ({ ...s, progress: p }))),
-      on.scanProgress((p) => setScan((s) => ({ ...s, progress: p }))),
+      on.scanProgress((p) =>
+        setScan((s) => ({ ...s, progress: p, total: p.engine === "YARA" ? p.total : s.total ?? p.total })),
+      ),
       on.updateLog((line) => setUpdateLog((l) => [...l, line])),
     ];
     return () => {
@@ -144,15 +162,30 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const triageRef = useRef(triage);
+  triageRef.current = triage;
   const runTriage = async (noBaseline: boolean) => {
-    setTriage({ running: true, progress: null, result: null, error: null });
+    if (triageRef.current.running) return;
+    setTriage({ running: true, cancelling: false, progress: null, result: null, error: null });
     try {
       const result = await api.runTriage(noBaseline);
-      setTriage({ running: false, progress: null, result, error: null });
+      setTriage({ running: false, cancelling: false, progress: null, result, error: null });
     } catch (e) {
-      setTriage({ running: false, progress: null, result: null, error: errorText(e) });
+      const err = errorText(e);
+      // Отмену пользователь сделал сам — это не ошибка
+      setTriage({
+        running: false,
+        cancelling: false,
+        progress: null,
+        result: null,
+        error: err === "@triage_cancelled" ? null : err,
+      });
     }
     refreshReports();
+  };
+  const cancelTriage = () => {
+    setTriage((s) => ({ ...s, cancelling: true }));
+    api.cancelTriage().catch(() => {});
   };
 
   const lookup = useCallback(async (hashes: string[]) => {
@@ -169,25 +202,38 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const saveSettings = async (s: Settings) => {
-    await api.settingsSet(s);
-    setSettings(s);
+  const saveSettings = async (patch: SettingsPatch) => {
+    setSettings(await api.settingsSet(patch));
+  };
+  const setTrusted = async (item: Trusted, on: boolean) => {
+    const cur = settingsRef.current?.trusted ?? [];
+    const rest = cur.filter((t) => t.key !== item.key);
+    await saveSettings({ trusted: on ? [...rest, item] : rest });
   };
 
   const runScan = async () => {
     const { targets, quarantine } = scanRef.current;
-    setScan((s) => ({ ...s, running: true, progress: null, result: null, error: null }));
+    setScan((s) => ({
+      ...s,
+      running: true,
+      cancelling: false,
+      startedAt: Date.now(),
+      progress: null,
+      total: null,
+      result: null,
+      error: null,
+    }));
     try {
       const result = await api.scanPaths(targets, quarantine);
-      setScan((s) => ({ ...s, running: false, result }));
+      setScan((s) => ({ ...s, running: false, cancelling: false, result }));
       // Хэши найденного — в MalwareBazaar/VirusTotal, если пользователь так настроил
       const st = settingsRef.current;
       if (st?.auto_lookup && hasKeys(st)) {
-        const hashes = detectionsOf(result).map((d) => d.sha256);
+        const hashes = detectionsOf(result.report).map((d) => d.sha256);
         lookup(hashes);
       }
     } catch (e) {
-      setScan((s) => ({ ...s, running: false, error: errorText(e) }));
+      setScan((s) => ({ ...s, running: false, cancelling: false, error: errorText(e) }));
     }
     refreshReports();
     refreshQuarantine();
@@ -213,8 +259,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }, 700);
   }, []);
 
-  const addTargets = (t: string[]) =>
-    setScan((s) => ({ ...s, targets: Array.from(new Set([...s.targets, ...t])) }));
+  const addTargets = useCallback(
+    (t: string[]) => setScan((s) => (s.running ? s : { ...s, targets: Array.from(new Set([...s.targets, ...t])) })),
+    [],
+  );
 
   return (
     <Ctx.Provider
@@ -231,17 +279,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         refreshQuarantine,
         triage,
         runTriage,
+        cancelTriage,
         scan,
         setTargets: (t) => setScan((s) => ({ ...s, targets: t })),
         addTargets,
         setScanQuarantine: (q) => setScan((s) => ({ ...s, quarantine: q })),
         runScan,
         cancelScan: () => {
-          api.cancelScan();
+          setScan((s) => ({ ...s, cancelling: true }));
+          api.cancelScan().catch(() => {});
         },
         openPaths,
         settings,
         saveSettings,
+        setTrusted,
         reputation,
         lookupBusy,
         lookupError,

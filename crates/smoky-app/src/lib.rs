@@ -29,6 +29,9 @@ pub enum AppError {
     Quarantine(#[from] smoky_scanner::quarantine::QuarantineError),
     #[error("{0}")]
     Io(String),
+    /// Пользователь отменил триаж. Текст — код для интерфейса.
+    #[error("@triage_cancelled")]
+    Cancelled,
 }
 
 pub type Result<T> = std::result::Result<T, AppError>;
@@ -96,6 +99,16 @@ pub struct TriageOptions {
     pub no_baseline: bool,
     /// Не проверять память процессов сигнатурами.
     pub no_memory: bool,
+    /// Флаг отмены: проверяется между шагами.
+    pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+}
+
+impl TriageOptions {
+    fn cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+    }
 }
 
 /// Итог триажа.
@@ -120,16 +133,24 @@ pub fn triage(
     // шагу в конце
     let extra = usize::from(!opts.no_memory) + usize::from(!opts.no_baseline);
     let mut last = 0;
-    let snapshot = smoky_collectors::collect(&rules, &mut |step, total, what| {
-        last = total + extra;
-        progress(step, total + extra, what)
-    });
+    let snapshot = smoky_collectors::collect_cancellable(
+        &rules,
+        &mut |step, total, what| {
+            last = total + extra;
+            progress(step, total + extra, what)
+        },
+        &|| opts.cancelled(),
+    )
+    .ok_or(AppError::Cancelled)?;
     let files = smoky_collectors::files::WinFiles::new();
     let mut findings = smoky_analysis::analyze(&snapshot, &rules, &files);
 
     let scans = opts.out_dir.clone().unwrap_or_else(paths::scans_dir);
     std::fs::create_dir_all(&scans)
         .map_err(|e| AppError::Io(format!("{}: {e}", scans.display())))?;
+    if opts.cancelled() {
+        return Err(AppError::Cancelled);
+    }
     if !opts.no_baseline {
         progress(
             last - usize::from(!opts.no_memory),
@@ -138,9 +159,15 @@ pub fn triage(
         );
         findings.extend(fim_diff(&scans.join("fim.json"), &rules, &files));
     }
+    if opts.cancelled() {
+        return Err(AppError::Cancelled);
+    }
     if !opts.no_memory {
         progress(last, last, "Scanning process memory with YARA");
         findings.extend(memory_findings(&snapshot));
+    }
+    if opts.cancelled() {
+        return Err(AppError::Cancelled);
     }
     if !opts.no_baseline {
         findings.push(baseline_diff(&scans.join("baseline.json"), &snapshot));
@@ -153,6 +180,7 @@ pub fn triage(
         finished: Local::now(),
         system,
         findings,
+        targets: Vec::new(),
     };
     let report_path = reports::save(&scans, reports::Kind::Triage, &report)?;
     Ok(TriageResult {
@@ -239,6 +267,9 @@ pub struct ScanFilesOptions {
     pub quarantine_alerts: bool,
     /// Проверить файлы ещё и ClamAV (если установлен).
     pub clamav: Option<smoky_scanner::clamav::ClamInfo>,
+    /// SHA-256 файлов, которым пользователь доверяет: их обнаружения не
+    /// показываются и не уходят в карантин.
+    pub trusted_sha256: Vec<String>,
 }
 
 /// Прогресс проверки файлов: (движок, проверено, всего, файл). Движок —
@@ -332,8 +363,28 @@ pub fn scan_files(
             .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed));
     }
 
+    // Доверенные пользователем файлы убираем до отчёта и карантина
+    let before = summary.detections.len();
+    summary.detections.retain(|d| {
+        !opts
+            .trusted_sha256
+            .iter()
+            .any(|t| t.eq_ignore_ascii_case(&d.sha256))
+    });
+    let trusted_skipped = before - summary.detections.len();
+
     let mut findings = smoky_scanner::scan::findings(&summary);
     findings.extend(extra);
+    if trusted_skipped > 0 {
+        findings.push(
+            Finding::new(
+                "File Scan",
+                Severity::Info,
+                format!("{trusted_skipped} trusted file(s) skipped"),
+            )
+            .with_data(serde_json::json!({ "trusted_skipped": trusted_skipped })),
+        );
+    }
     if opts.quarantine_alerts {
         let q = Quarantine::new(paths::quarantine_dir());
         for d in summary
@@ -347,12 +398,14 @@ pub fn scan_files(
                     "Quarantine",
                     Severity::Info,
                     format!("{} moved to quarantine (id {})", d.path, &e.id[..8]),
-                ),
+                )
+                .with_data(serde_json::json!({ "path": d.path, "quarantine_id": e.id })),
                 Err(e) => Finding::new(
                     "Quarantine",
                     Severity::Warn,
                     format!("Failed to quarantine: {e}"),
-                ),
+                )
+                .with_data(serde_json::json!({ "path": d.path, "error": e.to_string() })),
             });
         }
     }
@@ -364,6 +417,7 @@ pub fn scan_files(
         finished: Local::now(),
         system: smoky_collectors::system::system_info(),
         findings,
+        targets: targets.iter().map(|t| t.display().to_string()).collect(),
     };
     let scans = opts.out_dir.clone().unwrap_or_else(paths::scans_dir);
     let report_path = reports::save(&scans, reports::Kind::FileScan, &report)?;

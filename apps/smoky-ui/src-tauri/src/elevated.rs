@@ -50,17 +50,25 @@ pub fn worker(args: &[String]) -> i32 {
             let _ = out.flush();
         }
     };
+    // Окно просит отменить, создавая файл `<канал>.cancel`
+    let cancel_file = cancel_path(Path::new(chan));
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let opts = smoky_app::TriageOptions {
         no_baseline,
+        cancel: Some(cancel.clone()),
         ..Default::default()
     };
     let res = smoky_app::triage(&opts, &mut |step, total, what| {
+        if cancel_file.exists() {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         send(&Msg::Progress {
             step,
             total,
             what: what.to_string(),
         })
     });
+    let _ = std::fs::remove_file(&cancel_file);
     match res {
         Ok(r) => {
             send(&Msg::Done {
@@ -101,11 +109,20 @@ fn quote(p: &Path) -> String {
     format!("\"{}\"", s.trim_end_matches('\\'))
 }
 
-/// Запустить триаж с правами и дождаться отчёта.
+/// Файл-флаг отмены рядом с файлом сообщений.
+pub fn cancel_path(chan: &Path) -> PathBuf {
+    let mut s = chan.as_os_str().to_owned();
+    s.push(".cancel");
+    PathBuf::from(s)
+}
+
+/// Запустить триаж с правами и дождаться отчёта. `cancelled()` опрашивается
+/// в цикле ожидания: при отмене исполнитель останавливается после текущего шага.
 #[cfg(windows)]
 pub fn run(
     no_baseline: bool,
     progress: &mut dyn FnMut(usize, usize, &str),
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<PathBuf, String> {
     use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_OBJECT_0};
@@ -147,15 +164,20 @@ pub fn run(
     if let Err(e) = unsafe { ShellExecuteExW(&mut info) } {
         let _ = std::fs::remove_file(&chan);
         return Err(if e.code() == ERROR_CANCELLED.to_hresult() {
-            "Запуск с правами администратора отменён".into()
+            "@uac_cancelled".into()
         } else {
-            format!("Не удалось запустить триаж с правами: {e}")
+            format!("@uac_failed|{e}")
         });
     }
 
     let mut pos = 0;
     let mut result = None;
+    let cancel_file = cancel_path(&chan);
+    let mut cancel_sent = false;
     loop {
+        if !cancel_sent && cancelled() {
+            cancel_sent = std::fs::write(&cancel_file, b"").is_ok();
+        }
         let finished = unsafe { WaitForSingleObject(info.hProcess, 150) } == WAIT_OBJECT_0;
         let data = std::fs::read(&chan).unwrap_or_default();
         for m in read_new(&data, &mut pos) {
@@ -173,15 +195,17 @@ pub fn run(
         let _ = CloseHandle(info.hProcess);
     }
     let _ = std::fs::remove_file(&chan);
-    result.unwrap_or_else(|| Err("Триаж с правами завершился без результата".into()))
+    let _ = std::fs::remove_file(&cancel_file);
+    result.unwrap_or_else(|| Err("@triage_no_result".into()))
 }
 
 #[cfg(not(windows))]
 pub fn run(
     _no_baseline: bool,
     _progress: &mut dyn FnMut(usize, usize, &str),
+    _cancelled: &dyn Fn() -> bool,
 ) -> Result<PathBuf, String> {
-    Err("Доступно только в Windows".into())
+    Err("@windows_only".into())
 }
 
 #[cfg(test)]

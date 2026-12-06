@@ -4,11 +4,16 @@
   --panel: #140a10;
   --panel-hover: #1e0f18;
   --border: #2a1520;
+  /* Границы полей ввода и других контролов: контраст ≥ 3:1 к фону панели (WCAG 1.4.11) */
+  --control-border: #7a5868;
   --accent: #e0103a;
   --accent-hover: #ff2d55;
   --accent-2: #b0179c;
   --violet: #7b2fd6;
   --glow: #ff7a9a;
+  /* Ссылки и обычные действия — не красным: красный оставлен угрозам */
+  --link: #c9a6ff;
+  --focus: #c9a6ff;
   --text: #fde4ea;
   --muted: #a8909c;
 
@@ -61,6 +66,24 @@ body,
 button {
   font: inherit;
   color: inherit;
+}
+
+/* Видимый фокус с клавиатуры для всех интерактивных элементов */
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 code,
@@ -202,7 +225,7 @@ code,
 }
 .sidebar .who {
   padding: 10px 12px;
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--muted);
   display: flex;
   align-items: center;
@@ -274,7 +297,7 @@ code,
   color: var(--muted);
 }
 .small {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .btn {
@@ -283,31 +306,32 @@ code,
   gap: 8px;
   padding: 9px 16px;
   border-radius: 9px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-border);
   background: var(--panel-hover);
   cursor: pointer;
   white-space: nowrap;
 }
 .btn:hover:not(:disabled) {
-  border-color: #4a2236;
+  border-color: #9a7888;
   background: #26121e;
 }
 .btn:disabled {
   opacity: 0.5;
   cursor: default;
 }
+/* Основное действие — фиолетовым: красный оставлен угрозам */
 .btn.primary {
   font-weight: 600;
-  border: 1px solid rgba(255, 45, 85, 0.4);
-  background: linear-gradient(180deg, rgba(224, 16, 58, 0.16), rgba(176, 23, 156, 0.08));
-  color: #ffc9d4;
-  box-shadow: inset 0 1px 0 rgba(255, 122, 154, 0.08);
+  border: 1px solid rgba(160, 110, 240, 0.7);
+  background: linear-gradient(180deg, rgba(123, 47, 214, 0.28), rgba(123, 47, 214, 0.12));
+  color: #eadcff;
+  box-shadow: inset 0 1px 0 rgba(201, 166, 255, 0.1);
   transition: border-color 0.15s, box-shadow 0.15s, color 0.15s;
 }
 .btn.primary:hover:not(:disabled) {
-  border-color: rgba(255, 45, 85, 0.8);
+  border-color: rgba(201, 166, 255, 0.95);
   color: #fff;
-  box-shadow: inset 0 1px 0 rgba(255, 122, 154, 0.12), 0 0 14px rgba(255, 45, 85, 0.25);
+  box-shadow: inset 0 1px 0 rgba(201, 166, 255, 0.14), 0 0 14px rgba(123, 47, 214, 0.35);
 }
 .btn.ghost {
   background: transparent;
@@ -320,6 +344,40 @@ code,
   border-color: var(--alert);
   color: var(--alert);
 }
+.btn.danger.solid {
+  border-color: var(--alert);
+  color: #ffd0da;
+  background: rgba(255, 45, 85, 0.14);
+}
+
+/* Кнопка-ссылка: выглядит как ссылка, работает как кнопка */
+button.link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--link);
+  cursor: pointer;
+  text-align: left;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+button.link:hover {
+  text-decoration: underline;
+}
+.icon-btn {
+  border: none;
+  background: none;
+  color: var(--muted);
+  padding: 0 2px;
+  cursor: pointer;
+  vertical-align: middle;
+  display: inline-grid;
+}
+.icon-btn:hover {
+  color: var(--text);
+}
 
 .action-card {
   display: flex;
@@ -329,8 +387,8 @@ code,
   overflow: hidden;
 }
 .action-card .icon {
-  color: var(--accent-hover);
-  filter: drop-shadow(0 0 6px rgba(255, 45, 85, 0.45));
+  color: var(--link);
+  filter: drop-shadow(0 0 6px rgba(123, 47, 214, 0.45));
 }
 
 .banner {
@@ -348,6 +406,11 @@ code,
   border-color: rgba(255, 45, 85, 0.4);
   background: rgba(255, 45, 85, 0.08);
   color: #ffb3c2;
+}
+.banner.ok {
+  border-color: rgba(61, 220, 132, 0.35);
+  background: rgba(61, 220, 132, 0.08);
+  color: #b4f2cf;
 }
 .banner .grow {
   flex: 1;
@@ -449,7 +512,7 @@ code,
   color: var(--muted);
 }
 .check input {
-  accent-color: var(--accent);
+  accent-color: var(--violet);
   width: 15px;
   height: 15px;
 }
@@ -459,17 +522,22 @@ select,
   font: inherit;
   color: var(--text);
   background: var(--panel-hover);
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-border);
   border-radius: 8px;
   padding: 7px 10px;
 }
 .input {
   width: 340px;
+  max-width: 100%;
   user-select: text;
 }
-.input:focus {
-  outline: none;
-  border-color: rgba(255, 45, 85, 0.6);
+.input.grow-input {
+  flex: 1;
+  min-width: 200px;
+}
+.input:focus-visible,
+select:focus-visible {
+  border-color: var(--focus);
 }
 
 /* ---------- находки ---------- */
@@ -480,7 +548,7 @@ select,
   margin-bottom: 12px;
 }
 .filters button {
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-border);
   background: transparent;
   color: var(--muted);
   border-radius: 999px;
@@ -489,9 +557,9 @@ select,
   font-size: 12.5px;
 }
 .filters button.on {
-  background: var(--panel-hover);
+  background: rgba(123, 47, 214, 0.22);
   color: var(--text);
-  border-color: #4a2236;
+  border-color: var(--link);
 }
 
 .finding {
@@ -516,16 +584,28 @@ select,
   gap: 10px;
   padding: 11px 14px;
   cursor: pointer;
+  width: 100%;
+  border: none;
+  background: none;
+  text-align: left;
 }
-.finding .head:hover {
+button.head:hover {
   background: var(--panel-hover);
+}
+.finding .head.static {
+  cursor: default;
+}
+.finding .head .msg,
+.finding .head .cat,
+.finding .head .text {
+  display: block;
 }
 .finding .head .msg {
   flex: 1;
   min-width: 0;
 }
 .finding .head .cat {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--muted);
   margin-bottom: 2px;
 }
@@ -542,23 +622,31 @@ select,
   flex-wrap: wrap;
   margin: 4px 0 10px;
 }
-.mitre a {
-  font-size: 11.5px;
-  color: var(--glow);
-  text-decoration: none;
-  border: 1px solid rgba(255, 122, 154, 0.3);
+.mitre .tag-link {
+  font-size: 12px;
+  border: 1px solid rgba(201, 166, 255, 0.35);
   border-radius: 6px;
   padding: 1px 7px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
-.mitre a:hover {
-  background: rgba(255, 122, 154, 0.1);
+.mitre .tag-link:hover {
+  background: rgba(201, 166, 255, 0.1);
+  text-decoration: none;
+}
+.explain {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 4px 0 10px;
+  font-size: 13px;
+}
+.explain dt {
+  color: var(--muted);
+}
+.explain dd {
+  margin: 0;
 }
 pre.data {
-  margin: 0;
+  margin: 10px 0 0;
   padding: 12px;
   border-radius: 8px;
   background: var(--bg);
@@ -590,10 +678,19 @@ pre.data {
 .list .item:last-child {
   border-bottom: none;
 }
-.list .item.click {
+.item-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: none;
+  text-align: left;
   cursor: pointer;
+  padding: 0;
 }
-.list .item.click:hover {
+.list .item:has(.item-main:hover) {
   background: var(--panel-hover);
 }
 .list .item .grow {
@@ -634,7 +731,7 @@ pre.data {
 }
 
 .dropzone {
-  border: 1.5px dashed var(--border);
+  border: 1.5px dashed var(--control-border);
   border-radius: var(--radius);
   padding: 22px;
   text-align: center;
@@ -642,8 +739,8 @@ pre.data {
   transition: border-color 0.15s, background 0.15s;
 }
 .dropzone.over {
-  border-color: var(--accent);
-  background: rgba(224, 16, 58, 0.06);
+  border-color: var(--link);
+  background: rgba(123, 47, 214, 0.1);
   color: var(--text);
 }
 
@@ -683,18 +780,135 @@ pre.data {
   margin-top: 8px;
 }
 
-a.link {
-  color: var(--glow);
-  cursor: pointer;
-  text-decoration: none;
+.big-num {
+  font-size: 22px;
+  font-weight: 650;
 }
-a.link:hover {
-  text-decoration: underline;
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.nowrap {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.error-text {
+  color: var(--alert);
+}
+.error-text:empty {
+  display: none;
+}
+.saved {
+  color: var(--clean);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 1em;
+}
+.section-title {
+  margin: 8px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.skipped {
+  margin-top: 8px;
+  max-height: 200px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.key-status {
+  padding: 5px 0;
+}
+.cmd {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+}
+.search {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+.search .input {
+  width: 260px;
+}
+
+/* Карточка-кнопка: целиком кликабельна и доступна с клавиатуры */
+.card-btn {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  align-items: stretch;
+}
+.card-btn:hover {
+  background: var(--panel-hover);
+  border-color: var(--control-border);
+}
+
+/* Настройки */
+.settings-section h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.field > select {
+  align-self: flex-start;
+  min-width: 200px;
+}
+.field > label,
+.field > .label {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Окно подтверждения */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 2, 4, 0.72);
+  display: grid;
+  place-items: center;
+  z-index: 50;
+}
+.modal {
+  width: min(520px, calc(100vw - 48px));
+  background: var(--panel);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  padding: 22px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+}
+.modal h2 {
+  margin: 0 0 10px;
+  font-size: 17px;
+}
+.modal-body p {
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+.modal-actions {
+  margin-top: 16px;
+}
+
+.about-logo {
+  filter: drop-shadow(0 0 16px rgba(224, 16, 58, 0.45));
 }
 
 .kv {
   display: grid;
-  grid-template-columns: 160px 1fr;
+  grid-template-columns: minmax(120px, max-content) 1fr;
   gap: 8px 16px;
 }
 .kv .k {
@@ -703,4 +917,23 @@ a.link:hover {
 /* кнопки карточек на одной высоте, даже если текст в соседней карточке длиннее */
 .action-card > .row:last-child {
   margin-top: auto;
+}
+
+/* Узкое окно и крупный масштаб */
+@media (max-width: 1050px) {
+  .grid3 {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (max-width: 860px) {
+  .grid2,
+  .grid3 {
+    grid-template-columns: 1fr;
+  }
+  .body {
+    grid-template-columns: 200px 1fr;
+  }
+  .main {
+    padding: 22px 20px 32px;
+  }
 }

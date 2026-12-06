@@ -26,46 +26,63 @@ pub type Progress<'a> = &'a mut dyn FnMut(usize, usize, &str);
 
 /// Собрать полный снимок системы.
 pub fn collect(rules: &Rules, progress: Progress<'_>) -> SystemSnapshot {
+    collect_cancellable(rules, progress, &|| false).expect("never cancelled")
+}
+
+/// Собрать снимок с возможностью отмены: `cancelled()` проверяется перед
+/// каждым шагом, при отмене — `None`.
+pub fn collect_cancellable(
+    rules: &Rules,
+    progress: Progress<'_>,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<SystemSnapshot> {
     const STEPS: usize = 13;
     #[cfg(windows)]
     com_init();
     let env = system::env_paths();
-    progress(1, STEPS, "Collecting process data");
+    let mut progress = |step: usize, total: usize, what: &str| -> Option<()> {
+        if cancelled() {
+            return None;
+        }
+        progress(step, total, what);
+        Some(())
+    };
+    progress(1, STEPS, "Collecting process data")?;
     let (processes, self_pid, parent_pid) = process::collect();
-    progress(2, STEPS, "Collecting network connections");
+    progress(2, STEPS, "Collecting network connections")?;
     let connections = network::collect();
-    progress(3, STEPS, "Collecting autorun entries");
+    progress(3, STEPS, "Collecting autorun entries")?;
     let autoruns = persistence::run_keys(&rules.persistence.run_keys);
-    progress(4, STEPS, "Analyzing scheduled tasks");
+    progress(4, STEPS, "Analyzing scheduled tasks")?;
     let tasks = tasks::collect(&env.system_root);
-    progress(5, STEPS, "Analyzing Windows services");
+    progress(5, STEPS, "Analyzing Windows services")?;
     let services = persistence::services();
-    progress(6, STEPS, "Collecting DNS cache");
+    progress(6, STEPS, "Collecting DNS cache")?;
     let dns = dns::collect();
-    progress(7, STEPS, "Collecting Prefetch data");
+    progress(7, STEPS, "Collecting Prefetch data")?;
     let prefetch = artifacts::prefetch(&env.system_root);
-    progress(8, STEPS, "Checking named pipes");
+    progress(8, STEPS, "Checking named pipes")?;
     let pipes = artifacts::pipes();
     progress(
         9,
         STEPS,
         "Checking extended persistence (Winlogon/IFEO/Startup/PS profiles/COM)",
-    );
+    )?;
     let persistence = persistence::extended();
-    progress(10, STEPS, "Checking WMI subscriptions");
+    progress(10, STEPS, "Checking WMI subscriptions")?;
     let wmi = defense::wmi_subscriptions();
-    progress(11, STEPS, "Checking BITS jobs");
+    progress(11, STEPS, "Checking BITS jobs")?;
     let bits = defense::bits_jobs();
-    progress(12, STEPS, "Collecting security events (last 24h)");
+    progress(12, STEPS, "Collecting security events (last 24h)")?;
     let events = events::collect(&rules.critical_event_ids);
     progress(
         13,
         STEPS,
         "Checking defense configuration (Defender/Firewall/RDP/Admins)",
-    );
+    )?;
     let defense = defense::defense_config();
 
-    SystemSnapshot {
+    Some(SystemSnapshot {
         collected_at: Some(chrono::Local::now()),
         is_admin: system::is_admin(),
         self_pid,
@@ -84,7 +101,7 @@ pub fn collect(rules: &Rules, progress: Progress<'_>) -> SystemSnapshot {
         bits,
         events,
         defense,
-    }
+    })
 }
 
 /// Инициализировать COM в текущем потоке (MTA) и политику безопасности

@@ -1,29 +1,43 @@
-import { useEffect, useState } from "react";
-import { Activity, FileSearch, FileText, Info, LayoutDashboard, Loader2, ShieldAlert, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import {
+  Activity,
+  FileSearch,
+  FileText,
+  Info,
+  LayoutDashboard,
+  Loader2,
+  Settings as SettingsIcon,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
 import logo from "./assets/logo.png";
 import { api, on } from "./api";
 import { TitleBar } from "./components";
 import { useI18n } from "./i18n";
+import { NavCtx, type NavTarget, type Page } from "./nav";
 import { useStore } from "./store";
 import { About } from "./pages/About";
 import { Overview } from "./pages/Overview";
 import { Quarantine } from "./pages/Quarantine";
 import { Reports } from "./pages/Reports";
 import { Scan } from "./pages/Scan";
+import { Settings } from "./pages/Settings";
 import { Triage } from "./pages/Triage";
 
-export type Page = "overview" | "triage" | "scan" | "quarantine" | "reports" | "about";
+export type { Page } from "./nav";
 
 export function App() {
-  const { t } = useI18n();
+  const { t, num } = useI18n();
   const { info, triage, scan, quarantineCount, openPaths } = useStore();
-  const [page, setPage] = useState<Page>("overview");
+  const [target, setTarget] = useState<NavTarget>({ page: "overview" });
+  const page = target.page;
+  const go = useCallback((to: Page | NavTarget) => setTarget(typeof to === "string" ? { page: to } : to), []);
 
   // «Проверить в smoky» из проводника: при запуске и в уже открытое окно
   useEffect(() => {
     const open = (paths: string[]) => {
       if (!paths.length) return;
-      setPage("scan");
+      go("scan");
       openPaths(paths);
     };
     api.takeStartupPaths().then(open).catch(() => {});
@@ -31,7 +45,14 @@ export function App() {
     return () => {
       unl.then((f) => f());
     };
-  }, [openPaths]);
+  }, [openPaths, go]);
+
+  // Новая страница — прокрутка наверх (или к разделу)
+  useEffect(() => {
+    const main = document.querySelector(".main");
+    if (target.section) document.getElementById(target.section)?.scrollIntoView({ block: "start" });
+    else main?.scrollTo({ top: 0 });
+  }, [target]);
 
   const nav: { id: Page; icon: typeof Activity; busy?: boolean; badge?: number }[] = [
     { id: "overview", icon: LayoutDashboard },
@@ -39,52 +60,60 @@ export function App() {
     { id: "scan", icon: FileSearch, busy: scan.running },
     { id: "quarantine", icon: ShieldAlert, badge: quarantineCount },
     { id: "reports", icon: FileText },
+    { id: "settings", icon: SettingsIcon },
     { id: "about", icon: Info },
   ];
 
-
   return (
-    <div className="app">
-      <TitleBar />
-      <div className="body">
-        <aside className="sidebar">
-          <div className="brand">
-            <img src={logo} alt="" />
-            <div>
-              <div className="name">smoky</div>
-              <div className="ver">v{info?.version}</div>
+    <NavCtx.Provider value={go}>
+      <div className="app">
+        <TitleBar />
+        <div className="body">
+          <nav className="sidebar" aria-label={t("nav.main")}>
+            <div className="brand">
+              <img src={logo} alt="" />
+              <div>
+                <div className="name">smoky</div>
+                <div className="ver">v{info?.version}</div>
+              </div>
             </div>
-          </div>
-          {nav.map(({ id, icon: Icon, busy, badge }) => (
-            <button key={id} className={`nav ${page === id ? "active" : ""}`} onClick={() => setPage(id)}>
-              <Icon size={17} />
-              {t(`nav.${id}`)}
-              {busy && <Loader2 size={14} className="spin badge" />}
-              {!busy && badge ? <span className="pill ALERT badge">{badge}</span> : null}
-            </button>
-          ))}
-          <div className="spacer" />
-          {info && (
-            <div className="who">
-              {info.is_admin ? (
-                <>
-                  <ShieldCheck size={14} style={{ color: "var(--clean)" }} /> {t("admin.yes")}
-                </>
-              ) : (
-                <>{info.user}</>
-              )}
-            </div>
-          )}
-        </aside>
-        <main className="main">
-          {page === "overview" && <Overview go={setPage} />}
-          {page === "triage" && <Triage />}
-          {page === "scan" && <Scan />}
-          {page === "quarantine" && <Quarantine />}
-          {page === "reports" && <Reports />}
-          {page === "about" && <About />}
-        </main>
+            {nav.map(({ id, icon: Icon, busy, badge }) => (
+              <button
+                key={id}
+                className={`nav ${page === id ? "active" : ""}`}
+                aria-current={page === id ? "page" : undefined}
+                onClick={() => go(id)}
+              >
+                <Icon size={17} aria-hidden />
+                {t(`nav.${id}`)}
+                {busy && <Loader2 size={14} className="spin badge" aria-hidden />}
+                {!busy && badge ? <span className="pill tag badge">{num(badge)}</span> : null}
+              </button>
+            ))}
+            <div className="spacer" />
+            {info && (
+              <div className="who">
+                {info.is_admin ? (
+                  <>
+                    <ShieldCheck size={14} style={{ color: "var(--clean)" }} aria-hidden /> {t("admin.yes")}
+                  </>
+                ) : (
+                  <>{info.user}</>
+                )}
+              </div>
+            )}
+          </nav>
+          <main className="main">
+            {page === "overview" && <Overview />}
+            {page === "triage" && <Triage />}
+            {page === "scan" && <Scan />}
+            {page === "quarantine" && <Quarantine />}
+            {page === "reports" && <Reports openId={target.reportId} />}
+            {page === "settings" && <Settings />}
+            {page === "about" && <About />}
+          </main>
+        </div>
       </div>
-    </div>
+    </NavCtx.Provider>
   );
 }

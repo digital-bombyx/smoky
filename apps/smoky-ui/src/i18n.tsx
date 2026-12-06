@@ -1,17 +1,25 @@
-// Простая локализация: русский и английский, выбор сохраняется.
+// Локализация: русский и английский, выбор сохраняется. Здесь же перевод
+// того, что приходит с бэкенда: коды ошибок, категории находок, шаги
+// триажа, названия техник MITRE.
 import { createContext, useContext, useState, type ReactNode } from "react";
 
 export type Lang = "en" | "ru";
 
 const en = {
   "nav.overview": "Overview",
-  "nav.triage": "System triage",
+  "nav.triage": "System check",
   "nav.scan": "File scan",
   "nav.quarantine": "Quarantine",
   "nav.reports": "Reports",
+  "nav.settings": "Settings",
   "nav.about": "About",
+  "nav.main": "Main menu",
 
   "admin.yes": "Administrator",
+
+  "win.minimize": "Minimize",
+  "win.maximize": "Maximize",
+  "win.close": "Close",
 
   "sev.ALERT": "Alert",
   "sev.WARN": "Warning",
@@ -19,65 +27,69 @@ const en = {
 
   "overview.title": "Overview",
   "overview.subtitle": "Check the system and files whenever you need. Always-on protection stays with Microsoft Defender.",
-  "overview.triage.title": "System triage",
-  "overview.triage.text": "Processes, network, persistence, event logs and security settings, mapped to MITRE ATT&CK.",
+  "overview.triage.title": "System check",
+  "overview.triage.text": "Looks for suspicious programs, unusual autostart entries and disabled protection. Takes about a minute.",
   "overview.scan.title": "File scan",
-  "overview.scan.text": "Check files and folders with YARA signatures from YARA Forge.",
-  "overview.lastTriage": "Last triage",
+  "overview.scan.text": "Checks the files and folders you choose against a database of known malware.",
+  "overview.lastTriage": "Last system check",
   "overview.lastScan": "Last file scan",
   "overview.never": "Never run",
   "overview.db": "Signature database",
   "overview.quarantine": "Quarantine",
   "overview.open": "Open",
-  "overview.run": "Run",
+  "overview.run": "Run check",
+  "overview.openReport": "Open report",
+  "overview.statusOk": "No problems found",
+  "overview.statusOkText": "The latest checks found nothing serious.",
+  "overview.statusAttention": "Needs attention",
+  "overview.statusAttentionText": "The latest check found threats. Open the report to see what to do.",
+  "overview.statusUnknown": "Not checked yet",
+  "overview.statusUnknownText": "Run a system check to see the state of this computer.",
+  "overview.statusDb": "The signature database is out of date: file scans may miss new threats.",
 
-  "db.builtin": "Not downloaded — built-in rules only",
+  "db.builtin": "Not downloaded: built-in rules only",
   "db.rules": "rules",
+  "db.downloaded": "Downloaded {date} ({days})",
+  "db.today": "today",
+  "db.daysAgo": "{n} {days} ago",
   "db.staleMissing": "The signature database isn't downloaded: only the built-in rules work.",
-  "db.staleOld": "The signature database was downloaded {days} days ago, YARA Forge has probably released a newer one.",
+  "db.staleOld": "The signature database was downloaded {n} {days} ago. YARA Forge has probably released a newer one.",
   "db.updateNow": "Update",
+  "db.update": "Update database",
+  "db.updating": "Updating…",
+  "db.loading": "Loading database…",
+  "db.package": "Rule set",
+  "db.core": "core: fewer false positives",
+  "db.extended": "extended: more rules",
+  "db.full": "full: all rules, more noise",
+
   "rep.check": "Check hashes online",
   "rep.again": "Check again",
   "rep.privacy": "Only SHA-256 is sent, the files stay here.",
-  "rep.noKeys": "Add a free MalwareBazaar or VirusTotal key in About to check the hashes of what was found online.",
-  "rep.clean": "no engine detects it",
+  "rep.noKeys": "Add a free MalwareBazaar or VirusTotal key to check the hashes of what was found online.",
+  "rep.noKeysLink": "Open settings",
+  "rep.clean": "no antivirus considers it malicious",
   "rep.notFound": "unknown hash",
   "rep.firstSeen": "first seen",
-  "about.rep": "Hash reputation",
-  "about.repMb": "MalwareBazaar Auth-Key",
-  "about.repVt": "VirusTotal API key",
-  "about.repAuto": "Check hashes automatically after a file scan",
-  "about.repHint": "Keys are free. Only SHA-256 of found files is sent; keys are stored in settings.json in the data folder.",
-  "about.save": "Save",
-  "about.saved": "Saved",
-  "about.clamUse": "Also scan files with ClamAV",
-  "about.clamMissing": "ClamAV not found. Install it and run freshclam to download its database:",
-  "about.clamPath": "Path to clamscan.exe (empty: look in Program Files and PATH)",
-  "about.clamCheck": "Find",
-  "about.clamHint": "smoky runs clamscan as a separate program after YARA. It is slower: ClamAV loads its database on every scan. Keep its database fresh with freshclam.",
-  "scan.clamLoading": "ClamAV is loading its database…",
-  "about.ai": "AI assistant",
-  "about.aiDesktop": "Connect to Claude Desktop (MCP)",
-  "about.aiNoDesktop": "Claude Desktop isn't installed:",
-  "about.aiRestart": "Done. Restart Claude Desktop, then ask it, for example: \"look at my latest smoky triage\".",
-  "about.aiCopy": "Copy for Claude Code",
-  "about.aiCopied": "Copied: run it in a terminal.",
-  "about.aiHint": "Claude can read reports and quarantine and scan files, but can't delete, restore or change anything. Findings you ask about are sent to the AI provider: they contain command lines, paths and user names.",
-  "db.update": "Update database",
-  "db.updating": "Updating…",
-  "db.package": "Package",
-  "db.loading": "Loading database…",
-  "db.core": "core — fewer false positives",
-  "db.extended": "extended — more rules",
-  "db.full": "full — all rules, more noise",
+  "rep.open": "Open the service page",
+  "rep.badKey": "{service}: the key was rejected",
+  "rep.rateLimit": "{service}: request limit reached, try later",
 
-  "triage.title": "System triage",
-  "triage.subtitle": "A snapshot of the system checked by heuristics. Takes about a minute.",
-  "triage.run": "Start triage",
-  "triage.running": "Running…",
-  "triage.uac": "Windows will ask for administrator rights: triage needs them to see every process, service and the security log.",
-  "triage.noBaseline": "Don't compare with the previous run",
-  "triage.done": "Triage finished",
+  "triage.title": "System check",
+  "triage.subtitle": "Checks running programs, autostart, network and Windows protection settings. Takes about a minute.",
+  "triage.run": "Start check",
+  "triage.running": "Checking…",
+  "triage.cancel": "Cancel",
+  "triage.cancelling": "Cancelling…",
+  "triage.uac": "Windows will ask for administrator rights: without them the check can't see every process, service and the security log.",
+  "triage.noBaseline": "Don't compare with the previous check",
+  "triage.noBaselineHint": "Skips the report of what changed since last time, including the integrity check of system files.",
+  "triage.step": "Step {step} of {total}: {what}",
+  "triage.verdictClean": "No serious problems found",
+  "triage.verdictBad": "Found {parts}",
+  "triage.todoAlert": "What to do: open each alert below, it explains what was found and what to do. If you don't recognise a program, scan its file and check it online.",
+  "triage.todoWarn": "What to do: look through the warnings below. They are not necessarily threats, but are worth checking.",
+  "triage.todoClean": "Nothing to do. Informational entries below are for reference.",
 
   "scan.title": "File scan",
   "scan.subtitle": "Pick files or folders, or drop them onto the window.",
@@ -86,70 +98,196 @@ const en = {
   "scan.clear": "Clear",
   "scan.start": "Start scan",
   "scan.cancel": "Cancel",
+  "scan.cancelling": "Cancelling…",
   "scan.quarantine": "Move files with an alert to quarantine",
   "scan.empty": "Drag files and folders here or use the buttons above",
   "scan.dropAdmin": "Windows blocks dragging from Explorer into a program running as administrator, so use the buttons.",
   "scan.drop": "Drop files here",
-  "scan.scanned": "Scanned",
-  "scan.skipped": "skipped",
-  "scan.cancelled": "Cancelled — results are incomplete",
+  "scan.dropBusy": "Wait for the scan to finish before adding files.",
+  "scan.remove": "Remove from list",
+  "scan.stage": "Stage {n} of {total}: {engine}",
+  "scan.elapsed": "elapsed {time}",
+  "scan.clamLoading": "ClamAV is loading its database…",
+  "scan.scanned": "Scanned {n} {files} · {size}",
+  "scan.skipped": "skipped {n}",
+  "scan.skippedTitle": "Skipped files",
+  "scan.cancelledTitle": "Scan interrupted",
+  "scan.cancelledText": "Only part of the files was checked ({done} of {total}). The result says nothing about the rest.",
+  "scan.cancelledTextNoTotal": "Only part of the files was checked. The result says nothing about the rest.",
   "scan.clean": "No threats found",
-  "scan.detections": "Detections",
+  "scan.builtinOnly": "Checked with built-in rules only: the signature database isn't downloaded, so most malware won't be detected.",
+  "scan.found": "Found {parts}",
+  "scan.movedPart": "{n} moved to quarantine",
+  "scan.warnNote": "Warnings often fire on legitimate tools (admin utilities, packers). A false positive is possible: check the hash online if unsure.",
   "scan.toQuarantine": "Quarantine",
   "scan.quarantined": "In quarantine",
+  "scan.openQuarantine": "Open quarantine",
   "scan.signedBy": "Signed by",
   "scan.unsigned": "Not signed",
+  "scan.openFolder": "Show in folder",
+  "scan.copyHash": "Copy SHA-256",
+  "scan.copied": "Copied",
+  "scan.score": "Rule confidence, 0–100",
+  "scan.messages": "Scan log",
+  "scan.trustedSkipped": "{n} trusted file(s) were not reported.",
+  "scan.movedToQ": "{path} was moved to quarantine",
+  "scan.qFailed": "Couldn't quarantine {path}: {error}",
 
   "findings.empty": "No findings",
   "findings.filterAll": "All",
-  "findings.details": "Details",
+  "findings.filters": "Filter by level",
   "findings.showReport": "Show report file",
+  "findings.what": "What is it",
+  "findings.todo": "What to do",
+  "findings.tech": "Technical details",
+  "findings.trust": "Trust",
+  "findings.trustHint": "Hide this finding in future checks. You can undo it in Settings → Trusted.",
+  "findings.untrust": "Don't trust",
+  "findings.trustedHidden": "Hidden trusted: {n}",
+  "findings.showTrusted": "show",
+  "findings.hideTrusted": "hide",
+  "findings.mitre": "MITRE ATT&CK technique",
 
   "q.title": "Quarantine",
   "q.subtitle": "Isolated files are stored altered so they can't be run by accident.",
+  "q.loading": "Loading…",
   "q.empty": "Quarantine is empty",
   "q.restore": "Restore",
+  "q.restoreAs": "Restore as…",
   "q.delete": "Delete",
-  "q.confirmDelete": "Delete permanently? This can't be undone.",
-  "q.restored": "Restored to",
+  "q.restored": "Restored to {path}",
+  "q.deleted": "Deleted permanently",
+  "q.confirmRestoreTitle": "Restore a file smoky considers a threat?",
+  "q.confirmRestoreText": "The file will return to {path} and can run again. Restore only if you are sure it is a false positive.",
+  "q.confirmRestoreRules": "Detected as: {rules}",
+  "q.checkVt": "Check the hash on VirusTotal",
+  "q.confirmRestore": "Restore",
+  "q.confirmDeleteTitle": "Delete the file permanently?",
+  "q.confirmDeleteText": "{path} will be deleted. This can't be undone.",
+  "q.confirmDelete": "Delete permanently",
+  "q.existsTitle": "A file with this name already exists",
+  "q.existsText": "{path} already exists. Choose another place to restore the file to.",
 
   "reports.title": "Reports",
-  "reports.subtitle": "Every check is saved as scan.json.",
+  "reports.subtitle": "Every check is saved and can be opened later.",
+  "reports.loading": "Loading…",
   "reports.empty": "No reports yet",
-  "reports.triage": "System triage",
+  "reports.triage": "System check",
   "reports.fileScan": "File scan",
   "reports.back": "Back to list",
+  "reports.search": "Search reports",
+  "reports.all": "All",
+  "reports.delete": "Delete report",
+  "reports.confirmDeleteTitle": "Delete this report?",
+  "reports.confirmDeleteText": "The report file will be deleted. This can't be undone.",
+  "reports.nothing": "Nothing found",
+  "reports.clean": "no problems",
 
-  "about.title": "About",
-  "about.text": "Open-source antivirus for Windows: system triage and file scanning whenever you need them, while Defender keeps the always-on protection.",
+  "settings.title": "Settings",
+  "settings.subtitle": "Changes are saved immediately.",
+  "settings.general": "General",
+  "settings.online": "Online check",
+  "settings.clamav": "ClamAV",
+  "settings.ai": "AI assistant",
+  "settings.trusted": "Trusted",
+  "settings.saved": "Saved",
+  "settings.language": "Language",
+  "settings.shell": "Explorer menu",
+  "settings.shellItem": "\"Scan with smoky\" in the context menu of files and folders",
+  "settings.shellOther": "The menu item launches another copy of smoky. Turn it on again to point it here.",
+  "settings.shellHint": "On Windows 11 it is under \"Show more options\".",
+
+  "settings.repHint": "Keys are free. Only SHA-256 of found files is sent. Keys are encrypted with your Windows account (DPAPI): in portable mode on another computer they need to be entered again.",
+  "settings.repMb": "MalwareBazaar Auth-Key",
+  "settings.repVt": "VirusTotal API key",
+  "settings.repGetKey": "Get a key",
+  "settings.keySet": "Key set: ••••{last4}",
+  "settings.keyNotSet": "Not set",
+  "settings.keyShow": "Show",
+  "settings.keyHide": "Hide",
+  "settings.keyCheck": "Check key",
+  "settings.keyChange": "Change",
+  "settings.keyDelete": "Delete",
+  "settings.keySave": "Save key",
+  "settings.keyCancel": "Cancel",
+  "settings.keyOk": "The key works",
+  "settings.repAuto": "Check hashes automatically after a file scan",
+
+  "settings.clamUse": "Also scan files with ClamAV",
+  "settings.clamDisabledHint": "Available once ClamAV is found.",
+  "settings.clamMissing": "ClamAV not found. Install it and run freshclam to download its database:",
+  "settings.clamPath": "Path to clamscan.exe",
+  "settings.clamPathHint": "Leave empty to look in Program Files and PATH.",
+  "settings.clamBrowse": "Browse…",
+  "settings.clamCheck": "Find",
+  "settings.clamNotFoundAt": "clamscan.exe was not found at this path: the path was not saved.",
+  "settings.clamFound": "ClamAV {version}",
+  "settings.clamDb": "database {db} from {date}",
+  "settings.clamDbOld": "The ClamAV database is {n} {days} old: run freshclam.",
+  "settings.clamHint": "smoky runs clamscan as a separate program after YARA. It is slower: ClamAV loads its database on every scan. Keep its database fresh with freshclam.",
+
+  "settings.aiDesktop": "Connect to Claude Desktop (MCP)",
+  "settings.aiNoDesktop": "Claude Desktop isn't installed:",
+  "settings.aiRestart": "Done. Restart Claude Desktop, then ask it, for example: \"look at my latest smoky check\".",
+  "settings.aiCopy": "Copy for Claude Code",
+  "settings.aiCopied": "Copied: run it in a terminal.",
+  "settings.aiHint": "Claude can read reports and quarantine and scan files, but can't delete, restore or change anything.",
+  "settings.aiConfirmTitle": "Connect smoky to Claude Desktop?",
+  "settings.aiConfirmText": "Findings you ask Claude about are sent to the AI provider. They contain command lines, file paths and user names of this computer.",
+  "settings.aiConfirm": "Connect",
+
+  "settings.trustedEmpty": "Nothing is trusted. Use \"Trust\" on a finding to hide it from future checks.",
+  "settings.trustedRemove": "Remove",
+  "settings.trustedFile": "File",
+  "settings.trustedFinding": "Finding",
+
+  "about.text": "Open-source antivirus for Windows: system check and file scanning whenever you need them, while Defender keeps the always-on protection.",
   "about.license": "License",
+  "about.source": "Source code",
   "about.dataDir": "Data folder",
   "about.portable": "Portable mode",
   "about.installed": "Installed mode",
   "about.thanks": "Built with",
-  "about.language": "Language",
-  "about.shell": "Explorer",
-  "about.shellItem": "\"Scan with smoky\" in the context menu of files and folders",
-  "about.shellOther": "The menu item launches another copy of smoky. Turn it on again to point it here.",
-  "about.shellHint": "On Windows 11 it is under \"Show more options\".",
+  "about.system": "System",
 
-  "common.error": "Error",
-  "common.retry": "Retry",
-  "common.yes": "Yes",
-  "common.no": "No",
+  "common.cancel": "Cancel",
+  "common.close": "Close",
+  "common.loading": "Loading…",
+
+  "err.busy_triage": "A system check is already running.",
+  "err.busy_scan": "A file scan is already running.",
+  "err.busy_update": "The database is already being updated.",
+  "err.no_targets": "No files or folders selected.",
+  "err.triage_cancelled": "The check was cancelled.",
+  "err.uac_cancelled": "Administrator rights were not granted: the check was not started.",
+  "err.uac_failed": "Couldn't start the check with administrator rights: {0}",
+  "err.triage_no_result": "The check with administrator rights finished without a result.",
+  "err.windows_only": "Available on Windows only.",
+  "err.q_not_found": "No quarantine entry {0}.",
+  "err.q_exists": "{0} already exists.",
+  "err.q_corrupted": "The quarantined copy {0} is damaged: its SHA-256 doesn't match.",
+  "err.file_missing": "File not found: {0}",
+  "err.no_keys": "No MalwareBazaar or VirusTotal key: add one in Settings.",
+  "err.no_claude_desktop": "Claude Desktop not found: install it from claude.ai/download.",
 };
 
 type Key = keyof typeof en;
 
 const ru: Record<Key, string> = {
   "nav.overview": "Обзор",
-  "nav.triage": "Триаж системы",
+  "nav.triage": "Проверка системы",
   "nav.scan": "Проверка файлов",
   "nav.quarantine": "Карантин",
   "nav.reports": "Отчёты",
+  "nav.settings": "Настройки",
   "nav.about": "О программе",
+  "nav.main": "Главное меню",
 
   "admin.yes": "Администратор",
+
+  "win.minimize": "Свернуть",
+  "win.maximize": "Развернуть",
+  "win.close": "Закрыть",
 
   "sev.ALERT": "Тревога",
   "sev.WARN": "Внимание",
@@ -157,65 +295,69 @@ const ru: Record<Key, string> = {
 
   "overview.title": "Обзор",
   "overview.subtitle": "Проверяйте систему и файлы, когда нужно. Постоянную защиту оставляем Microsoft Defender.",
-  "overview.triage.title": "Триаж системы",
-  "overview.triage.text": "Процессы, сеть, закрепление, журналы и настройки защиты с привязкой к MITRE ATT&CK.",
+  "overview.triage.title": "Проверка системы",
+  "overview.triage.text": "Ищет подозрительные программы, необычный автозапуск и отключённую защиту. Около минуты.",
   "overview.scan.title": "Проверка файлов",
-  "overview.scan.text": "Проверить файлы и папки сигнатурами YARA из YARA Forge.",
-  "overview.lastTriage": "Последний триаж",
-  "overview.lastScan": "Последняя проверка",
-  "overview.never": "Ещё не запускался",
+  "overview.scan.text": "Проверяет выбранные файлы и папки по базе известных вредоносных программ.",
+  "overview.lastTriage": "Последняя проверка системы",
+  "overview.lastScan": "Последняя проверка файлов",
+  "overview.never": "Ещё не запускалась",
   "overview.db": "База сигнатур",
   "overview.quarantine": "Карантин",
   "overview.open": "Открыть",
-  "overview.run": "Запустить",
+  "overview.run": "Проверить",
+  "overview.openReport": "Открыть отчёт",
+  "overview.statusOk": "Проблем не найдено",
+  "overview.statusOkText": "Последние проверки не нашли ничего серьёзного.",
+  "overview.statusAttention": "Требует внимания",
+  "overview.statusAttentionText": "Последняя проверка нашла угрозы. Откройте отчёт: там сказано, что делать.",
+  "overview.statusUnknown": "Ещё не проверялся",
+  "overview.statusUnknownText": "Запустите проверку системы, чтобы узнать состояние компьютера.",
+  "overview.statusDb": "База сигнатур устарела: проверка файлов может пропустить новые угрозы.",
 
-  "db.builtin": "Не скачана — только встроенные правила",
+  "db.builtin": "Не скачана: только встроенные правила",
   "db.rules": "правил",
+  "db.downloaded": "Скачана {date} ({days})",
+  "db.today": "сегодня",
+  "db.daysAgo": "{n} {days} назад",
   "db.staleMissing": "База сигнатур не скачана: работают только встроенные правила.",
-  "db.staleOld": "База сигнатур скачана {days} дн. назад, у YARA Forge наверняка есть свежее.",
+  "db.staleOld": "База сигнатур скачана {n} {days} назад, у YARA Forge наверняка есть свежее.",
   "db.updateNow": "Обновить",
+  "db.update": "Обновить базу",
+  "db.updating": "Обновляю…",
+  "db.loading": "Загружаю базу…",
+  "db.package": "Набор правил",
+  "db.core": "core: меньше ложных срабатываний",
+  "db.extended": "extended: больше правил",
+  "db.full": "full: все правила, больше шума",
+
   "rep.check": "Проверить хэши онлайн",
   "rep.again": "Проверить ещё раз",
   "rep.privacy": "Отправляется только SHA-256, файлы остаются здесь.",
-  "rep.noKeys": "Добавьте бесплатный ключ MalwareBazaar или VirusTotal в «О программе», чтобы проверять хэши найденного онлайн.",
-  "rep.clean": "ни один антивирус не детектит",
+  "rep.noKeys": "Добавьте бесплатный ключ MalwareBazaar или VirusTotal, чтобы проверять хэши найденного онлайн.",
+  "rep.noKeysLink": "Открыть настройки",
+  "rep.clean": "ни один антивирус не считает его опасным",
   "rep.notFound": "хэш неизвестен",
   "rep.firstSeen": "впервые",
-  "about.rep": "Репутация хэшей",
-  "about.repMb": "Auth-Key MalwareBazaar",
-  "about.repVt": "Ключ API VirusTotal",
-  "about.repAuto": "Проверять хэши сразу после проверки файлов",
-  "about.repHint": "Ключи бесплатные. Отправляется только SHA-256 найденного, ключи хранятся в settings.json в папке данных.",
-  "about.save": "Сохранить",
-  "about.saved": "Сохранено",
-  "about.clamUse": "Проверять файлы ещё и ClamAV",
-  "about.clamMissing": "ClamAV не найден. Установите его и запустите freshclam, чтобы скачать базу:",
-  "about.clamPath": "Путь к clamscan.exe (пусто — искать в Program Files и PATH)",
-  "about.clamCheck": "Найти",
-  "about.clamHint": "smoky запускает clamscan отдельной программой после YARA. Это медленнее: ClamAV загружает базу при каждой проверке. Базу ClamAV обновляет freshclam.",
-  "scan.clamLoading": "ClamAV загружает базу…",
-  "about.ai": "ИИ-ассистент",
-  "about.aiDesktop": "Подключить к Claude Desktop (MCP)",
-  "about.aiNoDesktop": "Claude Desktop не установлен:",
-  "about.aiRestart": "Готово. Перезапустите Claude Desktop и спросите, например: «посмотри мой последний триаж smoky».",
-  "about.aiCopy": "Скопировать для Claude Code",
-  "about.aiCopied": "Скопировано: выполните в терминале.",
-  "about.aiHint": "Claude сможет читать отчёты и карантин и проверять файлы, но не сможет ничего удалить, восстановить или изменить. Находки, о которых вы спросите, уходят ИИ-провайдеру: в них командные строки, пути и имена пользователей.",
-  "db.update": "Обновить базу",
-  "db.updating": "Обновляю…",
-  "db.package": "Пакет",
-  "db.loading": "Загружаю базу…",
-  "db.core": "core — меньше ложных срабатываний",
-  "db.extended": "extended — больше правил",
-  "db.full": "full — все правила, больше шума",
+  "rep.open": "Открыть страницу сервиса",
+  "rep.badKey": "{service}: ключ не подошёл",
+  "rep.rateLimit": "{service}: превышен лимит запросов, попробуйте позже",
 
-  "triage.title": "Триаж системы",
-  "triage.subtitle": "Снимок системы, проверенный эвристиками. Около минуты.",
-  "triage.run": "Запустить триаж",
+  "triage.title": "Проверка системы",
+  "triage.subtitle": "Проверяет запущенные программы, автозапуск, сеть и настройки защиты Windows. Около минуты.",
+  "triage.run": "Начать проверку",
   "triage.running": "Идёт проверка…",
-  "triage.uac": "Windows спросит права администратора: без них триаж не увидит часть процессов, служб и журнал безопасности.",
-  "triage.noBaseline": "Не сравнивать с прошлым запуском",
-  "triage.done": "Триаж завершён",
+  "triage.cancel": "Отменить",
+  "triage.cancelling": "Отменяю…",
+  "triage.uac": "Windows спросит права администратора: без них проверка не увидит часть процессов, служб и журнал безопасности.",
+  "triage.noBaseline": "Не сравнивать с прошлой проверкой",
+  "triage.noBaselineHint": "Не будет отчёта о том, что изменилось с прошлого раза, включая контроль целостности системных файлов.",
+  "triage.step": "Шаг {step} из {total}: {what}",
+  "triage.verdictClean": "Серьёзных проблем не найдено",
+  "triage.verdictBad": "Найдено: {parts}",
+  "triage.todoAlert": "Что делать: раскройте каждую тревогу ниже, там сказано, что найдено и что делать. Если не узнаёте программу, проверьте её файл и хэш онлайн.",
+  "triage.todoWarn": "Что делать: просмотрите предупреждения ниже. Это не обязательно угрозы, но их стоит проверить.",
+  "triage.todoClean": "Ничего делать не нужно. Информационные записи ниже — для справки.",
 
   "scan.title": "Проверка файлов",
   "scan.subtitle": "Выберите файлы или папки либо перетащите их в окно.",
@@ -224,60 +366,496 @@ const ru: Record<Key, string> = {
   "scan.clear": "Очистить",
   "scan.start": "Начать проверку",
   "scan.cancel": "Отменить",
+  "scan.cancelling": "Отменяю…",
   "scan.quarantine": "Помещать файлы с тревогой в карантин",
   "scan.empty": "Перетащите сюда файлы и папки или выберите их кнопками выше",
   "scan.dropAdmin": "Windows не даёт перетаскивать из проводника в программу, запущенную от администратора, поэтому пользуйтесь кнопками.",
   "scan.drop": "Отпустите файлы здесь",
-  "scan.scanned": "Проверено",
-  "scan.skipped": "пропущено",
-  "scan.cancelled": "Отменено — результаты неполные",
+  "scan.dropBusy": "Дождитесь окончания проверки, чтобы добавить файлы.",
+  "scan.remove": "Убрать из списка",
+  "scan.stage": "Этап {n} из {total}: {engine}",
+  "scan.elapsed": "прошло {time}",
+  "scan.clamLoading": "ClamAV загружает базу…",
+  "scan.scanned": "Проверено {n} {files} · {size}",
+  "scan.skipped": "пропущено {n}",
+  "scan.skippedTitle": "Пропущенные файлы",
+  "scan.cancelledTitle": "Проверка прервана",
+  "scan.cancelledText": "Проверена только часть файлов ({done} из {total}). Об остальных результат ничего не говорит.",
+  "scan.cancelledTextNoTotal": "Проверена только часть файлов. Об остальных результат ничего не говорит.",
   "scan.clean": "Угроз не найдено",
-  "scan.detections": "Находки",
+  "scan.builtinOnly": "Проверено только встроенными правилами: база сигнатур не скачана, большинство вредоносов так не найти.",
+  "scan.found": "Найдено: {parts}",
+  "scan.movedPart": "{n} в карантине",
+  "scan.warnNote": "Предупреждения часто срабатывают на легитимные программы (утилиты администратора, упаковщики). Возможно ложное срабатывание: при сомнениях проверьте хэш онлайн.",
   "scan.toQuarantine": "В карантин",
   "scan.quarantined": "В карантине",
+  "scan.openQuarantine": "Открыть карантин",
   "scan.signedBy": "Подписан",
   "scan.unsigned": "Не подписан",
+  "scan.openFolder": "Показать в папке",
+  "scan.copyHash": "Скопировать SHA-256",
+  "scan.copied": "Скопировано",
+  "scan.score": "Уверенность правила, 0–100",
+  "scan.messages": "Журнал проверки",
+  "scan.trustedSkipped": "Доверенных файлов не показано: {n}.",
+  "scan.movedToQ": "{path} перемещён в карантин",
+  "scan.qFailed": "Не удалось поместить в карантин {path}: {error}",
 
   "findings.empty": "Находок нет",
   "findings.filterAll": "Все",
-  "findings.details": "Подробнее",
+  "findings.filters": "Фильтр по уровню",
   "findings.showReport": "Показать файл отчёта",
+  "findings.what": "Что это",
+  "findings.todo": "Что делать",
+  "findings.tech": "Технические детали",
+  "findings.trust": "Доверять",
+  "findings.trustHint": "Не показывать эту находку в следующих проверках. Отменить можно в «Настройки → Доверенное».",
+  "findings.untrust": "Не доверять",
+  "findings.trustedHidden": "Скрыто доверенных: {n}",
+  "findings.showTrusted": "показать",
+  "findings.hideTrusted": "скрыть",
+  "findings.mitre": "Техника MITRE ATT&CK",
 
   "q.title": "Карантин",
-  "q.subtitle": "Изолированные файлы хранятся в изменённом виде — их нельзя случайно запустить.",
+  "q.subtitle": "Изолированные файлы хранятся в изменённом виде: их нельзя случайно запустить.",
+  "q.loading": "Загружаю…",
   "q.empty": "Карантин пуст",
   "q.restore": "Восстановить",
+  "q.restoreAs": "Восстановить как…",
   "q.delete": "Удалить",
-  "q.confirmDelete": "Удалить насовсем? Это нельзя отменить.",
-  "q.restored": "Восстановлен в",
+  "q.restored": "Восстановлен в {path}",
+  "q.deleted": "Удалён навсегда",
+  "q.confirmRestoreTitle": "Восстановить файл, который smoky считает угрозой?",
+  "q.confirmRestoreText": "Файл вернётся в {path} и снова сможет запуститься. Восстанавливайте, только если уверены, что это ложное срабатывание.",
+  "q.confirmRestoreRules": "Обнаружено: {rules}",
+  "q.checkVt": "Проверить хэш на VirusTotal",
+  "q.confirmRestore": "Восстановить",
+  "q.confirmDeleteTitle": "Удалить файл навсегда?",
+  "q.confirmDeleteText": "{path} будет удалён. Это нельзя отменить.",
+  "q.confirmDelete": "Удалить навсегда",
+  "q.existsTitle": "Файл с таким именем уже есть",
+  "q.existsText": "{path} уже существует. Выберите другое место для восстановления.",
 
   "reports.title": "Отчёты",
-  "reports.subtitle": "Каждая проверка сохраняется в scan.json.",
+  "reports.subtitle": "Каждая проверка сохраняется, её можно открыть позже.",
+  "reports.loading": "Загружаю…",
   "reports.empty": "Отчётов пока нет",
-  "reports.triage": "Триаж системы",
+  "reports.triage": "Проверка системы",
   "reports.fileScan": "Проверка файлов",
   "reports.back": "К списку",
+  "reports.search": "Поиск по отчётам",
+  "reports.all": "Все",
+  "reports.delete": "Удалить отчёт",
+  "reports.confirmDeleteTitle": "Удалить этот отчёт?",
+  "reports.confirmDeleteText": "Файл отчёта будет удалён. Это нельзя отменить.",
+  "reports.nothing": "Ничего не найдено",
+  "reports.clean": "без проблем",
 
-  "about.title": "О программе",
-  "about.text": "Антивирус для Windows с открытым исходным кодом: триаж системы и проверка файлов, когда нужно, а постоянную защиту оставляем Defender.",
+  "settings.title": "Настройки",
+  "settings.subtitle": "Изменения сохраняются сразу.",
+  "settings.general": "Общие",
+  "settings.online": "Онлайн-проверка",
+  "settings.clamav": "ClamAV",
+  "settings.ai": "ИИ-ассистент",
+  "settings.trusted": "Доверенное",
+  "settings.saved": "Сохранено",
+  "settings.language": "Язык",
+  "settings.shell": "Меню проводника",
+  "settings.shellItem": "«Проверить в smoky» в контекстном меню файлов и папок",
+  "settings.shellOther": "Пункт меню запускает другую копию smoky. Включите его заново, чтобы он открывал эту.",
+  "settings.shellHint": "В Windows 11 он в «Показать дополнительные параметры».",
+
+  "settings.repHint": "Ключи бесплатные. Отправляется только SHA-256 найденного. Ключи шифруются вашей учётной записью Windows (DPAPI): в портативном режиме на другом компьютере их придётся ввести заново.",
+  "settings.repMb": "Auth-Key MalwareBazaar",
+  "settings.repVt": "Ключ API VirusTotal",
+  "settings.repGetKey": "Получить ключ",
+  "settings.keySet": "Ключ задан: ••••{last4}",
+  "settings.keyNotSet": "Не задан",
+  "settings.keyShow": "Показать",
+  "settings.keyHide": "Скрыть",
+  "settings.keyCheck": "Проверить ключ",
+  "settings.keyChange": "Изменить",
+  "settings.keyDelete": "Удалить",
+  "settings.keySave": "Сохранить ключ",
+  "settings.keyCancel": "Отмена",
+  "settings.keyOk": "Ключ работает",
+  "settings.repAuto": "Проверять хэши сразу после проверки файлов",
+
+  "settings.clamUse": "Проверять файлы ещё и ClamAV",
+  "settings.clamDisabledHint": "Станет доступно, когда ClamAV будет найден.",
+  "settings.clamMissing": "ClamAV не найден. Установите его и запустите freshclam, чтобы скачать базу:",
+  "settings.clamPath": "Путь к clamscan.exe",
+  "settings.clamPathHint": "Пусто — искать в Program Files и PATH.",
+  "settings.clamBrowse": "Обзор…",
+  "settings.clamCheck": "Найти",
+  "settings.clamNotFoundAt": "clamscan.exe по этому пути не найден: путь не сохранён.",
+  "settings.clamFound": "ClamAV {version}",
+  "settings.clamDb": "база {db} от {date}",
+  "settings.clamDbOld": "Базе ClamAV {n} {days}: запустите freshclam.",
+  "settings.clamHint": "smoky запускает clamscan отдельной программой после YARA. Это медленнее: ClamAV загружает базу при каждой проверке. Базу ClamAV обновляет freshclam.",
+
+  "settings.aiDesktop": "Подключить к Claude Desktop (MCP)",
+  "settings.aiNoDesktop": "Claude Desktop не установлен:",
+  "settings.aiRestart": "Готово. Перезапустите Claude Desktop и спросите, например: «посмотри мою последнюю проверку smoky».",
+  "settings.aiCopy": "Скопировать для Claude Code",
+  "settings.aiCopied": "Скопировано: выполните в терминале.",
+  "settings.aiHint": "Claude сможет читать отчёты и карантин и проверять файлы, но не сможет ничего удалить, восстановить или изменить.",
+  "settings.aiConfirmTitle": "Подключить smoky к Claude Desktop?",
+  "settings.aiConfirmText": "Находки, о которых вы спросите Claude, уходят ИИ-провайдеру. В них командные строки, пути к файлам и имена пользователей этого компьютера.",
+  "settings.aiConfirm": "Подключить",
+
+  "settings.trustedEmpty": "Доверенного нет. Кнопка «Доверять» у находки скрывает её в следующих проверках.",
+  "settings.trustedRemove": "Убрать",
+  "settings.trustedFile": "Файл",
+  "settings.trustedFinding": "Находка",
+
+  "about.text": "Антивирус для Windows с открытым исходным кодом: проверка системы и файлов, когда нужно, а постоянную защиту оставляем Defender.",
   "about.license": "Лицензия",
+  "about.source": "Исходный код",
   "about.dataDir": "Папка данных",
   "about.portable": "Портативный режим",
   "about.installed": "Установленный режим",
   "about.thanks": "Сделано на",
-  "about.language": "Язык",
-  "about.shell": "Проводник",
-  "about.shellItem": "«Проверить в smoky» в контекстном меню файлов и папок",
-  "about.shellOther": "Пункт меню запускает другую копию smoky. Включите его заново, чтобы он открывал эту.",
-  "about.shellHint": "В Windows 11 он в «Показать дополнительные параметры».",
+  "about.system": "Система",
 
-  "common.error": "Ошибка",
-  "common.retry": "Повторить",
-  "common.yes": "Да",
-  "common.no": "Нет",
+  "common.cancel": "Отмена",
+  "common.close": "Закрыть",
+  "common.loading": "Загружаю…",
+
+  "err.busy_triage": "Проверка системы уже идёт.",
+  "err.busy_scan": "Проверка файлов уже идёт.",
+  "err.busy_update": "База уже обновляется.",
+  "err.no_targets": "Не выбрано ни одного файла или папки.",
+  "err.triage_cancelled": "Проверка отменена.",
+  "err.uac_cancelled": "Права администратора не выданы: проверка не запущена.",
+  "err.uac_failed": "Не удалось запустить проверку с правами администратора: {0}",
+  "err.triage_no_result": "Проверка с правами администратора завершилась без результата.",
+  "err.windows_only": "Доступно только в Windows.",
+  "err.q_not_found": "В карантине нет записи {0}.",
+  "err.q_exists": "{0} уже существует.",
+  "err.q_corrupted": "Копия {0} в карантине повреждена: SHA-256 не совпадает.",
+  "err.file_missing": "Файл не найден: {0}",
+  "err.no_keys": "Нет ключа MalwareBazaar или VirusTotal: добавьте его в настройках.",
+  "err.no_claude_desktop": "Claude Desktop не найден: установите его с claude.ai/download.",
 };
 
 const dicts: Record<Lang, Record<Key, string>> = { en, ru };
+
+/** Категории находок: название, «что это» и «что делать». */
+const categories: Record<string, { ru: string; what: [string, string]; todo?: [string, string] }> = {
+  "Process Analysis": {
+    ru: "Процессы",
+    what: [
+      "A running program looks suspicious: unusual location, parent chain, network connections or command line.",
+      "Запущенная программа выглядит подозрительно: необычное место запуска, цепочка родительских процессов, сетевые подключения или командная строка.",
+    ],
+    todo: [
+      "Check whether you know this program. If not, scan its file and check the hash online; if confirmed, end the process and delete the file.",
+      "Проверьте, знаете ли вы эту программу. Если нет — проверьте её файл и хэш онлайн; если подтвердится, завершите процесс и удалите файл.",
+    ],
+  },
+  "DNS Analysis": {
+    ru: "DNS",
+    what: ["The DNS cache contains requests to suspicious domains.", "В кэше DNS есть обращения к подозрительным доменам."],
+    todo: [
+      "Find which program could contact the domain and scan your downloads and autostart folders.",
+      "Выясните, какая программа могла обращаться к домену, и проверьте папки загрузок и автозапуска.",
+    ],
+  },
+  "Named Pipes": {
+    ru: "Именованные каналы",
+    what: [
+      "Named pipes used by remote administration tools and malware were found.",
+      "Найдены именованные каналы, которые используют средства удалённого управления и вредоносы.",
+    ],
+    todo: [
+      "If you don't use such tools, look for alerts about processes in this report.",
+      "Если вы не пользуетесь такими инструментами, посмотрите тревоги о процессах в этом отчёте.",
+    ],
+  },
+  "Prefetch Analysis": {
+    ru: "Prefetch",
+    what: ["Traces of programs launched from suspicious places.", "Следы запуска программ из подозрительных мест."],
+    todo: ["Scan the file at this path if it still exists.", "Проверьте файл по этому пути, если он ещё существует."],
+  },
+  Winlogon: {
+    ru: "Вход в Windows",
+    what: ["Windows logon settings were changed: malware uses this to persist.", "Изменены параметры входа в Windows: так закрепляются вредоносы."],
+    todo: [
+      "Compare with the default (userinit.exe, explorer.exe). Extra programs are worth checking.",
+      "Сравните со стандартным значением (userinit.exe, explorer.exe). Лишние программы стоит проверить.",
+    ],
+  },
+  "IFEO Hijack": {
+    ru: "Подмена запуска (IFEO)",
+    what: [
+      "Image File Execution Options redirect the launch of a system program.",
+      "Через «параметры выполнения образа» подменён запуск системной программы.",
+    ],
+    todo: [
+      "Unless this is a debugger you installed, remove the registry key and scan the file it points to.",
+      "Если это не отладчик, который вы ставили, удалите ключ реестра и проверьте указанный файл.",
+    ],
+  },
+  "COM Hijacking": {
+    ru: "Перехват COM",
+    what: ["A COM object points to a foreign file: a quiet way to autostart.", "COM-объект перенаправлен на посторонний файл: способ тихого автозапуска."],
+    todo: ["Scan the file; remove the entry if you don't recognise it.", "Проверьте файл; если он незнаком, удалите запись."],
+  },
+  "PowerShell Profiles": {
+    ru: "Профили PowerShell",
+    what: ["A PowerShell profile runs code every time PowerShell starts.", "Профиль PowerShell выполняет код при каждом запуске PowerShell."],
+    todo: ["Open the profile and make sure you added this code yourself.", "Откройте профиль и убедитесь, что этот код добавили вы сами."],
+  },
+  "Startup Folder": {
+    ru: "Папка автозагрузки",
+    what: ["A program in the Startup folder.", "Программа в папке «Автозагрузка»."],
+    todo: ["If you don't recognise it, scan the file and remove it from Startup.", "Если не узнаёте её, проверьте файл и уберите из автозагрузки."],
+  },
+  "Scheduled Tasks": {
+    ru: "Планировщик заданий",
+    what: ["A scheduled task starts a program on a schedule or at logon.", "Задание планировщика запускает программу по расписанию или при входе."],
+    todo: ["Open Task Scheduler, check the task and its file; disable what you don't need.", "Откройте Планировщик заданий, проверьте задание и файл; лишнее отключите."],
+  },
+  "Windows Services": {
+    ru: "Службы Windows",
+    what: ["A service runs a program from an unusual place or without a signature.", "Служба запускает программу из необычного места или без подписи."],
+    todo: ["Scan the service file; stop and disable unknown services.", "Проверьте файл службы; незнакомую службу остановите и отключите."],
+  },
+  Autoruns: {
+    ru: "Автозапуск",
+    what: ["A program is set to start with Windows (Run/RunOnce registry keys).", "Программа прописана в автозапуске (ключи реестра Run/RunOnce)."],
+    todo: [
+      "If you don't recognise it, scan the file and disable autostart (Task Manager → Startup apps).",
+      "Если не узнаёте её, проверьте файл и отключите автозапуск (Диспетчер задач → Автозагрузка).",
+    ],
+  },
+  "WMI Subscriptions": {
+    ru: "Подписки WMI",
+    what: ["A WMI subscription runs a command on an event: a rare and stealthy way to persist.", "Подписка WMI выполняет команду по событию: редкий и скрытный способ закрепления."],
+    todo: ["Regular programs almost never do this: check the command and consider asking a specialist.", "Обычные программы так почти не делают: проверьте команду и при сомнениях обратитесь к специалисту."],
+  },
+  "BITS Jobs": {
+    ru: "Задания BITS",
+    what: ["A background BITS job downloads or runs a file.", "Фоновое задание BITS скачивает или запускает файл."],
+    todo: ["Make sure the job belongs to a program you know (updaters and so on).", "Убедитесь, что задание принадлежит знакомой программе (обновления и т. п.)."],
+  },
+  "Security Events": {
+    ru: "Журнал безопасности",
+    what: ["Important events from the security log for the last day.", "Важные события журнала безопасности за сутки."],
+    todo: ["Check that these actions were yours.", "Проверьте, были ли эти действия вашими."],
+  },
+  "Brute Force Detection": {
+    ru: "Подбор пароля",
+    what: ["Many failed logon attempts: someone may be guessing a password.", "Много неудачных попыток входа: возможно, подбирают пароль."],
+    todo: [
+      "Change the password, don't expose RDP to the internet, enable account lockout.",
+      "Смените пароль, не открывайте RDP в интернет, включите блокировку учётной записи.",
+    ],
+  },
+  "Account Changes": {
+    ru: "Учётные записи",
+    what: ["User accounts were created or changed.", "Созданы или изменены учётные записи."],
+    todo: ["Make sure you did it; disable unknown accounts.", "Убедитесь, что это сделали вы; незнакомые учётные записи отключите."],
+  },
+  "Log Tampering": {
+    ru: "Очистка журналов",
+    what: ["Event logs were cleared or disabled: this is how traces are covered.", "Журналы событий очищены или отключены: так заметают следы."],
+    todo: ["If you didn't clear them, this is a serious sign of compromise.", "Если вы их не очищали, это серьёзный признак взлома."],
+  },
+  Defender: {
+    ru: "Microsoft Defender",
+    what: ["The state of Microsoft Defender: real-time protection, tamper protection, signatures.", "Состояние Microsoft Defender: защита в реальном времени, защита от изменений, базы."],
+    todo: ["Turn disabled features back on in Windows Security.", "Включите отключённые функции в «Безопасности Windows»."],
+  },
+  "Defender Exclusions": {
+    ru: "Исключения Defender",
+    what: ["Paths and processes Defender doesn't scan.", "Пути и процессы, которые Defender не проверяет."],
+    todo: ["Remove exclusions you didn't add yourself.", "Удалите исключения, которые вы не добавляли сами."],
+  },
+  Firewall: {
+    ru: "Брандмауэр",
+    what: ["Windows Firewall is off or allows too much.", "Брандмауэр Windows отключён или пропускает лишнее."],
+    todo: ["Turn the firewall on for every profile.", "Включите брандмауэр для всех профилей."],
+  },
+  RDP: {
+    ru: "Удалённый рабочий стол",
+    what: ["Remote Desktop is enabled.", "Удалённый рабочий стол включён."],
+    todo: ["Turn it off if unused; otherwise require NLA and don't expose it to the internet.", "Если не пользуетесь — отключите; если нужен — включите NLA и не открывайте его в интернет."],
+  },
+  "Local Admins": {
+    ru: "Администраторы",
+    what: ["Accounts with administrator rights.", "Учётные записи с правами администратора."],
+    todo: ["Remove admin rights from accounts that don't need them.", "Уберите права у учётных записей, которым они не нужны."],
+  },
+  "File Integrity": {
+    ru: "Целостность файлов",
+    what: ["Monitored system files changed since the previous check.", "Контролируемые системные файлы изменились с прошлой проверки."],
+    todo: ["Normal after Windows updates; otherwise scan the changed file.", "После обновления Windows это нормально; иначе проверьте изменённый файл."],
+  },
+  "Baseline Diff": {
+    ru: "Изменения с прошлой проверки",
+    what: ["What changed in the system since last time: new services, autostart, tasks.", "Что изменилось в системе с прошлого раза: новые службы, автозапуск, задания."],
+    todo: ["Look through what is new: did you install all of it yourself?", "Просмотрите новое: всё ли это вы устанавливали сами?"],
+  },
+  "Memory Scan": {
+    ru: "Память процессов",
+    what: ["YARA signatures matched the memory of a process.", "Сигнатуры YARA сработали на памяти процесса."],
+    todo: ["Scan the process file and check it online; end a confirmed process.", "Проверьте файл процесса и его хэш онлайн; подтверждённый процесс завершите."],
+  },
+  "File Scan": {
+    ru: "Проверка файлов",
+    what: ["The file matched signatures of known malware.", "Файл совпал с сигнатурами известных вредоносов."],
+    todo: ["Move the file to quarantine, or check its hash online if unsure.", "Поместите файл в карантин или проверьте хэш онлайн, если сомневаетесь."],
+  },
+  Quarantine: { ru: "Карантин", what: ["Quarantine actions.", "Действия с карантином."] },
+};
+
+/** Шаги проверки системы (приходят с бэкенда по-английски). */
+const steps: Record<string, string> = {
+  "Collecting process data": "Собираю процессы",
+  "Collecting network connections": "Собираю сетевые подключения",
+  "Collecting autorun entries": "Собираю автозапуск",
+  "Analyzing scheduled tasks": "Проверяю задания планировщика",
+  "Analyzing Windows services": "Проверяю службы",
+  "Collecting DNS cache": "Читаю кэш DNS",
+  "Collecting Prefetch data": "Читаю Prefetch",
+  "Checking named pipes": "Проверяю именованные каналы",
+  "Checking extended persistence (Winlogon/IFEO/Startup/PS profiles/COM)":
+    "Проверяю другие способы автозапуска (Winlogon, IFEO, автозагрузка, профили PowerShell, COM)",
+  "Checking WMI subscriptions": "Проверяю подписки WMI",
+  "Checking BITS jobs": "Проверяю задания BITS",
+  "Collecting security events (last 24h)": "Читаю журнал безопасности за сутки",
+  "Checking defense configuration (Defender/Firewall/RDP/Admins)":
+    "Проверяю настройки защиты (Defender, брандмауэр, RDP, администраторы)",
+  "Checking file integrity": "Проверяю целостность системных файлов",
+  "Scanning process memory with YARA": "Проверяю память процессов сигнатурами",
+};
+
+/** Названия техник MITRE ATT&CK, которые встречаются в правилах. */
+const mitre: Record<string, [string, string]> = {
+  T1003: ["OS Credential Dumping", "Кража учётных данных"],
+  T1014: ["Rootkit", "Руткит"],
+  "T1021.001": ["Remote Desktop Protocol", "Удалённый рабочий стол"],
+  T1027: ["Obfuscated Files or Information", "Обфускация"],
+  T1036: ["Masquerading", "Маскировка"],
+  T1037: ["Boot or Logon Initialization Scripts", "Сценарии загрузки и входа"],
+  "T1053.005": ["Scheduled Task", "Задание планировщика"],
+  T1055: ["Process Injection", "Внедрение в процесс"],
+  T1059: ["Command and Scripting Interpreter", "Интерпретатор команд"],
+  "T1059.001": ["PowerShell", "PowerShell"],
+  "T1059.003": ["Windows Command Shell", "Командная строка Windows"],
+  "T1070.001": ["Clear Windows Event Logs", "Очистка журналов событий"],
+  T1071: ["Application Layer Protocol", "Протокол прикладного уровня"],
+  "T1071.004": ["DNS", "DNS"],
+  "T1078.001": ["Default Accounts", "Учётные записи по умолчанию"],
+  T1090: ["Proxy", "Прокси"],
+  T1110: ["Brute Force", "Подбор пароля"],
+  "T1136.001": ["Local Account", "Создание локальной учётной записи"],
+  T1197: ["BITS Jobs", "Задания BITS"],
+  T1218: ["System Binary Proxy Execution", "Запуск через системные программы"],
+  "T1543.003": ["Windows Service", "Служба Windows"],
+  "T1546.003": ["WMI Event Subscription", "Подписка WMI"],
+  "T1546.008": ["Accessibility Features", "Специальные возможности"],
+  "T1546.012": ["Image File Execution Options Injection", "Подмена через IFEO"],
+  "T1546.013": ["PowerShell Profile", "Профиль PowerShell"],
+  "T1546.015": ["Component Object Model Hijacking", "Перехват COM"],
+  "T1547.001": ["Registry Run Keys / Startup Folder", "Автозапуск через реестр"],
+  "T1547.004": ["Winlogon Helper DLL", "Вспомогательная DLL Winlogon"],
+  "T1553.002": ["Code Signing", "Подпись кода"],
+  "T1562.001": ["Disable or Modify Tools", "Отключение средств защиты"],
+  "T1562.004": ["Disable or Modify System Firewall", "Отключение брандмауэра"],
+  "T1568.002": ["Domain Generation Algorithms", "Генерация доменов (DGA)"],
+  T1573: ["Encrypted Channel", "Шифрованный канал"],
+  T1620: ["Reflective Code Loading", "Рефлективная загрузка кода"],
+};
+
+type Params = Record<string, string | number>;
+
+function fill(s: string, params?: Params): string {
+  if (!params) return s;
+  return s.replace(/\{(\w+)\}/g, (m, k: string) => (k in params ? String(params[k]) : m));
+}
+
+/** Русское склонение по числу: [один, два-четыре, пять]. */
+function ruPlural(n: number, forms: [string, string, string]): string {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return forms[0];
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return forms[1];
+  return forms[2];
+}
+
+const words = {
+  file: { en: ["file", "files"], ru: ["файл", "файла", "файлов"] },
+  day: { en: ["day", "days"], ru: ["день", "дня", "дней"] },
+  threat: { en: ["threat", "threats"], ru: ["угроза", "угрозы", "угроз"] },
+  warning: { en: ["warning", "warnings"], ru: ["предупреждение", "предупреждения", "предупреждений"] },
+} as const;
+
+export type Word = keyof typeof words;
+
+/** Слово в нужной форме для числа: «3 файла», «1 file». */
+export function plural(n: number, w: Word, lang: Lang): string {
+  if (lang === "en") return n === 1 ? words[w].en[0] : words[w].en[1];
+  return ruPlural(n, words[w].ru as unknown as [string, string, string]);
+}
+
+/** "file"/"files" in English, файл/файла/файлов in Russian. */
+export function filesWord(n: number, lang: Lang): string {
+  return plural(n, "file", lang);
+}
+
+function locale(lang: Lang) {
+  return lang === "ru" ? "ru-RU" : "en-GB";
+}
+
+export function formatNumber(n: number, lang: Lang): string {
+  return new Intl.NumberFormat(locale(lang)).format(n);
+}
+
+export function formatBytes(n: number, lang: Lang): string {
+  const units = lang === "ru" ? ["Б", "КБ", "МБ", "ГБ", "ТБ"] : ["B", "KB", "MB", "GB", "TB"];
+  if (n < 1024) return `${n} ${units[0]}`;
+  let v = n / 1024;
+  let i = 1;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  const num = new Intl.NumberFormat(locale(lang), { maximumFractionDigits: v < 10 ? 1 : 0 }).format(v);
+  return `${num} ${units[i]}`;
+}
+
+export function formatDate(iso: string | null | undefined, lang: Lang): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(locale(lang), {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/** Только дата, без времени. */
+export function formatDay(iso: string | null | undefined, lang: Lang): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString(locale(lang), { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** Длительность «1:05» / «12:30:04». */
+export function formatDuration(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+}
 
 function initialLang(): Lang {
   const saved = localStorage.getItem("smoky.lang");
@@ -288,7 +866,18 @@ function initialLang(): Lang {
 interface I18n {
   lang: Lang;
   setLang: (l: Lang) => void;
-  t: (k: Key) => string;
+  t: (k: Key, params?: Params) => string;
+  /** Текст ошибки бэкенда: коды `@код|параметр` переводятся, прочее — как есть. */
+  te: (raw: string | null | undefined) => string;
+  /** Название категории находки. */
+  tCat: (category: string) => string;
+  /** «Что это» и «что делать» для категории. */
+  explain: (category: string) => { what?: string; todo?: string };
+  /** Шаг проверки системы. */
+  tStep: (what: string) => string;
+  /** Название техники MITRE. */
+  tMitre: (id: string) => string | undefined;
+  num: (n: number) => string;
 }
 
 const Ctx = createContext<I18n | null>(null);
@@ -297,36 +886,36 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>(initialLang);
   const setLang = (l: Lang) => {
     localStorage.setItem("smoky.lang", l);
+    document.documentElement.lang = l;
     setLangState(l);
   };
-  const t = (k: Key) => dicts[lang][k] ?? en[k];
-  return <Ctx.Provider value={{ lang, setLang, t }}>{children}</Ctx.Provider>;
+  document.documentElement.lang = lang;
+  const t = (k: Key, params?: Params) => fill(dicts[lang][k] ?? en[k], params);
+  const te = (raw: string | null | undefined) => {
+    if (!raw) return "";
+    if (!raw.startsWith("@")) return raw;
+    const [code, ...rest] = raw.slice(1).split("|");
+    const key = `err.${code}` as Key;
+    if (!(key in en)) return raw;
+    return t(key, { 0: rest.join("|") });
+  };
+  const li = lang === "ru" ? 1 : 0;
+  const value: I18n = {
+    lang,
+    setLang,
+    t,
+    te,
+    tCat: (c) => (lang === "ru" ? categories[c]?.ru ?? c : c),
+    explain: (c) => ({ what: categories[c]?.what[li], todo: categories[c]?.todo?.[li] }),
+    tStep: (w) => (lang === "ru" ? steps[w] ?? w : w),
+    tMitre: (id) => mitre[id]?.[li],
+    num: (n) => formatNumber(n, lang),
+  };
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
 export function useI18n(): I18n {
   const c = useContext(Ctx);
   if (!c) throw new Error("I18nProvider missing");
   return c;
-}
-
-export function formatDate(iso: string | null | undefined, lang: Lang): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return d.toLocaleString(lang === "ru" ? "ru-RU" : "en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-/** "file"/"files" in English, файл/файла/файлов in Russian. */
-export function filesWord(n: number, lang: Lang): string {
-  if (lang === "en") return n === 1 ? "file" : "files";
-  const m10 = n % 10;
-  const m100 = n % 100;
-  if (m10 === 1 && m100 !== 11) return "файл";
-  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return "файла";
-  return "файлов";
 }

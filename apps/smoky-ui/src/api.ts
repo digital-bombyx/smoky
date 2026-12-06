@@ -15,6 +15,8 @@ export interface Finding {
 
 export interface Report {
   smoky_version: string;
+  /** Что проверяли (проверка файлов). */
+  targets?: string[];
   started: string;
   finished: string;
   system: {
@@ -77,6 +79,7 @@ export interface ReportEntry {
   kind: "triage" | "file_scan";
   path: string;
   started: string;
+  targets: string[];
   alerts: number;
   warns: number;
   infos: number;
@@ -118,12 +121,15 @@ export const api = {
   dbInfo: () => invoke<DbInfo>("db_info"),
   updateRules: (pkg: string) => invoke<DbInfo>("update_rules", { package: pkg }),
   runTriage: (noBaseline = false) => invoke<RunResult>("run_triage", { noBaseline }),
+  cancelTriage: () => invoke<void>("cancel_triage"),
   scanPaths: (paths: string[], quarantine: boolean) =>
     invoke<ScanResult>("scan_paths", { paths, quarantine }),
   cancelScan: () => invoke<void>("cancel_scan"),
   takeStartupPaths: () => invoke<string[]>("take_startup_paths"),
   settingsGet: () => invoke<Settings>("settings_get"),
-  settingsSet: (settings: Settings) => invoke<void>("settings_set", { settings }),
+  settingsSet: (patch: SettingsPatch) => invoke<Settings>("settings_set", { patch }),
+  settingsRevealKey: (service: KeyService) => invoke<string>("settings_reveal_key", { service }),
+  settingsCheckKey: (service: KeyService) => invoke<Verdict>("settings_check_key", { service }),
   lookupHashes: (hashes: string[]) => invoke<Reputation[]>("lookup_hashes", { hashes }),
   clamavStatus: (path: string) => invoke<ClamInfo | null>("clamav_status", { path }),
   mcpStatus: () => invoke<McpStatus>("mcp_status"),
@@ -135,16 +141,41 @@ export const api = {
   quarantineList: () => invoke<QuarantineEntry[]>("quarantine_list"),
   quarantineFile: (path: string, rules: string[]) =>
     invoke<QuarantineEntry>("quarantine_file", { path, rules }),
-  quarantineRestore: (id: string) => invoke<string>("quarantine_restore", { id }),
+  quarantineRestore: (id: string, to?: string) => invoke<string>("quarantine_restore", { id, to: to ?? null }),
   quarantineDelete: (id: string) => invoke<void>("quarantine_delete", { id }),
   reportsList: () => invoke<ReportEntry[]>("reports_list"),
   reportLoad: (id: string) => invoke<Report>("report_load", { id }),
+  reportDelete: (id: string) => invoke<void>("report_delete", { id }),
 };
 
+export type KeyService = "malwarebazaar" | "virustotal";
+
+/** Ключ в окно не приходит: только задан ли он и его последние 4 символа. */
+export interface KeyStatus {
+  set: boolean;
+  last4: string;
+}
+
+export interface Trusted {
+  /** `sha256:<хэш>` — файл, `finding:<отпечаток>` — находка триажа. */
+  key: string;
+  label: string;
+}
+
 export interface Settings {
-  reputation: { malwarebazaar: string; virustotal: string };
+  reputation: Record<KeyService, KeyStatus>;
   auto_lookup: boolean;
   clamav: { enabled: boolean; path: string };
+  trusted: Trusted[];
+}
+
+/** Изменение настроек: заданные поля заменяют сохранённые. Ключ "" — удалить. */
+export interface SettingsPatch {
+  malwarebazaar?: string;
+  virustotal?: string;
+  auto_lookup?: boolean;
+  clamav?: Settings["clamav"];
+  trusted?: Trusted[];
 }
 
 export interface McpStatus {
@@ -162,7 +193,7 @@ export type Verdict =
   | { status: "known"; label: string; detections?: string; first_seen?: string; link: string }
   | { status: "clean"; link: string }
   | { status: "not_found" }
-  | { status: "error"; message: string };
+  | { status: "error"; message: string; code?: "bad_key" | "rate_limit" };
 
 export interface Reputation {
   sha256: string;
@@ -170,17 +201,71 @@ export interface Reputation {
   virustotal?: Verdict;
 }
 
+/** Находка — обнаруженный сканером файл. */
+export function isDetection(f: Finding): boolean {
+  return f.category === "File Scan" && !!f.data && typeof (f.data as Detection).path === "string" && !!(f.data as Detection).sha256;
+}
+
 /** Найденные файлы из отчёта проверки. */
-export function detectionsOf(r: RunResult | null): Detection[] {
-  return r
-    ? r.report.findings
-        .filter((f) => f.category === "File Scan" && f.data && (f.data as Detection).path)
-        .map((f) => f.data as Detection)
-    : [];
+export function detectionsOf(r: { findings: Finding[] } | null | undefined): Detection[] {
+  return r ? r.findings.filter(isDetection).map((f) => f.data as Detection) : [];
+}
+
+/** Файлы, которые проверка сама поместила в карантин: путь → id записи. */
+export function quarantinedOf(r: { findings: Finding[] } | null | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const f of r?.findings ?? []) {
+    const d = f.data as { path?: string; quarantine_id?: string } | null;
+    if (f.category === "Quarantine" && d?.path && d.quarantine_id) out[d.path] = d.quarantine_id;
+  }
+  return out;
+}
+
+/** Пропущенные при проверке файлы (данные итоговой находки). */
+export function skippedOf(r: { findings: Finding[] } | null | undefined): { path: string; reason: string }[] {
+  for (const f of r?.findings ?? []) {
+    if (f.category === "File Scan" && Array.isArray(f.data)) return f.data as { path: string; reason: string }[];
+  }
+  return [];
 }
 
 export function hasKeys(s: Settings | null): boolean {
-  return !!s && (s.reputation.malwarebazaar.trim() !== "" || s.reputation.virustotal.trim() !== "");
+  return !!s && (s.reputation.malwarebazaar.set || s.reputation.virustotal.set);
+}
+
+/** Ключ исключения для находки: файл — по SHA-256, прочее — по категории и
+ *  тексту без чисел (PID, порты и счётчики меняются от запуска к запуску). */
+export function trustKey(f: Finding): string {
+  if (isDetection(f)) return `sha256:${(f.data as Detection).sha256.toLowerCase()}`;
+  return `finding:${f.category}|${f.message.replace(/\d+/g, "#")}`;
+}
+
+export function isTrusted(f: Finding, s: Settings | null): boolean {
+  if (!s || s.trusted.length === 0) return false;
+  const k = trustKey(f);
+  return s.trusted.some((t) => t.key === k);
+}
+
+/** Самый серьёзный уровень среди находок. */
+export function maxSeverity(findings: { severity: Severity }[]): Severity | null {
+  let m: Severity | null = null;
+  for (const f of findings) {
+    if (f.severity === "ALERT") return "ALERT";
+    if (f.severity === "WARN") m = "WARN";
+    else if (!m) m = "INFO";
+  }
+  return m;
+}
+
+/** Путь из данных находки — чтобы открыть папку. */
+export function pathOf(f: Finding): string | null {
+  const d = f.data as Record<string, unknown> | null | undefined;
+  if (!d || typeof d !== "object" || Array.isArray(d)) return null;
+  for (const k of ["path", "exe", "image", "file", "image_path", "binary_path"]) {
+    const v = d[k];
+    if (typeof v === "string" && /^[a-zA-Z]:\\|^\\\\/.test(v)) return v;
+  }
+  return null;
 }
 
 export interface ShellStatus {
@@ -200,24 +285,13 @@ export const on = {
     listen<string[]>("open-paths", (e) => f(e.payload)),
 };
 
-export function counts(findings: Finding[]) {
+export function counts(findings: { severity: Severity }[]) {
   const c = { ALERT: 0, WARN: 0, INFO: 0 };
   for (const f of findings) c[f.severity]++;
   return c;
 }
 
-export function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let v = n / 1024;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
-}
-
+/** Текст ошибки как есть: коды (`@код|параметр`) переводит `te` из i18n. */
 export function errorText(e: unknown): string {
   return typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
 }
