@@ -62,6 +62,10 @@ enum Command {
         /// Каталог для результатов (по умолчанию scans\ в каталоге данных)
         #[arg(long)]
         out_dir: Option<PathBuf>,
+        /// Проверить хэши найденного в MalwareBazaar и VirusTotal (ключи — в
+        /// settings.json каталога данных или в приложении, «О программе»)
+        #[arg(long)]
+        lookup: bool,
     },
     /// Скачать свежую базу YARA Forge
     UpdateRules {
@@ -226,6 +230,7 @@ fn scan_files(
     paths: Vec<PathBuf>,
     db_dir: Option<PathBuf>,
     opts: smoky_app::ScanFilesOptions,
+    lookup: bool,
 ) -> Result<i32, String> {
     println!(
         "{}",
@@ -236,15 +241,6 @@ fn scan_files(
     );
     let db = smoky_app::load_db(db_dir.as_deref()).map_err(|e| e.to_string())?;
     println!("{}", db_info_line(&db));
-    if db.builtin_only {
-        println!(
-            "{}",
-            out.paint(
-                "33",
-                "Внимание: база сигнатур не скачана, работают только встроенные правила. Выполните `smoky-cli update-rules`."
-            )
-        );
-    }
     for src in &db.sources {
         if !src.errors.is_empty() {
             println!(
@@ -285,7 +281,65 @@ fn scan_files(
         res.report.count(Severity::Alert),
         res.report.count(Severity::Warn)
     );
+    if lookup {
+        print_reputation(out, &res.summary);
+    }
     Ok(res.report.exit_code())
+}
+
+fn print_reputation(out: &Out, summary: &smoky_scanner::ScanSummary) {
+    use smoky_scanner::reputation::Verdict;
+    let keys = smoky_app::settings::Settings::load().reputation;
+    if !keys.any() {
+        println!(
+            "{}",
+            out.paint(
+                "33",
+                &format!(
+                    "Для --lookup нужен ключ MalwareBazaar или VirusTotal в {}",
+                    smoky_app::settings::file().display()
+                )
+            )
+        );
+        return;
+    }
+    let hashes: Vec<String> = summary
+        .detections
+        .iter()
+        .map(|d| d.sha256.clone())
+        .collect();
+    if hashes.is_empty() {
+        return;
+    }
+    println!();
+    println!("{}", out.paint("1;35", "===== Hash reputation ====="));
+    for r in smoky_scanner::reputation::lookup(&keys, &hashes) {
+        println!("{}", r.sha256);
+        for (name, v) in [
+            ("MalwareBazaar", &r.malwarebazaar),
+            ("VirusTotal", &r.virustotal),
+        ] {
+            let line = match v {
+                None => continue,
+                Some(Verdict::Known {
+                    label, detections, ..
+                }) => out.paint(
+                    "31",
+                    &format!(
+                        "  {name}: {label}{}",
+                        detections
+                            .as_ref()
+                            .map(|d| format!(" ({d})"))
+                            .unwrap_or_default()
+                    ),
+                ),
+                Some(Verdict::Clean { .. }) => out.paint("32", &format!("  {name}: не детектится")),
+                Some(Verdict::NotFound) => format!("  {name}: неизвестен"),
+                Some(Verdict::Error { message }) => out.paint("33", &format!("  {message}")),
+            };
+            println!("{line}");
+        }
+    }
 }
 
 fn update_rules(out: &Out, package: &str, db_dir: Option<PathBuf>) -> Result<(), String> {
@@ -368,6 +422,7 @@ fn main() -> ExitCode {
             threads,
             quarantine,
             out_dir,
+            lookup,
         } => {
             let opts = smoky_app::ScanFilesOptions {
                 scan: smoky_scanner::ScanOptions {
@@ -379,7 +434,7 @@ fn main() -> ExitCode {
                 out_dir,
                 quarantine_alerts: quarantine,
             };
-            match scan_files(&out, paths, db_dir, opts) {
+            match scan_files(&out, paths, db_dir, opts, lookup) {
                 Ok(code) => ExitCode::from(code as u8),
                 Err(e) => {
                     eprintln!("{}", out.paint("31", &format!("Ошибка: {e}")));

@@ -6,6 +6,7 @@
 
 pub mod memory;
 pub mod quarantine;
+pub mod reputation;
 pub mod scan;
 pub mod signatures;
 pub mod store;

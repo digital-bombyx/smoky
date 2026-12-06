@@ -7,6 +7,7 @@
 
 pub mod paths;
 pub mod reports;
+pub mod settings;
 
 use chrono::Local;
 use smoky_analysis::baseline::{diff, Baseline};

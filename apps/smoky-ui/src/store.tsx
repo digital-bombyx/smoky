@@ -3,14 +3,18 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   api,
+  detectionsOf,
   errorText,
+  hasKeys,
   on,
   type AppInfo,
   type DbInfo,
+  type Reputation,
   type ReportEntry,
   type RunResult,
   type ScanProgress,
   type ScanResult,
+  type Settings,
   type TriageProgress,
 } from "./api";
 
@@ -53,6 +57,14 @@ interface Store {
   cancelScan: () => void;
   /** Пути из проводника: добавить и запустить проверку. */
   openPaths: (paths: string[]) => void;
+
+  settings: Settings | null;
+  saveSettings: (s: Settings) => Promise<void>;
+  /** Репутация хэшей найденного: sha256 → ответ сервисов. */
+  reputation: Record<string, Reputation>;
+  lookupBusy: boolean;
+  lookupError: string | null;
+  lookup: (hashes: string[]) => Promise<void>;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -79,6 +91,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     error: null,
     quarantine: false,
   });
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [reputation, setReputation] = useState<Record<string, Reputation>>({});
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   const scanRef = useRef(scan);
   scanRef.current = scan;
   const runScanRef = useRef<() => Promise<void>>(async () => {});
@@ -95,6 +113,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     api.appInfo().then(setInfo).catch(() => {});
+    api.settingsGet().then(setSettings).catch(() => {});
     api
       .dbInfo()
       .then(setDb)
@@ -136,12 +155,37 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     refreshReports();
   };
 
+  const lookup = useCallback(async (hashes: string[]) => {
+    if (!hashes.length) return;
+    setLookupBusy(true);
+    setLookupError(null);
+    try {
+      const res = await api.lookupHashes(hashes);
+      setReputation((r) => ({ ...r, ...Object.fromEntries(res.map((x) => [x.sha256, x])) }));
+    } catch (e) {
+      setLookupError(errorText(e));
+    } finally {
+      setLookupBusy(false);
+    }
+  }, []);
+
+  const saveSettings = async (s: Settings) => {
+    await api.settingsSet(s);
+    setSettings(s);
+  };
+
   const runScan = async () => {
     const { targets, quarantine } = scanRef.current;
     setScan((s) => ({ ...s, running: true, progress: null, result: null, error: null }));
     try {
       const result = await api.scanPaths(targets, quarantine);
       setScan((s) => ({ ...s, running: false, result }));
+      // Хэши найденного — в MalwareBazaar/VirusTotal, если пользователь так настроил
+      const st = settingsRef.current;
+      if (st?.auto_lookup && hasKeys(st)) {
+        const hashes = detectionsOf(result).map((d) => d.sha256);
+        lookup(hashes);
+      }
     } catch (e) {
       setScan((s) => ({ ...s, running: false, error: errorText(e) }));
     }
@@ -196,6 +240,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           api.cancelScan();
         },
         openPaths,
+        settings,
+        saveSettings,
+        reputation,
+        lookupBusy,
+        lookupError,
+        lookup,
       }}
     >
       {children}

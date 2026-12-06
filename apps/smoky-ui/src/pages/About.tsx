@@ -4,6 +4,7 @@ import { api, errorText, type ShellStatus } from "../api";
 import logo from "../assets/logo.png";
 import { useI18n, type Lang } from "../i18n";
 import { useStore } from "../store";
+import type { Settings } from "../api";
 
 const REPO = "https://github.com/digital-bombyx/smoky";
 
@@ -30,6 +31,8 @@ export function About() {
           </div>
           <div className="k">{t("about.shell")}</div>
           <ShellMenu />
+          <div className="k">{t("about.rep")}</div>
+          <ReputationSettings />
           {info && (
             <>
               <div className="k">{t("about.dataDir")}</div>
@@ -109,6 +112,72 @@ function ShellMenu() {
       {st?.other_exe && <div className="small" style={{ color: "var(--warn)" }}>{t("about.shellOther")}</div>}
       <div className="muted small">{t("about.shellHint")}</div>
       {err && <div className="small" style={{ color: "var(--alert)" }}>{err}</div>}
+    </div>
+  );
+}
+
+/** Ключи MalwareBazaar и VirusTotal. */
+function ReputationSettings() {
+  const { t } = useI18n();
+  const { settings, saveSettings } = useStore();
+  const [draft, setDraft] = useState<Settings | null>(settings);
+  const [state, setState] = useState<"idle" | "saved" | string>("idle");
+  useEffect(() => {
+    if (settings && !draft) setDraft(settings);
+  }, [settings, draft]);
+  if (!draft) return <div />;
+  const set = (patch: Partial<Settings["reputation"]>) =>
+    setDraft({ ...draft, reputation: { ...draft.reputation, ...patch } });
+  const save = async () => {
+    try {
+      await saveSettings(draft);
+      setState("saved");
+    } catch (e) {
+      setState(errorText(e));
+    }
+  };
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <div className="row" style={{ gap: 8 }}>
+        <input
+          type="password"
+          className="input"
+          placeholder={t("about.repMb")}
+          value={draft.reputation.malwarebazaar}
+          onChange={(e) => set({ malwarebazaar: e.target.value })}
+        />
+        <a className="link small" onClick={() => openUrl("https://auth.abuse.ch/").catch(() => {})}>
+          auth.abuse.ch
+        </a>
+      </div>
+      <div className="row" style={{ gap: 8 }}>
+        <input
+          type="password"
+          className="input"
+          placeholder={t("about.repVt")}
+          value={draft.reputation.virustotal}
+          onChange={(e) => set({ virustotal: e.target.value })}
+        />
+        <a className="link small" onClick={() => openUrl("https://www.virustotal.com/gui/my-apikey").catch(() => {})}>
+          virustotal.com
+        </a>
+      </div>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={draft.auto_lookup}
+          onChange={(e) => setDraft({ ...draft, auto_lookup: e.target.checked })}
+        />
+        {t("about.repAuto")}
+      </label>
+      <div className="row" style={{ gap: 10 }}>
+        <button className="btn sm" onClick={save}>
+          {t("about.save")}
+        </button>
+        {state === "saved" && <span className="small" style={{ color: "var(--clean)" }}>{t("about.saved")}</span>}
+        {state !== "idle" && state !== "saved" && <span className="small" style={{ color: "var(--alert)" }}>{state}</span>}
+      </div>
+      <div className="muted small">{t("about.repHint")}</div>
     </div>
   );
 }

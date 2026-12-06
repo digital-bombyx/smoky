@@ -355,6 +355,26 @@ pub fn report_load(id: String) -> Res<Report> {
 }
 
 /// Перезапустить smoky с правами администратора (запрос UAC).
+#[tauri::command]
+pub fn settings_get() -> smoky_app::settings::Settings {
+    smoky_app::settings::Settings::load()
+}
+
+#[tauri::command]
+pub fn settings_set(settings: smoky_app::settings::Settings) -> Res<()> {
+    settings.save().map_err(|e| e.to_string())
+}
+
+/// Репутация хэшей по ключам из настроек.
+#[tauri::command]
+pub async fn lookup_hashes(hashes: Vec<String>) -> Res<Vec<smoky_scanner::reputation::Reputation>> {
+    let keys = smoky_app::settings::Settings::load().reputation;
+    if !keys.any() {
+        return Err("Нет ключа MalwareBazaar или VirusTotal: добавьте его в «О программе»".into());
+    }
+    blocking(move || Ok(smoky_scanner::reputation::lookup(&keys, &hashes))).await
+}
+
 /// Пути, с которыми smoky запустили (`--scan` из проводника).
 pub struct Startup(pub Mutex<Vec<String>>);
 
