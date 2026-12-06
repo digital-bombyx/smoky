@@ -41,17 +41,17 @@ export function Counts({ findings }: { findings: Finding[] }) {
   return (
     <div className="counts">
       {c.ALERT > 0 && (
-        <span className="pill ALERT">
-          {c.ALERT} · {t("sev.ALERT")}
+        <span className="pill ALERT count">
+          {c.ALERT} <i className="dot" /> {t("sev.ALERT")}
         </span>
       )}
       {c.WARN > 0 && (
-        <span className="pill WARN">
-          {c.WARN} · {t("sev.WARN")}
+        <span className="pill WARN count">
+          {c.WARN} <i className="dot" /> {t("sev.WARN")}
         </span>
       )}
-      <span className="pill INFO">
-        {c.INFO} · {t("sev.INFO")}
+      <span className="pill INFO count">
+        {c.INFO} <i className="dot" /> {t("sev.INFO")}
       </span>
     </div>
   );

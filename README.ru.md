@@ -165,7 +165,6 @@ pwsh -File .\scripts\build-portable.ps1
 - **[YARA-X](https://github.com/VirusTotal/yara-x)** (VirusTotal, BSD-3-Clause) — движок сигнатур сканера.
 - **[YARA Forge](https://github.com/YARAHQ/yara-forge)** (YARAHQ) — отобранные пакеты правил YARA; скачиваются командой `update-rules` и не входят в репозиторий, у каждого правила своя лицензия автора.
 - Крейты **[sysinfo](https://github.com/GuillaumeGomez/sysinfo)**, **[netstat2](https://github.com/ohadravid/netstat2-rs)**, **[winreg](https://github.com/gentoo90/winreg-rs)**, **[wmi](https://github.com/ohadravid/wmi-rs)** и **[windows-rs](https://github.com/microsoft/windows-rs)** — сбор данных Windows.
-- Шрифты **[Onest](https://github.com/simpals/onest)**, **[Literata](https://github.com/googlefonts/literata)** и **[Martian Mono](https://github.com/evilmartians/mono)** (SIL OFL 1.1), встроены через [Fontsource](https://fontsource.org/).
 
 ## ⚖️ Лицензия
 

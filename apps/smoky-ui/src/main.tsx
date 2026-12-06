@@ -3,9 +3,6 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { I18nProvider } from "./i18n";
 import { StoreProvider } from "./store";
-import "@fontsource-variable/onest";
-import "@fontsource-variable/literata";
-import "@fontsource-variable/martian-mono";
 import "./styles.css";
 
 // Контекстное меню браузера в приложении ни к чему

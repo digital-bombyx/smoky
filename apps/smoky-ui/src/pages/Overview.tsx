@@ -32,7 +32,7 @@ export function DbCard() {
             <span style={{ color: "var(--warn)" }}>{t("db.builtin")}</span>
           ) : (
             <>
-              <div className="stat-num">
+              <div style={{ fontSize: 22, fontWeight: 650 }}>
                 {db.rule_count.toLocaleString()} <span className="muted small">{t("db.rules")}</span>
               </div>
               <div className="muted small">{formatDate(db.downloaded, lang)}</div>
@@ -130,7 +130,7 @@ export function Overview({ go }: { go: (p: Page) => void }) {
             <h3 className="row">
               <ShieldAlert size={16} /> {t("overview.quarantine")}
             </h3>
-            <div className="stat-num">
+            <div style={{ fontSize: 22, fontWeight: 650 }}>
               {quarantineCount} <span className="muted small">{filesWord(quarantineCount, lang)}</span>
             </div>
           </div>
