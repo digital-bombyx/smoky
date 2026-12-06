@@ -2,10 +2,11 @@
 import { useMemo, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
-import { ChevronDown, ChevronRight, ExternalLink, FolderOpen, Minus, Square, X } from "lucide-react";
+import { ChevronDown, ChevronRight, DatabaseZap, ExternalLink, FolderOpen, Minus, RefreshCw, Square, X } from "lucide-react";
 import logo from "./assets/logo.png";
 import { counts, type Finding, type Severity } from "./api";
 import { useI18n } from "./i18n";
+import { useStore } from "./store";
 
 export function TitleBar() {
   const win = getCurrentWindow();
@@ -130,6 +131,28 @@ export function FindingList({ findings, reportPath }: { findings: Finding[]; rep
       {shown.map((f, i) => (
         <FindingItem key={`${f.time}-${i}`} f={f} defaultOpen={false} />
       ))}
+    </div>
+  );
+}
+
+/** База сигнатур не скачана или устарела: плашка с обновлением в один клик. */
+export function DbStaleBanner() {
+  const { t } = useI18n();
+  const { db, updating, updateLog, updateDb, dbError } = useStore();
+  if (!db || (!db.stale && !updating)) return null;
+  const text = updating
+    ? updateLog[updateLog.length - 1] ?? t("db.updating")
+    : db.age_days == null
+      ? t("db.staleMissing")
+      : t("db.staleOld").replace("{days}", String(db.age_days));
+  return (
+    <div className={`banner ${dbError && !updating ? "error" : ""}`}>
+      <DatabaseZap size={18} />
+      <span className="grow">{dbError && !updating ? dbError : text}</span>
+      <button className="btn sm" onClick={() => updateDb(db.package ?? "core")} disabled={updating}>
+        <RefreshCw size={13} className={updating ? "spin" : ""} />
+        {updating ? t("db.updating") : t("db.updateNow")}
+      </button>
     </div>
   );
 }

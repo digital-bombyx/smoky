@@ -46,6 +46,8 @@ export interface DbInfo {
   rule_count: number;
   skipped_rules: number;
   dir: string;
+  age_days: number | null;
+  stale: boolean;
 }
 
 export interface RunResult {

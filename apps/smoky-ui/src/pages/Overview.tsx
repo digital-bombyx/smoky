@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Activity, Database, FileSearch, Loader2, RefreshCw, ShieldAlert } from "lucide-react";
-import { Counts } from "../components";
+import { Counts, DbStaleBanner } from "../components";
 import { filesWord, formatDate, useI18n } from "../i18n";
 import { useStore } from "../store";
 import type { Page } from "../App";
@@ -35,7 +35,9 @@ export function DbCard() {
               <div style={{ fontSize: 22, fontWeight: 650 }}>
                 {db.rule_count.toLocaleString()} <span className="muted small">{t("db.rules")}</span>
               </div>
-              <div className="muted small">{formatDate(db.downloaded, lang)}</div>
+              <div className="small" style={{ color: db.stale ? "var(--warn)" : "var(--muted)" }}>
+                {formatDate(db.downloaded, lang)}
+              </div>
             </>
           )}
         </div>
@@ -69,6 +71,7 @@ export function Overview({ go }: { go: (p: Page) => void }) {
         <h1>{t("overview.title")}</h1>
         <p>{t("overview.subtitle")}</p>
       </div>
+      <DbStaleBanner />
       <div className="stack">
         <div className="grid2">
           <div className="card action-card">

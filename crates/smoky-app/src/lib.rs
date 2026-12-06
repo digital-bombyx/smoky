@@ -130,6 +130,21 @@ pub struct ScanFilesResult {
     pub summary: ScanSummary,
 }
 
+/// Через сколько дней база сигнатур считается устаревшей. YARA Forge
+/// выпускает пакеты примерно раз в неделю.
+pub const DB_STALE_DAYS: i64 = 7;
+
+/// Сколько дней назад скачана база; `None` — базы нет.
+pub fn db_age_days(db: &SignatureDb) -> Option<i64> {
+    let downloaded = db.info.as_ref()?.downloaded?;
+    Some((Local::now() - downloaded).num_days().max(0))
+}
+
+/// Базу пора обновить: её нет или она старше [`DB_STALE_DAYS`].
+pub fn db_stale(db: &SignatureDb) -> bool {
+    db_age_days(db).is_none_or(|d| d >= DB_STALE_DAYS)
+}
+
 /// Загрузить базу сигнатур (из кэша или собрать).
 pub fn load_db(db_dir: Option<&Path>) -> Result<SignatureDb> {
     let dir = db_dir.map_or_else(paths::signatures_dir, Path::to_path_buf);

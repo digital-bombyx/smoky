@@ -16,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { api, errorText, formatBytes, type Detection } from "../api";
-import { FindingList, Progress, SevPill } from "../components";
+import { DbStaleBanner, FindingList, Progress, SevPill } from "../components";
 import { filesWord, useI18n } from "../i18n";
 import { useStore } from "../store";
 import { DbCard } from "./Overview";
@@ -115,6 +115,7 @@ export function Scan() {
         <h1>{t("scan.title")}</h1>
         <p>{t("scan.subtitle")}</p>
       </div>
+      <DbStaleBanner />
       <div className="stack">
         <div className="card stack">
           <div className="row">

@@ -82,6 +82,10 @@ pub struct DbInfo {
     rule_count: usize,
     skipped_rules: usize,
     dir: String,
+    /// Дней с загрузки; `None` — базы нет.
+    age_days: Option<i64>,
+    /// Пора обновить (нет базы или она старше недели).
+    stale: bool,
 }
 
 fn db_info_of(db: &SignatureDb) -> DbInfo {
@@ -93,6 +97,8 @@ fn db_info_of(db: &SignatureDb) -> DbInfo {
         rule_count: db.rule_count,
         skipped_rules: db.sources.iter().map(|s| s.errors.len()).sum(),
         dir: paths::signatures_dir().display().to_string(),
+        age_days: smoky_app::db_age_days(db),
+        stale: smoky_app::db_stale(db),
     }
 }
 

@@ -193,6 +193,19 @@ fn triage(
 }
 
 fn db_info_line(db: &smoky_scanner::SignatureDb) -> String {
+    let line = db_status(db);
+    match smoky_app::db_age_days(db) {
+        Some(d) if smoky_app::db_stale(db) => {
+            format!("{line}\nБаза скачана {d} дн. назад — обновите: smoky-cli update-rules")
+        }
+        None if db.builtin_only => {
+            format!("{line}\nБаза не скачана — скачайте: smoky-cli update-rules")
+        }
+        _ => line,
+    }
+}
+
+fn db_status(db: &smoky_scanner::SignatureDb) -> String {
     match &db.info {
         Some(i) => format!(
             "База: YARA Forge {} ({}), правил {}",

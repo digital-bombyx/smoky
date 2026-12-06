@@ -33,6 +33,9 @@ const en = {
 
   "db.builtin": "Not downloaded — built-in rules only",
   "db.rules": "rules",
+  "db.staleMissing": "The signature database isn't downloaded: only the built-in rules work.",
+  "db.staleOld": "The signature database was downloaded {days} days ago, YARA Forge has probably released a newer one.",
+  "db.updateNow": "Update",
   "db.update": "Update database",
   "db.updating": "Updating…",
   "db.package": "Package",
@@ -141,6 +144,9 @@ const ru: Record<Key, string> = {
 
   "db.builtin": "Не скачана — только встроенные правила",
   "db.rules": "правил",
+  "db.staleMissing": "База сигнатур не скачана: работают только встроенные правила.",
+  "db.staleOld": "База сигнатур скачана {days} дн. назад, у YARA Forge наверняка есть свежее.",
+  "db.updateNow": "Обновить",
   "db.update": "Обновить базу",
   "db.updating": "Обновляю…",
   "db.package": "Пакет",
