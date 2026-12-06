@@ -182,6 +182,8 @@ smoky doesn't compete with Defender, it fills in what Defender doesn't show. Kee
 | Real-time protection | ❌ on demand only, by design | ✅ always on |
 | Signatures | open YARA rules ([YARA Forge](https://github.com/YARAHQ/yara-forge)) plus your own `.yar`, optionally ClamAV | closed Microsoft signatures, cloud and ML |
 | File integrity | ✅ hashes of system binaries, drivers, `hosts`; signed updates kept quiet | ❌ |
+| Second engine | optional ClamAV next to YARA | ❌ one engine |
+| Ask an AI about the results | ✅ local MCP server for Claude Desktop and Claude Code, read-only | ❌ in home Windows; Security Copilot only in paid enterprise Defender |
 | Incident triage | ✅ processes, persistence, logs, network, configuration in one report | ❌ alerts on individual threats only |
 | Explains why | ✅ every finding has a reason and MITRE ATT&CK techniques | partly: threat name and category |
 | What changed since last time | ✅ new autoruns, services, tasks, ports, admins, exclusions | ❌ |
@@ -193,7 +195,7 @@ smoky doesn't compete with Defender, it fills in what Defender doesn't show. Kee
 | Load when idle | none, nothing runs in the background | always running |
 | Cleanup | quarantine of found files; persistence is shown, you decide | automatic removal and remediation |
 
-**Where smoky helps:** a second opinion after Defender says "all clear", a quick look at a suspicious machine, checking what got into autoruns since last week, hunting with your own YARA rules, and finding out whether Defender itself was weakened (exclusions, tamper protection off).
+**Where smoky helps:** a second opinion after Defender says "all clear", a quick look at a suspicious machine, checking what got into autoruns since last week, hunting with your own YARA rules, finding out whether Defender itself was weakened (exclusions, tamper protection off), and asking Claude to explain a report in plain words.
 
 ## 🤖 AI assistant (MCP)
 
