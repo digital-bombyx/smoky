@@ -18,6 +18,11 @@ fn main() {
             std::process::exit(i32::from(shell::register(lang).is_err()))
         }
         Some(shell::UNREGISTER_FLAG) => std::process::exit(i32::from(shell::unregister().is_err())),
+        // MCP-сервер для Claude Desktop и других клиентов: stdin/stdout
+        // приходят каналами от клиента, окно не открывается
+        Some(commands::MCP_FLAG) => {
+            std::process::exit(i32::from(smoky_app::mcp::serve_stdio().is_err()))
+        }
         _ => {}
     }
     let startup = shell::scan_paths(&args);
@@ -53,6 +58,9 @@ fn main() {
             commands::settings_set,
             commands::lookup_hashes,
             commands::clamav_status,
+            commands::mcp_status,
+            commands::mcp_connect,
+            commands::mcp_disconnect,
             commands::shell_status,
             commands::shell_register,
             commands::shell_unregister,

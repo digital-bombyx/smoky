@@ -128,19 +128,20 @@ flowchart LR
         UI["smoky.exe<br/>Tauri 2 + React"]
         CLI["smoky-cli.exe"]
         EXP["Explorer menu<br/>Scan with smoky"]
+        AI["Claude Desktop / Claude Code<br/>MCP over stdio, read-only"]
     end
 
     UAC["Triage worker<br/>elevated via UAC"]
 
     subgraph core["Rust crates"]
-        APP["smoky-app<br/>triage, scan, settings, data dir"]
+        APP["smoky-app<br/>triage, scan, settings, data dir,<br/>MCP server"]
         COL["smoky-collectors<br/>processes, autoruns, services, logs,<br/>Defender, firewall, process memory,<br/>file hashes for FIM"]
-        ANA["smoky-analysis<br/>heuristics, MITRE rules, baseline diff"]
+        ANA["smoky-analysis<br/>heuristics, MITRE rules, baseline diff,<br/>file integrity"]
         SCN["smoky-scanner<br/>YARA-X, signature DB, quarantine,<br/>memory scan, reputation, ClamAV"]
         CORE["smoky-core<br/>findings, severity, report model"]
     end
 
-    DATA[("Data folder<br/>scans, baseline.json,<br/>signatures, quarantine, settings.json")]
+    DATA[("Data folder<br/>scans, baseline.json, fim.json,<br/>signatures, quarantine, settings.json")]
     FORGE(["YARA Forge<br/>GitHub releases"])
     REP(["MalwareBazaar / VirusTotal<br/>opt-in, hash only"])
     CLAM(["clamscan<br/>optional second engine"])
@@ -151,6 +152,7 @@ flowchart LR
     UI --> APP
     UAC --> APP
     CLI --> APP
+    AI -- "smoky.exe --mcp" --> APP
     APP --> COL
     APP --> ANA
     APP --> SCN
@@ -167,7 +169,7 @@ flowchart LR
 - **smoky-collectors:** reads the system through the Windows API, WMI and the registry. Collects facts, doesn't judge.
 - **smoky-analysis:** turns facts into findings: heuristics, MITRE rules from `rules/default.toml`, the diff against the previous run, file integrity.
 - **smoky-scanner:** YARA-X, the encoded signature database and its updates, quarantine, memory scan, hash reputation, ClamAV.
-- **smoky-app:** glues it together for both front ends: triage and scan pipelines, progress, the data folder, settings.
+- **smoky-app:** glues it together for all front ends: triage and scan pipelines, progress, the data folder, settings, the MCP server.
 
 The UI and the CLI are thin: all the logic is in the crates, so both behave the same.
 
@@ -180,6 +182,8 @@ smoky doesn't compete with Defender, it fills in what Defender doesn't show. Kee
 | Real-time protection | ❌ on demand only, by design | ✅ always on |
 | Signatures | open YARA rules ([YARA Forge](https://github.com/YARAHQ/yara-forge)) plus your own `.yar`, optionally ClamAV | closed Microsoft signatures, cloud and ML |
 | File integrity | ✅ hashes of system binaries, drivers, `hosts`; signed updates kept quiet | ❌ |
+| Second engine | optional ClamAV next to YARA | ❌ one engine |
+| Ask an AI about the results | ✅ local MCP server for Claude Desktop and Claude Code, read-only | ❌ in home Windows; Security Copilot only in paid enterprise Defender |
 | Incident triage | ✅ processes, persistence, logs, network, configuration in one report | ❌ alerts on individual threats only |
 | Explains why | ✅ every finding has a reason and MITRE ATT&CK techniques | partly: threat name and category |
 | What changed since last time | ✅ new autoruns, services, tasks, ports, admins, exclusions | ❌ |
@@ -191,7 +195,22 @@ smoky doesn't compete with Defender, it fills in what Defender doesn't show. Kee
 | Load when idle | none, nothing runs in the background | always running |
 | Cleanup | quarantine of found files; persistence is shown, you decide | automatic removal and remediation |
 
-**Where smoky helps:** a second opinion after Defender says "all clear", a quick look at a suspicious machine, checking what got into autoruns since last week, hunting with your own YARA rules, and finding out whether Defender itself was weakened (exclusions, tamper protection off).
+**Where smoky helps:** a second opinion after Defender says "all clear", a quick look at a suspicious machine, checking what got into autoruns since last week, hunting with your own YARA rules, finding out whether Defender itself was weakened (exclusions, tamper protection off), and asking Claude to explain a report in plain words.
+
+## 🤖 AI assistant (MCP)
+
+smoky has a built-in [MCP](https://modelcontextprotocol.io) server, so you can ask Claude about your results right in the chat: "what's alarming in my latest triage?", "what changed since last week?", "is this process legit?". It works with the **Claude Desktop** app on a regular subscription, no API key needed, and with Claude Code.
+
+- **Connect:** About → AI assistant → "Connect to Claude Desktop", then restart Claude Desktop. For Claude Code the same page copies the `claude mcp add` command.
+- **Manually:** add to `claude_desktop_config.json`:
+  ```json
+  { "mcpServers": { "smoky": { "command": "C:\\path\\to\\smoky.exe", "args": ["--mcp"] } } }
+  ```
+  (`smoky-cli.exe mcp` works too).
+- **Tools:** `status`, `list_reports`, `get_report` (filter by severity, category, text), `get_finding` (full details), `list_quarantine`, `scan_files`, `lookup_hashes`.
+- **Read-only by design:** the assistant can't delete, restore, quarantine or change rules. Triage isn't available either: it needs administrator rights, run it in the app.
+- **Privacy:** what the assistant reads goes to the AI provider. Findings contain command lines, paths and user names.
+- Only for the desktop app: the claude.ai website and the phone app can't reach a local server, and your reports shouldn't be exposed to the internet.
 
 ## 📦 Running
 
@@ -268,6 +287,7 @@ Detection rules live in [`rules/default.toml`](rules/default.toml) and are built
 4. ~~"Scan with smoky" in the Explorer context menu, installer and portable version~~ — done.
 5. ~~YARA over process memory, hash reputation (MalwareBazaar / VirusTotal), stale database reminder~~ — done.
 6. ~~File integrity monitoring (like Wazuh FIM), ClamAV as a second engine~~ — done.
+7. ~~MCP server: ask Claude about the results~~ — done.
 
 Next: the first release v0.1.0 with a signed installer.
 
@@ -277,6 +297,9 @@ Next: the first release v0.1.0 with a signed installer.
 - **[LOLBAS](https://lolbas-project.github.io/)** — the list of system binaries abused by attackers.
 - **[YARA-X](https://github.com/VirusTotal/yara-x)** (VirusTotal, BSD-3-Clause) — the signature engine of the file scanner.
 - **[YARA Forge](https://github.com/YARAHQ/yara-forge)** (YARAHQ) — curated YARA rule packages; they are downloaded by `update-rules` and are not part of the repository, every rule keeps its author's license.
+- **[ClamAV](https://www.clamav.net)** (Cisco Talos, GPL-2.0) — the optional second engine; smoky calls an installed `clamscan`, it doesn't ship or link ClamAV.
+- **[MalwareBazaar](https://bazaar.abuse.ch)** (abuse.ch) and **[VirusTotal](https://www.virustotal.com)** — hash reputation with the user's own keys.
+- **[Wazuh](https://wazuh.com)** — the idea of file integrity monitoring between runs.
 - Crates **[sysinfo](https://github.com/GuillaumeGomez/sysinfo)**, **[netstat2](https://github.com/ohadravid/netstat2-rs)**, **[winreg](https://github.com/gentoo90/winreg-rs)**, **[wmi](https://github.com/ohadravid/wmi-rs)** and **[windows-rs](https://github.com/microsoft/windows-rs)** — Windows data collection.
 
 ## ⚖️ License

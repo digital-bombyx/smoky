@@ -1,0 +1,819 @@
+//! MCP-сервер smoky: даёт ИИ-ассистенту (Claude Desktop, Claude Code и
+//! другим клиентам MCP) читать отчёты, карантин и состояние базы, а также
+//! проверять файлы.
+//!
+//! Транспорт — stdio: JSON-RPC по строке на сообщение. Поддерживаются обе
+//! эпохи протокола: старая с рукопожатием `initialize` (до 2025-11-25) и
+//! новая без состояния (2026-07-28, `server/discover` и `_meta` в каждом
+//! запросе).
+//!
+//! Ничего разрушительного здесь нет: ни удаления, ни восстановления из
+//! карантина, ни правки правил, ни триажа (ему нужны права через UAC).
+//! Пишется только отчёт новой проверки файлов.
+
+use crate::{paths, reports};
+use serde_json::{json, Map, Value};
+use smoky_core::{Finding, Report, Severity};
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+
+/// Версии с рукопожатием `initialize`.
+const LEGACY_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+/// Версии без состояния.
+const MODERN_VERSIONS: [&str; 1] = ["2026-07-28"];
+
+const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
+const META_SERVER: &str = "io.modelcontextprotocol/serverInfo";
+
+/// Больше этого текст ответа обрезается: контекст ИИ не резиновый.
+const MAX_TEXT: usize = 120_000;
+
+const INSTRUCTIONS: &str = "smoky is an open-source on-demand antivirus and incident-triage tool for Windows. \
+It saves reports of system triage (processes, persistence, services, scheduled tasks, event logs, Defender and firewall state, \
+file integrity, process memory YARA scan) and of file scans (YARA-X signatures, optionally ClamAV). \
+Severity: ALERT = likely malicious or a real weakness, WARN = suspicious and worth a look, INFO = context. \
+Findings carry MITRE ATT&CK technique ids. Start with `status`, then `get_report` (latest triage by default, filter by min_severity) \
+and `get_finding` for the details of one finding. Explain in plain words what each ALERT/WARN means, whether it looks like a \
+false positive (signed software, developer tools) and what the user could check or do next. Do not suggest deleting system files. \
+Triage itself can't be started from here: it needs administrator rights, ask the user to run it in the smoky app.";
+
+/// Сервер с путями к данным (в тестах — временные).
+pub struct Server {
+    pub scans: PathBuf,
+    pub quarantine: PathBuf,
+}
+
+impl Default for Server {
+    fn default() -> Self {
+        Self {
+            scans: paths::scans_dir(),
+            quarantine: paths::quarantine_dir(),
+        }
+    }
+}
+
+fn server_info() -> Value {
+    json!({ "name": "smoky", "title": "smoky antivirus", "version": smoky_core::VERSION })
+}
+
+fn rpc_error(id: &Value, code: i64, message: &str, data: Option<Value>) -> Value {
+    let mut err = json!({ "code": code, "message": message });
+    if let Some(d) = data {
+        err["data"] = d;
+    }
+    json!({ "jsonrpc": "2.0", "id": id, "error": err })
+}
+
+fn rpc_result(id: &Value, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+/// Описание инструментов для `tools/list`.
+pub fn tools() -> Value {
+    let ro = json!({ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false });
+    json!([
+        {
+            "name": "status",
+            "title": "smoky status",
+            "description": "smoky version, data folder, signature database (age, rule count, stale or not), ClamAV, last triage and file scan with ALERT/WARN/INFO counts, quarantine size.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "annotations": ro
+        },
+        {
+            "name": "list_reports",
+            "title": "List reports",
+            "description": "Saved reports, newest first: id, kind (triage or file_scan), start time and ALERT/WARN/INFO counts.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["triage", "file_scan"], "description": "Only this kind of report" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 200, "default": 20 }
+                },
+                "additionalProperties": false
+            },
+            "annotations": ro
+        },
+        {
+            "name": "get_report",
+            "title": "Read a report",
+            "description": "Findings of one report without their raw data: index, severity, category, message, MITRE ids. Also system info and counts by severity and category. Default: the latest triage report, WARN and above.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "report_id": { "type": "string", "description": "Report id from list_reports, or \"latest_triage\" / \"latest_scan\". Default latest_triage." },
+                    "min_severity": { "type": "string", "enum": ["INFO", "WARN", "ALERT"], "default": "WARN" },
+                    "category": { "type": "string", "description": "Only findings of this category (case-insensitive)" },
+                    "search": { "type": "string", "description": "Only findings whose message contains this text (case-insensitive)" },
+                    "offset": { "type": "integer", "minimum": 0, "default": 0 },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 500, "default": 100 }
+                },
+                "additionalProperties": false
+            },
+            "annotations": ro
+        },
+        {
+            "name": "get_finding",
+            "title": "Finding details",
+            "description": "One finding with all its data (process tree, command line, signature, hashes, changed files…). Index comes from get_report.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "report_id": { "type": "string", "description": "Report id, or latest_triage / latest_scan" },
+                    "index": { "type": "integer", "minimum": 0 }
+                },
+                "required": ["report_id", "index"],
+                "additionalProperties": false
+            },
+            "annotations": ro
+        },
+        {
+            "name": "list_quarantine",
+            "title": "Quarantine",
+            "description": "Files isolated in quarantine: original path, SHA-256, size, when, which rules fired. Read-only: restore and delete are done in the app.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "annotations": ro
+        },
+        {
+            "name": "scan_files",
+            "title": "Scan files",
+            "description": "Scan files or folders with YARA signatures (and ClamAV if the user enabled it). Nothing is quarantined or deleted; a report is saved. Returns detections and the new report id. Large folders can take minutes.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 50, "description": "Absolute paths of files or folders" }
+                },
+                "required": ["paths"],
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
+        },
+        {
+            "name": "lookup_hashes",
+            "title": "Hash reputation",
+            "description": "Look up SHA-256 hashes in MalwareBazaar and/or VirusTotal with the user's own keys (set in the smoky app). Only hashes are sent. Fails if no key is set.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "hashes": { "type": "array", "items": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" }, "minItems": 1, "maxItems": 20 }
+                },
+                "required": ["hashes"],
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true }
+        }
+    ])
+}
+
+fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+}
+
+fn arg_usize(args: &Value, key: &str, default: usize, max: usize) -> usize {
+    args.get(key)
+        .and_then(Value::as_u64)
+        .map_or(default, |v| v as usize)
+        .min(max)
+}
+
+fn parse_severity(s: &str) -> Result<Severity, String> {
+    match s.to_ascii_uppercase().as_str() {
+        "INFO" => Ok(Severity::Info),
+        "WARN" | "WARNING" => Ok(Severity::Warn),
+        "ALERT" => Ok(Severity::Alert),
+        _ => Err(format!("unknown severity {s}: use INFO, WARN or ALERT")),
+    }
+}
+
+fn finding_brief(i: usize, f: &Finding) -> Value {
+    let mut v = json!({
+        "index": i,
+        "severity": f.severity,
+        "category": f.category,
+        "message": f.message,
+    });
+    if !f.mitre.is_empty() {
+        v["mitre"] = json!(f.mitre);
+    }
+    if !f.data.is_null() {
+        v["has_data"] = json!(true);
+    }
+    v
+}
+
+impl Server {
+    fn resolve(&self, id: Option<&str>) -> Result<(String, Report), String> {
+        let id = id.unwrap_or("latest_triage");
+        let kind = match id {
+            "latest_triage" | "latest" => Some(reports::Kind::Triage),
+            "latest_scan" => Some(reports::Kind::FileScan),
+            _ => None,
+        };
+        let id = match kind {
+            Some(k) => reports::list(&self.scans)
+                .into_iter()
+                .find(|e| e.kind == k)
+                .map(|e| e.id)
+                .ok_or_else(|| match k {
+                    reports::Kind::Triage => {
+                        "No triage report yet. Ask the user to run System triage in the smoky app."
+                            .to_string()
+                    }
+                    reports::Kind::FileScan => "No file scan report yet.".to_string(),
+                })?,
+            None => id.to_string(),
+        };
+        let report = reports::load_by_id(&self.scans, &id).map_err(|e| e.to_string())?;
+        Ok((id, report))
+    }
+
+    fn status(&self) -> Result<Value, String> {
+        let list = reports::list(&self.scans);
+        let last = |k: reports::Kind| {
+            list.iter()
+                .find(|e| e.kind == k)
+                .map(|e| json!({ "id": e.id, "started": e.started, "alerts": e.alerts, "warns": e.warns, "infos": e.infos }))
+        };
+        let db = match crate::load_db(None) {
+            Ok(db) => json!({
+                "downloaded": !db.builtin_only,
+                "package": db.info.as_ref().map(|i| i.package.clone()),
+                "version": db.info.as_ref().map(|i| i.version.clone()),
+                "age_days": crate::db_age_days(&db),
+                "stale": crate::db_stale(&db),
+                "rule_count": db.rule_count,
+            }),
+            Err(e) => json!({ "error": e.to_string() }),
+        };
+        let settings = crate::settings::Settings::load();
+        let clamav = crate::clamav_from_settings(&settings);
+        Ok(json!({
+            "smoky_version": smoky_core::VERSION,
+            "data_dir": paths::data_dir().display().to_string(),
+            "signature_db": db,
+            "clamav": clamav.map(|c| c.version),
+            "hash_reputation_configured": settings.reputation.any(),
+            "last_triage": last(reports::Kind::Triage),
+            "last_file_scan": last(reports::Kind::FileScan),
+            "reports": list.len(),
+            "quarantined_files": smoky_scanner::Quarantine::new(self.quarantine.clone()).list().len(),
+        }))
+    }
+
+    fn list_reports(&self, args: &Value) -> Result<Value, String> {
+        let kind = arg_str(args, "kind");
+        let limit = arg_usize(args, "limit", 20, 200);
+        let items: Vec<Value> = reports::list(&self.scans)
+            .into_iter()
+            .filter(|e| match kind {
+                Some("triage") => e.kind == reports::Kind::Triage,
+                Some("file_scan") => e.kind == reports::Kind::FileScan,
+                _ => true,
+            })
+            .take(limit)
+            .map(|e| json!({ "id": e.id, "kind": e.kind, "started": e.started, "alerts": e.alerts, "warns": e.warns, "infos": e.infos }))
+            .collect();
+        Ok(json!({ "reports": items }))
+    }
+
+    fn get_report(&self, args: &Value) -> Result<Value, String> {
+        let (id, report) = self.resolve(arg_str(args, "report_id"))?;
+        let min = parse_severity(arg_str(args, "min_severity").unwrap_or("WARN"))?;
+        let category = arg_str(args, "category").map(str::to_lowercase);
+        let search = arg_str(args, "search").map(str::to_lowercase);
+        let offset = arg_usize(args, "offset", 0, usize::MAX);
+        let limit = arg_usize(args, "limit", 100, 500);
+
+        let mut by_category: std::collections::BTreeMap<&str, [usize; 3]> = Default::default();
+        for f in &report.findings {
+            let c = by_category.entry(f.category.as_str()).or_default();
+            c[match f.severity {
+                Severity::Alert => 0,
+                Severity::Warn => 1,
+                _ => 2,
+            }] += 1;
+        }
+        let matching: Vec<Value> = report
+            .findings
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.severity >= min)
+            .filter(|(_, f)| {
+                category
+                    .as_deref()
+                    .is_none_or(|c| f.category.to_lowercase() == c)
+            })
+            .filter(|(_, f)| {
+                search
+                    .as_deref()
+                    .is_none_or(|s| f.message.to_lowercase().contains(s))
+            })
+            .map(|(i, f)| finding_brief(i, f))
+            .collect();
+        let total = matching.len();
+        let page: Vec<Value> = matching.into_iter().skip(offset).take(limit).collect();
+        Ok(json!({
+            "report_id": id,
+            "started": report.started,
+            "finished": report.finished,
+            "smoky_version": report.smoky_version,
+            "system": report.system,
+            "counts": { "ALERT": report.count(Severity::Alert), "WARN": report.count(Severity::Warn), "INFO": report.count(Severity::Info) },
+            "categories": by_category.iter().map(|(k, c)| (k.to_string(), json!({ "ALERT": c[0], "WARN": c[1], "INFO": c[2] }))).collect::<Map<_, _>>(),
+            "filter": { "min_severity": min, "matching": total, "offset": offset, "returned": page.len() },
+            "findings": page,
+        }))
+    }
+
+    fn get_finding(&self, args: &Value) -> Result<Value, String> {
+        let (id, report) = self.resolve(arg_str(args, "report_id"))?;
+        let index = args
+            .get("index")
+            .and_then(Value::as_u64)
+            .ok_or("index is required")? as usize;
+        let f = report.findings.get(index).ok_or_else(|| {
+            format!(
+                "report {id} has {} findings, no index {index}",
+                report.findings.len()
+            )
+        })?;
+        Ok(json!({ "report_id": id, "index": index, "finding": f }))
+    }
+
+    fn list_quarantine(&self) -> Result<Value, String> {
+        let q = smoky_scanner::Quarantine::new(self.quarantine.clone()).list();
+        Ok(json!({ "files": q }))
+    }
+
+    fn scan_files(&self, args: &Value) -> Result<Value, String> {
+        let targets: Vec<PathBuf> = args
+            .get("paths")
+            .and_then(Value::as_array)
+            .ok_or("paths is required")?
+            .iter()
+            .filter_map(Value::as_str)
+            .map(PathBuf::from)
+            .collect();
+        if targets.is_empty() {
+            return Err("paths is empty".into());
+        }
+        if let Some(p) = targets.iter().find(|p| !p.exists()) {
+            return Err(format!("not found: {}", p.display()));
+        }
+        let db = crate::load_db(None).map_err(|e| e.to_string())?;
+        let opts = crate::ScanFilesOptions {
+            out_dir: Some(self.scans.clone()),
+            clamav: crate::clamav_from_settings(&crate::settings::Settings::load()),
+            ..Default::default()
+        };
+        let res =
+            crate::scan_files(&targets, &db, &opts, &|_, _, _, _| {}).map_err(|e| e.to_string())?;
+        let detections: Vec<Value> = res
+            .summary
+            .detections
+            .iter()
+            .take(200)
+            .map(|d| {
+                json!({
+                    "path": d.path,
+                    "severity": d.severity,
+                    "sha256": d.sha256,
+                    "size": d.size,
+                    "rules": d.matches.iter().map(|m| json!({ "rule": m.rule, "engine": if m.namespace == "ClamAV" { "ClamAV" } else { "YARA" }, "score": m.score, "description": m.description })).collect::<Vec<_>>(),
+                    "signature": d.signature,
+                })
+            })
+            .collect();
+        Ok(json!({
+            "report_id": res.report_path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()),
+            "signature_db_downloaded": !db.builtin_only,
+            "warning": db.builtin_only.then_some("The signature database isn't downloaded: only the built-in EICAR test rule ran. Ask the user to update it in the smoky app (Overview) or run `smoky-cli update-rules`."),
+            "files_scanned": res.summary.files_scanned,
+            "bytes_scanned": res.summary.bytes_scanned,
+            "skipped": res.summary.skipped.len(),
+            "detections": detections,
+            "notes": res.report.findings.iter().filter(|f| f.data.is_null()).map(|f| f.message.clone()).collect::<Vec<_>>(),
+        }))
+    }
+
+    fn lookup_hashes(&self, args: &Value) -> Result<Value, String> {
+        let hashes: Vec<String> = args
+            .get("hashes")
+            .and_then(Value::as_array)
+            .ok_or("hashes is required")?
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()))
+            .map(str::to_lowercase)
+            .take(20)
+            .collect();
+        if hashes.is_empty() {
+            return Err("no valid SHA-256 hashes".into());
+        }
+        let keys = crate::settings::Settings::load().reputation;
+        if !keys.any() {
+            return Err("No MalwareBazaar or VirusTotal key. The user can add one in the smoky app, About page.".into());
+        }
+        Ok(json!({ "results": smoky_scanner::reputation::lookup(&keys, &hashes) }))
+    }
+
+    /// Вызвать инструмент. Ошибка инструмента — это не ошибка протокола:
+    /// она уходит ИИ как `isError`, чтобы он мог поправиться.
+    pub fn call_tool(&self, name: &str, args: &Value) -> Option<Result<Value, String>> {
+        Some(match name {
+            "status" => self.status(),
+            "list_reports" => self.list_reports(args),
+            "get_report" => self.get_report(args),
+            "get_finding" => self.get_finding(args),
+            "list_quarantine" => self.list_quarantine(),
+            "scan_files" => self.scan_files(args),
+            "lookup_hashes" => self.lookup_hashes(args),
+            _ => return None,
+        })
+    }
+
+    fn tool_result(&self, name: &str, args: &Value) -> Option<Value> {
+        let r = self.call_tool(name, args)?;
+        Some(match r {
+            Ok(v) => {
+                let mut text = serde_json::to_string_pretty(&v).unwrap_or_default();
+                if text.len() > MAX_TEXT {
+                    let mut cut = MAX_TEXT;
+                    while !text.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    text.truncate(cut);
+                    text.push_str(
+                        "\n… truncated: narrow the request (min_severity, category, limit)",
+                    );
+                }
+                json!({ "content": [{ "type": "text", "text": text }], "isError": false })
+            }
+            Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
+        })
+    }
+
+    /// Обработать одно сообщение. `None` — отвечать не нужно (уведомление).
+    pub fn handle(&self, msg: &Value) -> Option<Value> {
+        let id = msg.get("id")?.clone();
+        let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+        let params = msg.get("params").cloned().unwrap_or(Value::Null);
+        let modern = params
+            .get("_meta")
+            .and_then(|m| m.get(META_VERSION))
+            .and_then(Value::as_str);
+        if let Some(v) = modern {
+            if !MODERN_VERSIONS.contains(&v) {
+                let supported: Vec<&str> = MODERN_VERSIONS
+                    .iter()
+                    .chain(LEGACY_VERSIONS.iter())
+                    .copied()
+                    .collect();
+                return Some(rpc_error(
+                    &id,
+                    -32022,
+                    "Unsupported protocol version",
+                    Some(json!({ "supported": supported, "requested": v })),
+                ));
+            }
+        }
+        // Новая эпоха: в каждом результате resultType и serverInfo
+        let finish = |mut result: Value| {
+            if modern.is_some() {
+                result["resultType"] = json!("complete");
+                result["_meta"] = json!({ META_SERVER: server_info() });
+            }
+            rpc_result(&id, result)
+        };
+
+        Some(match method {
+            "initialize" => {
+                let asked = params
+                    .get("protocolVersion")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let version = if LEGACY_VERSIONS.contains(&asked) {
+                    asked
+                } else {
+                    LEGACY_VERSIONS[0]
+                };
+                rpc_result(
+                    &id,
+                    json!({
+                        "protocolVersion": version,
+                        "capabilities": { "tools": { "listChanged": false } },
+                        "serverInfo": server_info(),
+                        "instructions": INSTRUCTIONS,
+                    }),
+                )
+            }
+            "server/discover" => finish(json!({
+                "supportedVersions": MODERN_VERSIONS,
+                "capabilities": { "tools": {} },
+                "instructions": INSTRUCTIONS,
+                "ttlMs": 3_600_000,
+                "cacheScope": "private",
+            })),
+            "ping" => finish(json!({})),
+            "tools/list" => finish(json!({
+                "tools": tools(),
+                "ttlMs": 3_600_000,
+                "cacheScope": "private",
+            })),
+            "tools/call" => {
+                let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+                let args = params
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                match self.tool_result(name, &args) {
+                    Some(r) => finish(r),
+                    None => rpc_error(&id, -32602, &format!("Unknown tool: {name}"), None),
+                }
+            }
+            _ => rpc_error(&id, -32601, &format!("Method not found: {method}"), None),
+        })
+    }
+
+    /// Обслуживать клиента до конца ввода. Логи — только в stderr: stdout
+    /// принадлежит протоколу.
+    pub fn serve(&self, input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
+        for line in input.lines() {
+            let line = line?;
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let reply = match serde_json::from_str::<Value>(line) {
+                Ok(msg) => self.handle(&msg),
+                Err(e) => Some(rpc_error(
+                    &Value::Null,
+                    -32700,
+                    &format!("Parse error: {e}"),
+                    None,
+                )),
+            };
+            if let Some(r) = reply {
+                writeln!(output, "{r}")?;
+                output.flush()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Запустить сервер на stdin/stdout процесса.
+pub fn serve_stdio() -> std::io::Result<()> {
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    Server::default().serve(stdin.lock(), stdout.lock())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smoky_core::finding::SystemInfo;
+
+    fn server() -> (Server, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "smoky-mcp-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let scans = dir.join("scans");
+        let report = Report {
+            smoky_version: "0.1.0".into(),
+            started: chrono::Local::now(),
+            finished: chrono::Local::now(),
+            system: SystemInfo::default(),
+            findings: vec![
+                Finding::new("Process Analysis", Severity::Alert, "xray.exe — suspicious")
+                    .with_mitre(vec!["T1090".into()])
+                    .with_data(json!({ "pid": 42 })),
+                Finding::new("Defender", Severity::Warn, "Tamper Protection is DISABLED"),
+                Finding::new("Baseline Diff", Severity::Info, "No changes"),
+            ],
+        };
+        reports::save(&scans, reports::Kind::Triage, &report).unwrap();
+        (
+            Server {
+                scans,
+                quarantine: dir.join("quarantine"),
+            },
+            dir,
+        )
+    }
+
+    fn call(s: &Server, name: &str, args: Value) -> Value {
+        let r = s
+            .handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": args } }))
+            .unwrap();
+        r["result"].clone()
+    }
+
+    #[test]
+    fn legacy_handshake_and_list() {
+        let (s, dir) = server();
+        let mut out = Vec::new();
+        let input = [
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } } }),
+            json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+            json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" }),
+        ]
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+        s.serve(input.as_bytes(), &mut out).unwrap();
+        let lines: Vec<Value> = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 3, "notification gets no reply");
+        assert_eq!(lines[0]["result"]["protocolVersion"], "2025-06-18");
+        assert_eq!(lines[0]["result"]["serverInfo"]["name"], "smoky");
+        assert!(lines[1]["result"]["tools"].as_array().unwrap().len() >= 6);
+        assert!(lines[1]["result"].get("resultType").is_none());
+        assert_eq!(lines[2]["error"]["code"], -32601);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn modern_discover_and_version_error() {
+        let (s, dir) = server();
+        let meta = |v: &str| json!({ "_meta": { META_VERSION: v } });
+        let r = s
+            .handle(&json!({ "jsonrpc": "2.0", "id": "d", "method": "server/discover", "params": meta("2026-07-28") }))
+            .unwrap();
+        assert_eq!(r["result"]["supportedVersions"][0], "2026-07-28");
+        assert_eq!(r["result"]["resultType"], "complete");
+        assert_eq!(r["result"]["_meta"][META_SERVER]["name"], "smoky");
+        let r = s
+            .handle(&json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": meta("1900-01-01") }))
+            .unwrap();
+        assert_eq!(r["error"]["code"], -32022);
+        assert_eq!(r["error"]["data"]["requested"], "1900-01-01");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn report_tools() {
+        let (s, dir) = server();
+        let r = call(&s, "get_report", json!({}));
+        assert_eq!(r["isError"], false);
+        let body: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(body["counts"]["ALERT"], 1);
+        assert_eq!(body["filter"]["matching"], 2, "WARN and above by default");
+        assert_eq!(body["findings"][0]["mitre"][0], "T1090");
+        assert_eq!(body["findings"][0]["has_data"], true);
+        let id = body["report_id"].as_str().unwrap().to_string();
+
+        let r = call(
+            &s,
+            "get_report",
+            json!({ "min_severity": "INFO", "search": "tamper" }),
+        );
+        let body: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(body["filter"]["matching"], 1);
+
+        let r = call(&s, "get_finding", json!({ "report_id": id, "index": 0 }));
+        let body: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(body["finding"]["data"]["pid"], 42);
+
+        let r = call(
+            &s,
+            "get_finding",
+            json!({ "report_id": "../x", "index": 0 }),
+        );
+        assert_eq!(r["isError"], true);
+        let r = call(&s, "get_report", json!({ "report_id": "latest_scan" }));
+        assert_eq!(r["isError"], true);
+
+        let r = call(&s, "list_reports", json!({ "kind": "triage" }));
+        assert!(r["content"][0]["text"].as_str().unwrap().contains(&id));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Подключение к Claude Desktop: запись smoky в `claude_desktop_config.json`.
+pub mod claude_desktop {
+    use serde_json::{json, Value};
+    use std::path::{Path, PathBuf};
+
+    /// Имя сервера в конфиге.
+    pub const NAME: &str = "smoky";
+
+    /// Папки настроек Claude Desktop, которые есть на этом компьютере:
+    /// обычная установка (`%APPDATA%\Claude`) и из Microsoft Store / MSIX
+    /// (`%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude`).
+    pub fn config_dirs() -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            out.push(Path::new(&appdata).join("Claude"));
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            if let Ok(rd) = std::fs::read_dir(Path::new(&local).join("Packages")) {
+                for e in rd.flatten() {
+                    if e.file_name().to_string_lossy().starts_with("Claude_") {
+                        out.push(e.path().join(r"LocalCache\Roaming\Claude"));
+                    }
+                }
+            }
+        }
+        out.retain(|d| d.is_dir());
+        out
+    }
+
+    fn read(path: &Path) -> Result<Value, String> {
+        match std::fs::read_to_string(path) {
+            Ok(t) if t.trim().is_empty() => Ok(json!({})),
+            Ok(t) => serde_json::from_str(t.trim_start_matches('\u{feff}'))
+                .map_err(|e| format!("{}: {e}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+
+    fn write(path: &Path, v: &Value) -> Result<(), String> {
+        // Один раз сохраняем исходный файл — вдруг пользователь захочет назад
+        let bak = path.with_extension("json.smoky-backup");
+        if path.is_file() && !bak.exists() {
+            let _ = std::fs::copy(path, &bak);
+        }
+        let text = serde_json::to_string_pretty(v).map_err(|e| e.to_string())?;
+        std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// Запись в конфиге указывает на этот exe.
+    pub fn is_registered(config: &Path, exe: &Path) -> bool {
+        read(config).ok().is_some_and(|v| {
+            v["mcpServers"][NAME]["command"]
+                .as_str()
+                .is_some_and(|c| Path::new(c) == exe)
+        })
+    }
+
+    /// Добавить (или обновить) smoky в конфиге, не трогая остальное.
+    pub fn register(config: &Path, exe: &Path, args: &[&str]) -> Result<(), String> {
+        let mut v = read(config)?;
+        if !v.is_object() {
+            return Err(format!("{}: not a JSON object", config.display()));
+        }
+        if !v["mcpServers"].is_object() {
+            v["mcpServers"] = json!({});
+        }
+        v["mcpServers"][NAME] = json!({ "command": exe.display().to_string(), "args": args });
+        write(config, &v)
+    }
+
+    /// Убрать smoky из конфига.
+    pub fn unregister(config: &Path) -> Result<(), String> {
+        let mut v = read(config)?;
+        let removed = v
+            .get_mut("mcpServers")
+            .and_then(Value::as_object_mut)
+            .is_some_and(|m| m.remove(NAME).is_some());
+        if removed {
+            write(config, &v)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn register_keeps_other_servers() {
+            let d = std::env::temp_dir().join(format!("smoky-cd-{}", std::process::id()));
+            std::fs::create_dir_all(&d).unwrap();
+            let cfg = d.join("claude_desktop_config.json");
+            std::fs::write(
+                &cfg,
+                r#"{"mcpServers":{"other":{"command":"x"}},"globalShortcut":"Ctrl+Space"}"#,
+            )
+            .unwrap();
+            let exe = Path::new(r"C:\smoky\smoky.exe");
+            assert!(!is_registered(&cfg, exe));
+            register(&cfg, exe, &["--mcp"]).unwrap();
+            assert!(is_registered(&cfg, exe));
+            let v = read(&cfg).unwrap();
+            assert_eq!(v["mcpServers"]["other"]["command"], "x");
+            assert_eq!(v["globalShortcut"], "Ctrl+Space");
+            assert_eq!(v["mcpServers"]["smoky"]["args"][0], "--mcp");
+            assert!(d.join("claude_desktop_config.json.smoky-backup").is_file());
+            unregister(&cfg).unwrap();
+            assert!(!is_registered(&cfg, exe));
+            assert_eq!(read(&cfg).unwrap()["mcpServers"]["other"]["command"], "x");
+
+            let fresh = d.join("new.json");
+            register(&fresh, exe, &["--mcp"]).unwrap();
+            assert!(is_registered(&fresh, exe));
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+}

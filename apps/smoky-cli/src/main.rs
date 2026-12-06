@@ -75,6 +75,9 @@ enum Command {
         #[arg(long)]
         no_clamav: bool,
     },
+    /// MCP-сервер по stdio: ИИ-ассистент (Claude Desktop, Claude Code)
+    /// читает отчёты и карантин, проверяет файлы. Ничего не удаляет.
+    Mcp,
     /// Скачать свежую базу YARA Forge
     UpdateRules {
         /// Пакет: core (меньше ложных срабатываний), extended или full
@@ -484,6 +487,13 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("{}", out.paint("31", &format!("Ошибка: {e}")));
+                ExitCode::from(3)
+            }
+        },
+        Command::Mcp => match smoky_app::mcp::serve_stdio() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("smoky mcp: {e}");
                 ExitCode::from(3)
             }
         },
