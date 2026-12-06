@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Activity, FileSearch, FileText, Info, LayoutDashboard, Loader2, ShieldAlert, ShieldCheck } from "lucide-react";
 import logo from "./assets/logo.png";
+import { api, on } from "./api";
 import { TitleBar } from "./components";
 import { useI18n } from "./i18n";
 import { useStore } from "./store";
@@ -15,8 +16,22 @@ export type Page = "overview" | "triage" | "scan" | "quarantine" | "reports" | "
 
 export function App() {
   const { t } = useI18n();
-  const { info, triage, scan, quarantineCount } = useStore();
+  const { info, triage, scan, quarantineCount, openPaths } = useStore();
   const [page, setPage] = useState<Page>("overview");
+
+  // «Проверить в smoky» из проводника: при запуске и в уже открытое окно
+  useEffect(() => {
+    const open = (paths: string[]) => {
+      if (!paths.length) return;
+      setPage("scan");
+      openPaths(paths);
+    };
+    api.takeStartupPaths().then(open).catch(() => {});
+    const unl = on.openPaths(open);
+    return () => {
+      unl.then((f) => f());
+    };
+  }, [openPaths]);
 
   const nav: { id: Page; icon: typeof Activity; busy?: boolean; badge?: number }[] = [
     { id: "overview", icon: LayoutDashboard },

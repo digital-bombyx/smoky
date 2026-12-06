@@ -48,6 +48,16 @@ jobs:
           name: smoky-portable-${{ github.sha }}
           path: dist/smoky-portable/
           if-no-files-found: error
+      # Установщик NSIS: tauri build собирает тот же smoky.exe (из кэша
+      # предыдущего шага) и упаковывает его с хуками из windows/hooks.nsh
+      - name: Установщик
+        working-directory: apps/smoky-ui
+        run: npx tauri build --ci
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smoky-setup-${{ github.sha }}
+          path: target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
 
   linux:
     name: Linux — тесты анализа

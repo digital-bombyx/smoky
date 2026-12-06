@@ -85,12 +85,16 @@ Files are scanned in parallel on all cores; files over 100 MB are skipped (`--ma
 - **File scan:** pick files and folders or drop them onto the window; progress, cancel, detections with a "to quarantine" button.
 - **Quarantine:** restore or delete isolated files.
 - **Reports:** every saved triage and scan, open any of them.
+- **Explorer menu:** "Scan with smoky" on files, folders and drives opens the app and starts the scan; several selected files go into one scan. The installer adds the item, the portable version turns it on in About. On Windows 11 it is under "Show more options".
 
 The window runs without administrator rights, so files can be dragged in from Explorer. Triage asks for rights through UAC and runs as a separate hidden process; progress and the report come back to the window. The CLI and the app share the same code and data.
 
 ## 📦 Running
 
-GitHub Actions builds a portable version on every push: the `smoky-portable` artifact on the [Actions](https://github.com/digital-bombyx/smoky/actions) page. Inside are `smoky.exe` (the app) and `smoky-cli.exe` (command line). No installer yet.
+GitHub Actions builds two artifacts on every push, on the [Actions](https://github.com/digital-bombyx/smoky/actions) page:
+
+- `smoky-setup`: the installer. Installs for the current user without administrator rights, into `%LOCALAPPDATA%\smoky` (next to its data), and adds the Explorer menu item. Uninstalling keeps reports, the signature database and quarantine.
+- `smoky-portable`: `smoky.exe` (the app) and `smoky-cli.exe` (command line) in one folder, data is kept next to them.
 
 ```powershell
 .\smoky-cli.exe triage                         # check the system
@@ -156,8 +160,8 @@ Detection rules live in [`rules/default.toml`](rules/default.toml) and are built
 
 1. ~~Skeleton and IR triage in the CLI~~ — done.
 2. ~~File scanner: YARA-X + YARA Forge, quarantine, database updates~~ — done.
-3. App on Tauri 2 + React ([palette](docs/palette.md)) — **in progress**.
-4. "Scan with smoky" in the Explorer context menu, installer and portable version.
+3. ~~App on Tauri 2 + React ([palette](docs/palette.md))~~ — done.
+4. "Scan with smoky" in the Explorer context menu, installer and portable version — **in progress**.
 
 ## 🙏 Acknowledgements
 

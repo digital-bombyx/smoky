@@ -117,6 +117,10 @@ export const api = {
   scanPaths: (paths: string[], quarantine: boolean) =>
     invoke<ScanResult>("scan_paths", { paths, quarantine }),
   cancelScan: () => invoke<void>("cancel_scan"),
+  takeStartupPaths: () => invoke<string[]>("take_startup_paths"),
+  shellStatus: () => invoke<ShellStatus>("shell_status"),
+  shellRegister: (lang: string) => invoke<void>("shell_register", { lang }),
+  shellUnregister: () => invoke<void>("shell_unregister"),
   quarantineList: () => invoke<QuarantineEntry[]>("quarantine_list"),
   quarantineFile: (path: string, rules: string[]) =>
     invoke<QuarantineEntry>("quarantine_file", { path, rules }),
@@ -126,6 +130,11 @@ export const api = {
   reportLoad: (id: string) => invoke<Report>("report_load", { id }),
 };
 
+export interface ShellStatus {
+  registered: boolean;
+  other_exe: boolean;
+}
+
 export const on = {
   triageProgress: (f: (p: TriageProgress) => void): Promise<UnlistenFn> =>
     listen<TriageProgress>("triage-progress", (e) => f(e.payload)),
@@ -133,6 +142,9 @@ export const on = {
     listen<ScanProgress>("scan-progress", (e) => f(e.payload)),
   updateLog: (f: (line: string) => void): Promise<UnlistenFn> =>
     listen<string>("update-log", (e) => f(e.payload)),
+  /** Пути из меню проводника, пришедшие в уже открытое окно. */
+  openPaths: (f: (paths: string[]) => void): Promise<UnlistenFn> =>
+    listen<string[]>("open-paths", (e) => f(e.payload)),
 };
 
 export function counts(findings: Finding[]) {
