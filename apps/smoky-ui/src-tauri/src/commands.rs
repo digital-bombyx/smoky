@@ -211,6 +211,7 @@ pub async fn run_triage(
 
 #[derive(Clone, Serialize)]
 struct ScanProgress {
+    engine: String,
     done: usize,
     total: usize,
     file: String,
@@ -258,7 +259,9 @@ pub async fn scan_paths(
 
     let result = blocking(move || {
         let targets: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        let clamav = smoky_app::clamav_from_settings(&smoky_app::settings::Settings::load());
         let opts = smoky_app::ScanFilesOptions {
+            clamav,
             scan: ScanOptions {
                 cancel: Some(cancel),
                 ..Default::default()
@@ -268,16 +271,17 @@ pub async fn scan_paths(
         };
         // Не чаще 10 событий в секунду: на больших папках файлов тысячи
         let last = Mutex::new(Instant::now() - Duration::from_secs(1));
-        let res = smoky_app::scan_files(&targets, &db, &opts, &|done, total, file| {
+        let res = smoky_app::scan_files(&targets, &db, &opts, &|engine, done, total, file| {
             let mut l = match last.lock() {
                 Ok(l) => l,
                 Err(_) => return,
             };
-            if done == total || l.elapsed() >= Duration::from_millis(100) {
+            if done == 0 || done == total || l.elapsed() >= Duration::from_millis(100) {
                 *l = Instant::now();
                 let _ = app.emit(
                     "scan-progress",
                     ScanProgress {
+                        engine: engine.to_string(),
                         done,
                         total,
                         file: file.display().to_string(),
@@ -373,6 +377,12 @@ pub async fn lookup_hashes(hashes: Vec<String>) -> Res<Vec<smoky_scanner::reputa
         return Err("Нет ключа MalwareBazaar или VirusTotal: добавьте его в «О программе»".into());
     }
     blocking(move || Ok(smoky_scanner::reputation::lookup(&keys, &hashes))).await
+}
+
+/// Найти ClamAV по пути из настроек (или в стандартных местах).
+#[tauri::command]
+pub async fn clamav_status(path: String) -> Res<Option<smoky_scanner::clamav::ClamInfo>> {
+    blocking(move || Ok(smoky_scanner::clamav::detect(Some(&path)))).await
 }
 
 /// Пути, с которыми smoky запустили (`--scan` из проводника).

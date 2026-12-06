@@ -130,7 +130,7 @@ pub(crate) fn meta_rule(rule: &yara_x::Rule<'_, '_>) -> RuleMatch {
     m
 }
 
-fn sha256_file(path: &Path) -> std::io::Result<String> {
+pub(crate) fn sha256_file(path: &Path) -> std::io::Result<String> {
     let mut f = std::fs::File::open(path)?;
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 1 << 16];

@@ -200,6 +200,55 @@ third_party_firewalls = [
 # берётся из журнала System. 1102 — журнал безопасности очищен.
 critical_ids = [1102, 4624, 4625, 4648, 4672, 4688, 4697, 4698, 4720, 4722, 4723, 4724, 4725, 4726, 4738, 5140, 7045]
 
+[fim]
+# Контроль целостности: эти файлы хэшируются при каждом триаже, изменения
+# показываются в следующем отчёте. Новая версия с доверенной подписью
+# (обычно Windows Update) — INFO; без подписи — WARN или ALERT.
+files = [
+    '%SystemRoot%\System32\drivers\etc\hosts',
+    '%SystemRoot%\System32\sethc.exe',
+    '%SystemRoot%\System32\utilman.exe',
+    '%SystemRoot%\System32\osk.exe',
+    '%SystemRoot%\System32\magnify.exe',
+    '%SystemRoot%\System32\narrator.exe',
+    '%SystemRoot%\System32\displayswitch.exe',
+    '%SystemRoot%\System32\atbroker.exe',
+    '%SystemRoot%\System32\cmd.exe',
+    '%SystemRoot%\System32\conhost.exe',
+    '%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe',
+    '%SystemRoot%\System32\WindowsPowerShell\v1.0\profile.ps1',
+    '%SystemRoot%\System32\lsass.exe',
+    '%SystemRoot%\System32\winlogon.exe',
+    '%SystemRoot%\System32\userinit.exe',
+    '%SystemRoot%\System32\wininit.exe',
+    '%SystemRoot%\System32\services.exe',
+    '%SystemRoot%\System32\svchost.exe',
+    '%SystemRoot%\System32\smss.exe',
+    '%SystemRoot%\System32\csrss.exe',
+    '%SystemRoot%\System32\taskmgr.exe',
+    '%SystemRoot%\System32\rundll32.exe',
+    '%SystemRoot%\System32\regsvr32.exe',
+    '%SystemRoot%\System32\ntdll.dll',
+    '%SystemRoot%\System32\kernel32.dll',
+    '%SystemRoot%\System32\kernelbase.dll',
+    '%SystemRoot%\System32\advapi32.dll',
+    '%SystemRoot%\System32\amsi.dll',
+    '%SystemRoot%\explorer.exe',
+]
+# Папки без рекурсии: `\*.sys` — только такие файлы, `\*` — все.
+# Папки автозагрузки уже отслеживает сравнение с baseline.
+folders = [
+    '%SystemRoot%\System32\drivers\*.sys',
+    '%SystemRoot%\System32\GroupPolicy\Machine\Scripts\Startup\*',
+    '%SystemRoot%\System32\GroupPolicy\Machine\Scripts\Shutdown\*',
+    '%SystemRoot%\System32\GroupPolicy\User\Scripts\Logon\*',
+]
+# Подмена этих программ — бэкдор на экране входа (T1546.008) → ALERT
+accessibility = [
+    "sethc.exe", "utilman.exe", "osk.exe", "magnify.exe", "narrator.exe",
+    "displayswitch.exe", "atbroker.exe",
+]
+
 # ================================================================
 #  MITRE ATT&CK: правило срабатывает, если ВСЕ условия из `when`
 #  истинны. Условия вычисляет анализатор процессов (smoky-analysis):

@@ -57,6 +57,32 @@ pub fn baseline_diff(path: &Path, snapshot: &SystemSnapshot) -> Finding {
     finding
 }
 
+/// Контроль целостности: захэшировать файлы из `[fim]`, сравнить с
+/// прошлым `fim.json` и сохранить новый.
+pub fn fim_diff(
+    path: &Path,
+    rules: &Rules,
+    files: &dyn smoky_analysis::FileInspector,
+) -> Vec<Finding> {
+    use smoky_analysis::fim::{diff, FimState};
+    let current = smoky_collectors::fim::snapshot(&rules.fim);
+    let findings = match std::fs::read_to_string(path) {
+        Err(_) => diff(None, &current, &rules.fim, files),
+        Ok(text) => match serde_json::from_str::<FimState>(&text) {
+            Ok(old) => diff(Some(&old), &current, &rules.fim, files),
+            Err(_) => vec![Finding::new(
+                "File Integrity",
+                Severity::Warn,
+                "File integrity state unreadable — recreated. If you didn't touch it, that's odd.",
+            )],
+        },
+    };
+    if let Ok(json) = serde_json::to_string_pretty(&current) {
+        let _ = std::fs::write(path, json);
+    }
+    findings
+}
+
 /// Параметры триажа.
 #[derive(Debug, Clone, Default)]
 pub struct TriageOptions {
@@ -64,6 +90,8 @@ pub struct TriageOptions {
     pub rules: Option<PathBuf>,
     /// Каталог результатов; иначе `scans\` в каталоге данных.
     pub out_dir: Option<PathBuf>,
+    /// Не сравнивать с прошлым запуском: ни `baseline.json`, ни хэши
+    /// файлов (`fim.json`).
     pub no_baseline: bool,
     /// Не проверять память процессов сигнатурами.
     pub no_memory: bool,
@@ -87,8 +115,9 @@ pub fn triage(
     let system = smoky_collectors::system::system_info();
     let started = Local::now();
 
-    // Сбор идёт своими шагами; память процессов — ещё один шаг в конце
-    let extra = usize::from(!opts.no_memory);
+    // Сбор идёт своими шагами; хэши файлов и память процессов — ещё по
+    // шагу в конце
+    let extra = usize::from(!opts.no_memory) + usize::from(!opts.no_baseline);
     let mut last = 0;
     let snapshot = smoky_collectors::collect(&rules, &mut |step, total, what| {
         last = total + extra;
@@ -96,14 +125,22 @@ pub fn triage(
     });
     let files = smoky_collectors::files::WinFiles::new();
     let mut findings = smoky_analysis::analyze(&snapshot, &rules, &files);
-    if !opts.no_memory {
-        progress(last, last, "Scanning process memory with YARA");
-        findings.extend(memory_findings(&snapshot));
-    }
 
     let scans = opts.out_dir.clone().unwrap_or_else(paths::scans_dir);
     std::fs::create_dir_all(&scans)
         .map_err(|e| AppError::Io(format!("{}: {e}", scans.display())))?;
+    if !opts.no_baseline {
+        progress(
+            last - usize::from(!opts.no_memory),
+            last,
+            "Checking file integrity",
+        );
+        findings.extend(fim_diff(&scans.join("fim.json"), &rules, &files));
+    }
+    if !opts.no_memory {
+        progress(last, last, "Scanning process memory with YARA");
+        findings.extend(memory_findings(&snapshot));
+    }
     if !opts.no_baseline {
         findings.push(baseline_diff(&scans.join("baseline.json"), &snapshot));
     }
@@ -199,6 +236,20 @@ pub struct ScanFilesOptions {
     pub out_dir: Option<PathBuf>,
     /// Поместить файлы с ALERT в карантин.
     pub quarantine_alerts: bool,
+    /// Проверить файлы ещё и ClamAV (если установлен).
+    pub clamav: Option<smoky_scanner::clamav::ClamInfo>,
+}
+
+/// Прогресс проверки файлов: (движок, проверено, всего, файл). Движок —
+/// `"YARA"`, затем `"ClamAV"`; у ClamAV пустой файл — он ещё грузит базу.
+pub type ScanProgress<'a> = &'a (dyn Fn(&str, usize, usize, &Path) + Sync);
+
+/// ClamAV из настроек: включён и найден.
+pub fn clamav_from_settings(s: &settings::Settings) -> Option<smoky_scanner::clamav::ClamInfo> {
+    if !s.clamav.enabled {
+        return None;
+    }
+    smoky_scanner::clamav::detect(Some(&s.clamav.path))
 }
 
 /// Итог проверки файлов.
@@ -234,13 +285,54 @@ pub fn scan_files(
     targets: &[PathBuf],
     db: &SignatureDb,
     opts: &ScanFilesOptions,
-    progress: smoky_scanner::scan::Progress<'_>,
+    progress: ScanProgress<'_>,
 ) -> Result<ScanFilesResult> {
     let started = Local::now();
     let files = smoky_collectors::files::WinFiles::new();
-    let summary = smoky_scanner::scan(targets, &db.rules, &opts.scan, &files, progress);
+    let mut summary = smoky_scanner::scan(targets, &db.rules, &opts.scan, &files, &|d, t, f| {
+        progress("YARA", d, t, f)
+    });
+
+    let mut extra = Vec::new();
+    if let Some(clam) = opts.clamav.as_ref().filter(|_| !summary.cancelled) {
+        let mut skipped = Vec::new();
+        let list = smoky_scanner::scan::collect_files(targets, &mut skipped);
+        progress("ClamAV", 0, list.len(), Path::new(""));
+        match smoky_scanner::clamav::scan(
+            Path::new(&clam.path),
+            &list,
+            opts.scan.max_file_size,
+            opts.scan.cancel.as_ref(),
+            &|d, t, f| progress("ClamAV", d, t, f),
+        ) {
+            Ok(hits) => {
+                let n = hits.len();
+                smoky_scanner::clamav::merge(&mut summary, hits, &files);
+                extra.push(Finding::new(
+                    "File Scan",
+                    Severity::Info,
+                    format!(
+                        "ClamAV also checked {} file(s): {n} detection(s) — {}",
+                        list.len(),
+                        clam.version
+                    ),
+                ));
+            }
+            Err(e) => extra.push(Finding::new(
+                "File Scan",
+                Severity::Warn,
+                format!("ClamAV failed: {e}"),
+            )),
+        }
+        summary.cancelled = opts
+            .scan
+            .cancel
+            .as_ref()
+            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+    }
 
     let mut findings = smoky_scanner::scan::findings(&summary);
+    findings.extend(extra);
     if opts.quarantine_alerts {
         let q = Quarantine::new(paths::quarantine_dir());
         for d in summary

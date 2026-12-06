@@ -10,6 +10,7 @@ pub mod defense;
 pub mod dns;
 pub mod events;
 pub mod files;
+pub mod fim;
 pub mod memory;
 pub mod network;
 pub mod persistence;

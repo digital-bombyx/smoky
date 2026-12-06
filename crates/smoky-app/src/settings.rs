@@ -15,6 +15,18 @@ pub struct Settings {
     /// Проверять хэши найденного сразу после проверки файлов.
     #[serde(default)]
     pub auto_lookup: bool,
+    /// ClamAV как второй движок проверки файлов.
+    #[serde(default)]
+    pub clamav: ClamSettings,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ClamSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Путь к `clamscan.exe` или его папке; пусто — искать самим.
+    #[serde(default)]
+    pub path: String,
 }
 
 pub fn file() -> PathBuf {
@@ -62,6 +74,7 @@ mod tests {
                 virustotal: String::new(),
             },
             auto_lookup: true,
+            ..Default::default()
         };
         s.save_to(&p).unwrap();
         let back = Settings::load_from(&p);

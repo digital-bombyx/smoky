@@ -59,6 +59,26 @@ struct RawRules {
     events: RawEvents,
     #[serde(default)]
     mitre: Vec<MitreRule>,
+    /// Нет в своём `rules.toml` — берём из встроенных правил.
+    #[serde(default)]
+    fim: Option<FimRules>,
+}
+
+/// Контроль целостности файлов: какие файлы хэшировать при каждом триаже.
+/// Пути могут содержать переменные окружения (`%SystemRoot%`).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct FimRules {
+    /// Отдельные файлы.
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// Папки без рекурсии: `папка\*.sys` — только с этим расширением,
+    /// `папка\*` — все файлы.
+    #[serde(default)]
+    pub folders: Vec<String>,
+    /// Специальные возможности (sethc.exe и т.п.): подмена — классический
+    /// бэкдор на экране входа (T1546.008).
+    #[serde(default)]
+    pub accessibility: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -206,6 +226,7 @@ pub struct Rules {
     pub max_signature_age_days: u32,
     pub critical_event_ids: Vec<u32>,
     pub mitre: Vec<MitreRule>,
+    pub fim: FimRules,
 }
 
 fn re(pattern: &str) -> Result<Regex, RulesError> {
@@ -322,6 +343,10 @@ impl Rules {
             max_signature_age_days: raw.defense.max_signature_age_days,
             critical_event_ids: raw.events.critical_ids,
             mitre: raw.mitre,
+            fim: match raw.fim {
+                Some(f) => f,
+                None => builtin_fim(),
+            },
         })
     }
 
@@ -329,6 +354,16 @@ impl Rules {
     pub fn is_external_ip(&self, addr: &str) -> bool {
         !self.network.private_ip.is_match(addr)
     }
+}
+
+fn builtin_fim() -> FimRules {
+    #[derive(Deserialize)]
+    struct OnlyFim {
+        fim: FimRules,
+    }
+    toml::from_str::<OnlyFim>(DEFAULT_RULES)
+        .map(|o| o.fim)
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -343,6 +378,20 @@ mod tests {
         assert!(r.network.suspicious_ports.contains(&4444));
         assert_eq!(r.mitre.len(), 14);
         assert_eq!(r.persistence.run_keys.len(), 5);
+        assert!(r.fim.files.iter().any(|f| f.ends_with(r"\hosts")));
+        assert!(r.fim.accessibility.contains(&"sethc.exe".to_string()));
+    }
+
+    #[test]
+    fn custom_rules_without_fim_use_builtin() {
+        let start = DEFAULT_RULES.find("[fim]").unwrap();
+        let end = DEFAULT_RULES[start..]
+            .find("\n[[")
+            .map_or(DEFAULT_RULES.len(), |e| start + e + 1);
+        let custom = format!("{}{}", &DEFAULT_RULES[..start], &DEFAULT_RULES[end..]);
+        assert!(!custom.contains("[fim]"));
+        let r = Rules::parse(&custom).unwrap();
+        assert!(!r.fim.files.is_empty());
     }
 
     #[test]
