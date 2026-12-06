@@ -11,7 +11,12 @@ npm run build
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Pop-Location
 
-cargo build --release -p smoky-cli -p smoky-ui
+cargo build --release -p smoky-cli
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+# Без tauri/custom-protocol Tauri собирает dev-вариант: окно грузит devUrl
+# (127.0.0.1:1430) вместо встроенного dist. tauri build включает фичу сам,
+# голый cargo build — нет.
+cargo build --release -p smoky-ui --features tauri/custom-protocol
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $dist = Join-Path $root 'dist\smoky-portable'
