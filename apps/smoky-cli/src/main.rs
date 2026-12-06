@@ -4,11 +4,10 @@
 //! автозапуск, службы, WMI, BITS, журналы, Defender, фаервол → находки с MITRE ATT&CK → `scan.json`.
 //! Код выхода: 0 — чисто, 1 — есть WARN, 2 — есть ALERT.
 
-use chrono::Local;
 use clap::{Parser, Subcommand};
-use smoky_core::{Finding, Report, Rules, Severity};
+use smoky_core::{Finding, Severity};
 use std::io::IsTerminal;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Parser)]
@@ -30,10 +29,10 @@ struct Cli {
 enum Command {
     /// IR-триаж системы: процессы, сеть, закрепление, журналы, защита
     Triage {
-        /// Каталог для результатов (по умолчанию scans\ рядом с exe)
+        /// Каталог для результатов (по умолчанию scans\ в каталоге данных)
         #[arg(long)]
         out_dir: Option<PathBuf>,
-        /// Свой файл правил (по умолчанию rules.toml рядом с exe, иначе встроенные)
+        /// Свой файл правил (по умолчанию rules.toml в каталоге данных, иначе встроенные)
         #[arg(long)]
         rules: Option<PathBuf>,
         /// Не сравнивать с прошлым запуском и не сохранять baseline.json
@@ -45,7 +44,7 @@ enum Command {
         /// Файлы и папки
         #[arg(required = true)]
         paths: Vec<PathBuf>,
-        /// Каталог базы сигнатур (по умолчанию signatures\ рядом с exe)
+        /// Каталог базы сигнатур (по умолчанию signatures\ в каталоге данных)
         #[arg(long)]
         db_dir: Option<PathBuf>,
         /// Пропускать файлы больше, МБ
@@ -57,7 +56,7 @@ enum Command {
         /// Поместить файлы с ALERT в карантин
         #[arg(long)]
         quarantine: bool,
-        /// Каталог для результатов (по умолчанию scans\ рядом с exe)
+        /// Каталог для результатов (по умолчанию scans\ в каталоге данных)
         #[arg(long)]
         out_dir: Option<PathBuf>,
     },
@@ -66,7 +65,7 @@ enum Command {
         /// Пакет: core (меньше ложных срабатываний), extended или full
         #[arg(long, default_value = "core")]
         package: String,
-        /// Каталог базы сигнатур (по умолчанию signatures\ рядом с exe)
+        /// Каталог базы сигнатур (по умолчанию signatures\ в каталоге данных)
         #[arg(long)]
         db_dir: Option<PathBuf>,
     },
@@ -74,7 +73,7 @@ enum Command {
     Quarantine {
         #[command(subcommand)]
         action: QuarantineAction,
-        /// Каталог карантина (по умолчанию quarantine\ рядом с exe)
+        /// Каталог карантина (по умолчанию quarantine\ в каталоге данных)
         #[arg(long, global = true)]
         dir: Option<PathBuf>,
     },
@@ -98,13 +97,6 @@ enum QuarantineAction {
         /// id записи или его начало
         id: String,
     },
-}
-
-fn exe_dir() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf))
-        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 struct Out {
@@ -135,40 +127,12 @@ impl Out {
     }
 }
 
-/// Сравнить с прошлым запуском (`baseline.json` в каталоге результатов)
-/// и сохранить текущий снимок.
-fn baseline_diff(path: &Path, snapshot: &smoky_core::snapshot::SystemSnapshot) -> Finding {
-    use smoky_analysis::baseline::{diff, Baseline};
-    let current = Baseline::from_snapshot(snapshot);
-    let finding = match std::fs::read_to_string(path) {
-        Err(_) => diff(None, &current),
-        Ok(text) => match serde_json::from_str::<Baseline>(&text) {
-            Ok(old) => diff(Some(&old), &current),
-            Err(_) => Finding::new(
-                "Baseline Diff",
-                Severity::Warn,
-                "Baseline file unreadable — recreated. If you didn't touch it, that's odd.",
-            ),
-        },
-    };
-    let saved = serde_json::to_string_pretty(&current)
-        .map_err(|e| e.to_string())
-        .and_then(|j| std::fs::write(path, j).map_err(|e| e.to_string()));
-    if let Err(e) = saved {
-        eprintln!("Не удалось сохранить {}: {e}", path.display());
-    }
-    finding
-}
-
 fn triage(
     out: &Out,
     out_dir: Option<PathBuf>,
-    rules_path: Option<PathBuf>,
+    rules: Option<PathBuf>,
     no_baseline: bool,
 ) -> Result<i32, String> {
-    let rules_path = rules_path.unwrap_or_else(|| exe_dir().join("rules.toml"));
-    let rules = Rules::load_or_builtin(&rules_path).map_err(|e| e.to_string())?;
-
     println!(
         "{}",
         out.paint(
@@ -176,18 +140,23 @@ fn triage(
             &format!("===== smoky v{} — IR triage =====", smoky_core::VERSION)
         )
     );
-    let system = smoky_collectors::system::system_info();
-    if !system.is_admin {
+    if !smoky_collectors::system::is_admin() {
         println!(
             "{}",
             out.paint("33", "Внимание: нет прав администратора — часть данных будет недоступна. Запустите от имени администратора.")
         );
     }
 
-    let started = Local::now();
-    let snapshot = smoky_collectors::collect(&rules, &mut |i, n, what| {
+    let opts = smoky_app::TriageOptions {
+        rules,
+        out_dir,
+        no_baseline,
+    };
+    let res = smoky_app::triage(&opts, &mut |i, n, what| {
         println!("{}", out.paint("36", &format!("[{i}/{n}] {what}...")));
-    });
+    })
+    .map_err(|e| e.to_string())?;
+    let snapshot = &res.snapshot;
     println!(
         "Собрано: процессов {}, соединений {}, автозапусков {}, задач {}, служб {}, DNS {}, Prefetch {}, pipes {}, WMI {}, BITS {}, событий {}",
         snapshot.processes.len(),
@@ -206,53 +175,21 @@ fn triage(
             .map_or("нет доступа".to_string(), |e| e.len().to_string())
     );
 
-    let files = smoky_collectors::files::WinFiles::new();
-    let mut findings = smoky_analysis::analyze(&snapshot, &rules, &files);
-
-    let scans_root = out_dir.unwrap_or_else(|| exe_dir().join("scans"));
-    std::fs::create_dir_all(&scans_root)
-        .map_err(|e| format!("не удалось создать {}: {e}", scans_root.display()))?;
-    if !no_baseline {
-        findings.push(baseline_diff(&scans_root.join("baseline.json"), &snapshot));
-    }
-    findings.sort_by(|a, b| b.severity.cmp(&a.severity).then(a.time.cmp(&b.time)));
-
+    let report = &res.report;
     println!();
-    for f in &findings {
+    for f in &report.findings {
         out.finding(f);
     }
-
-    let report = Report {
-        smoky_version: smoky_core::VERSION.to_string(),
-        started,
-        finished: Local::now(),
-        system,
-        findings,
-    };
-
-    let dir = scans_root.join(format!("IR_Scan_{}", started.format("%Y%m%d_%H%M%S")));
-    let json_path = write_report(&dir, &report)?;
-
-    let alerts = report.count(Severity::Alert);
-    let warns = report.count(Severity::Warn);
     println!();
     println!("{}", out.paint("1;32", "===== Scan completed ====="));
-    println!("JSON report    : {}", json_path.display());
+    println!("JSON report    : {}", res.report_path.display());
     println!(
-        "Total findings : {}  (ALERTS: {alerts}  WARNS: {warns})",
-        report.findings.len()
+        "Total findings : {}  (ALERTS: {}  WARNS: {})",
+        report.findings.len(),
+        report.count(Severity::Alert),
+        report.count(Severity::Warn)
     );
     Ok(report.exit_code())
-}
-
-fn write_report(dir: &Path, report: &Report) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(dir)
-        .map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
-    let json_path = dir.join("scan.json");
-    let json = serde_json::to_string_pretty(report).map_err(|e| e.to_string())?;
-    std::fs::write(&json_path, json)
-        .map_err(|e| format!("не удалось записать {}: {e}", json_path.display()))?;
-    Ok(json_path)
 }
 
 fn db_info_line(db: &smoky_scanner::SignatureDb) -> String {
@@ -270,9 +207,7 @@ fn scan_files(
     out: &Out,
     paths: Vec<PathBuf>,
     db_dir: Option<PathBuf>,
-    opts: smoky_scanner::ScanOptions,
-    quarantine: bool,
-    out_dir: Option<PathBuf>,
+    opts: smoky_app::ScanFilesOptions,
 ) -> Result<i32, String> {
     println!(
         "{}",
@@ -281,8 +216,7 @@ fn scan_files(
             &format!("===== smoky v{} — file scan =====", smoky_core::VERSION)
         )
     );
-    let db_dir = db_dir.unwrap_or_else(|| exe_dir().join("signatures"));
-    let db = smoky_scanner::SignatureDb::load(&db_dir).map_err(|e| e.to_string())?;
+    let db = smoky_app::load_db(db_dir.as_deref()).map_err(|e| e.to_string())?;
     println!("{}", db_info_line(&db));
     if db.builtin_only {
         println!(
@@ -309,71 +243,35 @@ fn scan_files(
         }
     }
 
-    let started = Local::now();
-    let files = smoky_collectors::files::WinFiles::new();
     let color = out.color;
-    let summary = smoky_scanner::scan(&paths, &db.rules, &opts, &files, &|n, total, _p| {
+    let res = smoky_app::scan_files(&paths, &db, &opts, &|n, total, _p| {
         if color && (n % 50 == 0 || n == total) {
             print!("\r  проверено {n} из {total}");
             if n == total {
                 println!();
             }
         }
-    });
-
-    let mut findings = smoky_scanner::scan::findings(&summary);
-    if quarantine {
-        let q = smoky_scanner::Quarantine::new(exe_dir().join("quarantine"));
-        for d in summary
-            .detections
-            .iter()
-            .filter(|d| d.severity == Severity::Alert)
-        {
-            let rules = d.matches.iter().map(|m| m.rule.clone()).collect();
-            match q.put(Path::new(&d.path), rules) {
-                Ok(e) => findings.push(Finding::new(
-                    "Quarantine",
-                    Severity::Info,
-                    format!("{} moved to quarantine (id {})", d.path, &e.id[..8]),
-                )),
-                Err(e) => findings.push(Finding::new(
-                    "Quarantine",
-                    Severity::Warn,
-                    format!("Failed to quarantine: {e}"),
-                )),
-            }
-        }
-    }
+    })
+    .map_err(|e| e.to_string())?;
 
     println!();
-    for f in &findings {
+    for f in &res.report.findings {
         out.finding(f);
     }
-    let report = Report {
-        smoky_version: smoky_core::VERSION.to_string(),
-        started,
-        finished: Local::now(),
-        system: smoky_collectors::system::system_info(),
-        findings,
-    };
-    let dir = out_dir
-        .unwrap_or_else(|| exe_dir().join("scans"))
-        .join(format!("File_Scan_{}", started.format("%Y%m%d_%H%M%S")));
-    let json_path = write_report(&dir, &report)?;
     println!();
     println!("{}", out.paint("1;32", "===== Scan completed ====="));
-    println!("JSON report    : {}", json_path.display());
+    println!("JSON report    : {}", res.report_path.display());
     println!(
         "Detections     : {}  (ALERTS: {}  WARNS: {})",
-        summary.detections.len(),
-        report.count(Severity::Alert),
-        report.count(Severity::Warn)
+        res.summary.detections.len(),
+        res.report.count(Severity::Alert),
+        res.report.count(Severity::Warn)
     );
-    Ok(report.exit_code())
+    Ok(res.report.exit_code())
 }
 
 fn update_rules(out: &Out, package: &str, db_dir: Option<PathBuf>) -> Result<(), String> {
-    let db_dir = db_dir.unwrap_or_else(|| exe_dir().join("signatures"));
+    let db_dir = db_dir.unwrap_or_else(smoky_app::paths::signatures_dir);
     std::fs::create_dir_all(&db_dir)
         .map_err(|e| format!("не удалось создать {}: {e}", db_dir.display()))?;
     let u = smoky_scanner::update::update(&db_dir, package, &mut |m| {
@@ -398,7 +296,7 @@ fn update_rules(out: &Out, package: &str, db_dir: Option<PathBuf>) -> Result<(),
 }
 
 fn quarantine_cmd(action: QuarantineAction, dir: Option<PathBuf>) -> Result<(), String> {
-    let q = smoky_scanner::Quarantine::new(dir.unwrap_or_else(|| exe_dir().join("quarantine")));
+    let q = smoky_scanner::Quarantine::new(dir.unwrap_or_else(smoky_app::paths::quarantine_dir));
     match action {
         QuarantineAction::List => {
             let list = q.list();
@@ -452,12 +350,17 @@ fn main() -> ExitCode {
             quarantine,
             out_dir,
         } => {
-            let opts = smoky_scanner::ScanOptions {
-                max_file_size: max_size_mb * 1024 * 1024,
-                threads,
-                ..Default::default()
+            let opts = smoky_app::ScanFilesOptions {
+                scan: smoky_scanner::ScanOptions {
+                    max_file_size: max_size_mb * 1024 * 1024,
+                    threads,
+                    ..Default::default()
+                },
+                db_dir: db_dir.clone(),
+                out_dir,
+                quarantine_alerts: quarantine,
             };
-            match scan_files(&out, paths, db_dir, opts, quarantine, out_dir) {
+            match scan_files(&out, paths, db_dir, opts) {
                 Ok(code) => ExitCode::from(code as u8),
                 Err(e) => {
                     eprintln!("{}", out.paint("31", &format!("Ошибка: {e}")));

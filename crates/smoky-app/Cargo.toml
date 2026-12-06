@@ -1,0 +1,19 @@
+[package]
+name = "smoky-app"
+description = "Общая логика приложений smoky (CLI и UI): пути, триаж, проверка файлов, отчёты"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+smoky-core.workspace = true
+smoky-collectors.workspace = true
+smoky-analysis.workspace = true
+smoky-scanner.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+thiserror.workspace = true

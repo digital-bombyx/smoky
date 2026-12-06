@@ -1,0 +1,31 @@
+[package]
+name = "smoky-ui"
+description = "smoky — интерфейс на Tauri 2"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "smoky"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+smoky-core.workspace = true
+smoky-collectors.workspace = true
+smoky-scanner.workspace = true
+smoky-app.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+tauri = { version = "2.13", features = [] }
+tauri-plugin-dialog = "2.9"
+tauri-plugin-opener = "2.7"
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true

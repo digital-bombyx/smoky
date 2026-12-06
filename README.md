@@ -61,13 +61,14 @@ False-positive suppression:
 - shells started by a trusted signed application (for example, Claude Code) are INFO too;
 - minor heuristic hits are folded into one INFO entry.
 
-The result is `scans\IR_Scan_<date_time>\scan.json` next to the exe. Exit code: **0** clean, **1** WARN found, **2** ALERT found.
+The result is `scans\IR_Scan_<date_time>\scan.json` in the [data folder](#-where-data-lives). Exit code: **0** clean, **1** WARN found, **2** ALERT found.
 
 ### 🧪 File scanning
 
 `smoky-cli scan <files and folders>` checks files with [YARA-X](https://github.com/VirusTotal/yara-x) signatures:
 
-- **Database:** a [YARA Forge](https://github.com/YARAHQ/yara-forge) package: `core` (≈5k rules, few false positives), `extended` or `full`. `update-rules` downloads it into `signatures\` next to the exe; it compiles in a couple of seconds and is cached.
+- **Database:** a [YARA Forge](https://github.com/YARAHQ/yara-forge) package: `core` (≈5k rules, few false positives), `extended` or `full`. `update-rules` downloads it into `signatures\` in the data folder; it compiles in a couple of seconds and is cached.
+- **Stored encoded.** YARA rules are full of malware strings by design, so other antiviruses (Defender included) used to flag the database itself. The YARA Forge package and the compiled cache are kept XOR-encoded on disk and decoded only in memory. A database from older versions is converted automatically.
 - **Your own rules:** any `.yar` in `signatures\custom\` is picked up automatically.
 - **Built-in EICAR rule** works even without a database, handy to check the scanner is alive.
 - **Severity** follows the rule's score (`score` ≥ 80 is ALERT, lower is WARN). A valid trusted signature lowers it one step: hack-tool and packer rules often fire on legitimate signed software.
@@ -75,9 +76,21 @@ The result is `scans\IR_Scan_<date_time>\scan.json` next to the exe. Exit code: 
 
 Files are scanned in parallel on all cores; files over 100 MB are skipped (`--max-size-mb`). The result is `scans\File_Scan_<date_time>\scan.json`.
 
+### 🖥️ Interface
+
+`smoky.exe` is a desktop app on Tauri 2 + React, in English and Russian:
+
+- **Overview:** last triage and file scan, quarantine, signature database status and update.
+- **System triage:** one button, live progress by step, findings grouped by severity with filters and MITRE ATT&CK links, changes since the last run.
+- **File scan:** pick files and folders or drop them onto the window; progress, cancel, detections with a "to quarantine" button.
+- **Quarantine:** restore or delete isolated files.
+- **Reports:** every saved triage and scan, open any of them.
+
+The window runs without administrator rights, so files can be dragged in from Explorer. Triage asks for rights through UAC and runs as a separate hidden process; progress and the report come back to the window. The CLI and the app share the same code and data.
+
 ## 📦 Running
 
-GitHub Actions builds a portable version on every push: the `smoky-portable` artifact on the [Actions](https://github.com/digital-bombyx/smoky/actions) page. No installer yet.
+GitHub Actions builds a portable version on every push: the `smoky-portable` artifact on the [Actions](https://github.com/digital-bombyx/smoky/actions) page. Inside are `smoky.exe` (the app) and `smoky-cli.exe` (command line). No installer yet.
 
 ```powershell
 .\smoky-cli.exe triage                         # check the system
@@ -89,19 +102,32 @@ GitHub Actions builds a portable version on every push: the `smoky-portable` art
 > [!IMPORTANT]
 > Run triage as administrator: without it some processes, services, tasks, the DNS cache and the security log aren't visible.
 
+### 📁 Where data lives
+
+Reports, `baseline.json`, the signature database and quarantine are kept in:
+
+- the folder next to the exe, if there is a `portable` file next to it (the portable build has one, so it works from a USB stick);
+- `%LOCALAPPDATA%\smoky` otherwise;
+- `SMOKY_DATA_DIR` overrides both.
+
 ## 🛠️ Building from source
 
-You need Rust stable (MSVC):
+You need Rust stable (MSVC) and Node.js 20+ for the app:
 
 ```powershell
-# run from source
+# CLI from source
 cargo run --release -p smoky-cli -- triage
+
+# the app in dev mode (hot reload)
+cd apps\smoky-ui
+npm install
+npm run tauri dev
 
 # portable build into dist\smoky-portable\
 pwsh -File .\scripts\build-portable.ps1
 ```
 
-Analysis doesn't depend on Windows, so tests also run on Linux (`cargo test --workspace`); data collection is Windows-only.
+Analysis doesn't depend on Windows, so tests also run on Linux (`cargo test --workspace --exclude smoky-ui`); data collection is Windows-only.
 
 | Crate | What it does |
 |---|---|
@@ -109,7 +135,9 @@ Analysis doesn't depend on Windows, so tests also run on Linux (`cargo test --wo
 | `crates/smoky-collectors` | Windows data collection: processes, network, registry, tasks, signatures, DNS, logs |
 | `crates/smoky-analysis` | Snapshot analysis: process scoring, persistence checks, MITRE ATT&CK |
 | `crates/smoky-scanner` | File scanner: YARA-X, signature databases, quarantine |
+| `crates/smoky-app` | Shared logic of the CLI and the app: triage, scan, reports, data paths |
 | `apps/smoky-cli` | Command line |
+| `apps/smoky-ui` | Desktop app: Tauri 2 + React |
 
 ## 📜 Rules
 
@@ -127,8 +155,8 @@ Detection rules live in [`rules/default.toml`](rules/default.toml) and are built
 ## 🗺️ Plan
 
 1. ~~Skeleton and IR triage in the CLI~~ — done.
-2. File scanner: YARA-X + YARA Forge, hashes, quarantine, database updates — **in progress**.
-3. UI on Tauri 2 + React ([palette](docs/palette.md)).
+2. ~~File scanner: YARA-X + YARA Forge, quarantine, database updates~~ — done.
+3. App on Tauri 2 + React ([palette](docs/palette.md)) — **in progress**.
 4. "Scan with smoky" in the Explorer context menu, installer and portable version.
 
 ## 🙏 Acknowledgements
