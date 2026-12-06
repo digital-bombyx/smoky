@@ -688,3 +688,7 @@ a.link:hover {
 .kv .k {
   color: var(--muted);
 }
+/* кнопки карточек на одной высоте, даже если текст в соседней карточке длиннее */
+.action-card > .row:last-child {
+  margin-top: auto;
+}
