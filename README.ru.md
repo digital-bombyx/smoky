@@ -24,15 +24,23 @@
 
 ## 📸 Скриншоты
 
-| **Обзор** | **Проверка системы** |
-|:---:|:---:|
-| <a href="docs/screenshots/ru/overview.png"><img src="docs/screenshots/ru/overview.png" alt="Обзор" /></a> | <a href="docs/screenshots/ru/triage.png"><img src="docs/screenshots/ru/triage.png" alt="Проверка системы" /></a> |
-| **Проверка файлов** | **Карантин** |
-| <a href="docs/screenshots/ru/scan.png"><img src="docs/screenshots/ru/scan.png" alt="Проверка файлов" /></a> | <a href="docs/screenshots/ru/quarantine.png"><img src="docs/screenshots/ru/quarantine.png" alt="Карантин" /></a> |
-| **Отчёты** | **Настройки** |
-| <a href="docs/screenshots/ru/reports.png"><img src="docs/screenshots/ru/reports.png" alt="Отчёты" /></a> | <a href="docs/screenshots/ru/settings.png"><img src="docs/screenshots/ru/settings.png" alt="Настройки" /></a> |
-| **О программе** |  |
-| <a href="docs/screenshots/ru/about.png"><img src="docs/screenshots/ru/about.png" alt="О программе" /></a> |  |
+<table>
+  <tr>
+    <td align="center" colspan="2"><b>Обзор</b><br><a href="docs/screenshots/ru/overview.png"><img src="docs/screenshots/ru/overview.png" alt="Обзор" /></a></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><b>Проверка системы</b><br><a href="docs/screenshots/ru/triage.png"><img src="docs/screenshots/ru/triage.png" alt="Проверка системы" /></a></td>
+    <td align="center" width="50%"><b>Проверка файлов</b><br><a href="docs/screenshots/ru/scan.png"><img src="docs/screenshots/ru/scan.png" alt="Проверка файлов" /></a></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><b>Карантин</b><br><a href="docs/screenshots/ru/quarantine.png"><img src="docs/screenshots/ru/quarantine.png" alt="Карантин" /></a></td>
+    <td align="center" width="50%"><b>Отчёты</b><br><a href="docs/screenshots/ru/reports.png"><img src="docs/screenshots/ru/reports.png" alt="Отчёты" /></a></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><b>Настройки</b><br><a href="docs/screenshots/ru/settings.png"><img src="docs/screenshots/ru/settings.png" alt="Настройки" /></a></td>
+    <td align="center" width="50%"><b>О программе</b><br><a href="docs/screenshots/ru/about.png"><img src="docs/screenshots/ru/about.png" alt="О программе" /></a></td>
+  </tr>
+</table>
 
 <sub>Тестовые данные: имена, пути и находки на скриншотах выдуманы.</sub>
 
