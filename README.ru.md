@@ -22,6 +22,20 @@
 > [!NOTE]
 > **Ранняя разработка, релизов пока нет.** Приложение, командная строка, установщик и портативная версия работают, сборки — на странице [Actions](https://github.com/digital-bombyx/smoky/actions). smoky — сканер по запросу и инструмент для разбора инцидентов, он не заменяет антивирус с защитой в реальном времени ([см. сравнение](#%EF%B8%8F-smoky-и-microsoft-defender)).
 
+## 📸 Скриншоты
+
+| **Обзор** | **Проверка системы** |
+|:---:|:---:|
+| <a href="docs/screenshots/ru/overview.png"><img src="docs/screenshots/ru/overview.png" alt="Обзор" /></a> | <a href="docs/screenshots/ru/triage.png"><img src="docs/screenshots/ru/triage.png" alt="Проверка системы" /></a> |
+| **Проверка файлов** | **Карантин** |
+| <a href="docs/screenshots/ru/scan.png"><img src="docs/screenshots/ru/scan.png" alt="Проверка файлов" /></a> | <a href="docs/screenshots/ru/quarantine.png"><img src="docs/screenshots/ru/quarantine.png" alt="Карантин" /></a> |
+| **Отчёты** | **Настройки** |
+| <a href="docs/screenshots/ru/reports.png"><img src="docs/screenshots/ru/reports.png" alt="Отчёты" /></a> | <a href="docs/screenshots/ru/settings.png"><img src="docs/screenshots/ru/settings.png" alt="Настройки" /></a> |
+| **О программе** |  |
+| <a href="docs/screenshots/ru/about.png"><img src="docs/screenshots/ru/about.png" alt="О программе" /></a> |  |
+
+<sub>Тестовые данные: имена, пути и находки на скриншотах выдуманы.</sub>
+
 ## 🧩 Возможности
 
 ### 🔎 Триаж системы
