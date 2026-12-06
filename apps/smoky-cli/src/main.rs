@@ -38,6 +38,9 @@ enum Command {
         /// Не сравнивать с прошлым запуском и не сохранять baseline.json
         #[arg(long)]
         no_baseline: bool,
+        /// Не проверять память процессов сигнатурами YARA
+        #[arg(long)]
+        no_memory: bool,
     },
     /// Проверить файлы и папки сигнатурами YARA
     Scan {
@@ -132,6 +135,7 @@ fn triage(
     out_dir: Option<PathBuf>,
     rules: Option<PathBuf>,
     no_baseline: bool,
+    no_memory: bool,
 ) -> Result<i32, String> {
     println!(
         "{}",
@@ -151,6 +155,7 @@ fn triage(
         rules,
         out_dir,
         no_baseline,
+        no_memory,
     };
     let res = smoky_app::triage(&opts, &mut |i, n, what| {
         println!("{}", out.paint("36", &format!("[{i}/{n}] {what}...")));
@@ -348,7 +353,8 @@ fn main() -> ExitCode {
             out_dir,
             rules,
             no_baseline,
-        } => match triage(&out, out_dir, rules, no_baseline) {
+            no_memory,
+        } => match triage(&out, out_dir, rules, no_baseline, no_memory) {
             Ok(code) => ExitCode::from(code as u8),
             Err(e) => {
                 eprintln!("{}", out.paint("31", &format!("Ошибка: {e}")));

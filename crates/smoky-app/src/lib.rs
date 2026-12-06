@@ -64,6 +64,8 @@ pub struct TriageOptions {
     /// Каталог результатов; иначе `scans\` в каталоге данных.
     pub out_dir: Option<PathBuf>,
     pub no_baseline: bool,
+    /// Не проверять память процессов сигнатурами.
+    pub no_memory: bool,
 }
 
 /// Итог триажа.
@@ -84,9 +86,19 @@ pub fn triage(
     let system = smoky_collectors::system::system_info();
     let started = Local::now();
 
-    let snapshot = smoky_collectors::collect(&rules, progress);
+    // Сбор идёт своими шагами; память процессов — ещё один шаг в конце
+    let extra = usize::from(!opts.no_memory);
+    let mut last = 0;
+    let snapshot = smoky_collectors::collect(&rules, &mut |step, total, what| {
+        last = total + extra;
+        progress(step, total + extra, what)
+    });
     let files = smoky_collectors::files::WinFiles::new();
     let mut findings = smoky_analysis::analyze(&snapshot, &rules, &files);
+    if !opts.no_memory {
+        progress(last, last, "Scanning process memory with YARA");
+        findings.extend(memory_findings(&snapshot));
+    }
 
     let scans = opts.out_dir.clone().unwrap_or_else(paths::scans_dir);
     std::fs::create_dir_all(&scans)
@@ -109,6 +121,71 @@ pub fn triage(
         report_path,
         snapshot,
     })
+}
+
+/// Чтение памяти через `smoky-collectors`.
+struct ProcMemory;
+
+impl smoky_scanner::memory::MemoryReader for ProcMemory {
+    fn for_each_region(
+        &self,
+        pid: u32,
+        max_region: usize,
+        f: &mut dyn FnMut(u64, &str, &[u8]) -> bool,
+    ) -> std::result::Result<(), String> {
+        smoky_collectors::memory::for_each_exec_region(pid, max_region, f)
+    }
+}
+
+/// Процессы, память которых не читаем: псевдопроцессы ядра и сам smoky.
+const MEMORY_SKIP: [&str; 5] = [
+    "system",
+    "registry",
+    "memcompression",
+    "secure system",
+    "idle",
+];
+
+/// YARA по исполняемой памяти процессов. Без скачанной базы смысла нет —
+/// встроенные правила ловят только EICAR.
+fn memory_findings(snapshot: &SystemSnapshot) -> Vec<Finding> {
+    let db = match load_db(None) {
+        Ok(db) if !db.builtin_only => db,
+        Ok(_) => {
+            return vec![Finding::new(
+                "Memory Scan",
+                Severity::Info,
+                "Process memory not scanned: the signature database isn't downloaded (smoky-cli update-rules)",
+            )]
+        }
+        Err(e) => {
+            return vec![Finding::new(
+                "Memory Scan",
+                Severity::Info,
+                format!("Process memory not scanned: {e}"),
+            )]
+        }
+    };
+    let me = std::process::id();
+    let targets: Vec<smoky_scanner::memory::Target> = snapshot
+        .processes
+        .iter()
+        .filter(|p| p.pid > 4 && p.pid != me)
+        .filter(|p| !MEMORY_SKIP.contains(&p.name.to_lowercase().as_str()))
+        .map(|p| smoky_scanner::memory::Target {
+            pid: p.pid,
+            name: p.name.clone(),
+            exe: p.exe.clone(),
+        })
+        .collect();
+    let summary = smoky_scanner::memory::scan(
+        &db.rules,
+        &targets,
+        &ProcMemory,
+        &smoky_scanner::memory::MemoryOptions::default(),
+        &|_, _, _| {},
+    );
+    smoky_scanner::memory::findings(&summary)
 }
 
 /// Параметры проверки файлов.
