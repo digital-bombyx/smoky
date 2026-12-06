@@ -36,6 +36,12 @@
         },
         {
           "url": "https://www.clamav.net/*"
+        },
+        {
+          "url": "https://claude.ai/*"
+        },
+        {
+          "url": "https://modelcontextprotocol.io/*"
         }
       ]
     }

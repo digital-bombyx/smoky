@@ -1,6 +1,6 @@
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useEffect, useState } from "react";
-import { api, errorText, type ClamInfo, type ShellStatus } from "../api";
+import { api, errorText, type ClamInfo, type McpStatus, type ShellStatus } from "../api";
 import logo from "../assets/logo.png";
 import { useI18n, type Lang } from "../i18n";
 import { useStore } from "../store";
@@ -35,6 +35,8 @@ export function About() {
           <ReputationSettings />
           <div className="k">ClamAV</div>
           <ClamavSettings />
+          <div className="k">{t("about.ai")}</div>
+          <McpSettings />
           {info && (
             <>
               <div className="k">{t("about.dataDir")}</div>
@@ -259,6 +261,66 @@ function ClamavSettings() {
       </div>
       {err && <span className="small" style={{ color: "var(--alert)" }}>{err}</span>}
       <div className="muted small">{t("about.clamHint")}</div>
+    </div>
+  );
+}
+
+/** Подключение smoky к Claude Desktop / Claude Code по MCP. */
+function McpSettings() {
+  const { t } = useI18n();
+  const [st, setSt] = useState<McpStatus | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const refresh = () => api.mcpStatus().then(setSt).catch((e) => setErr(errorText(e)));
+  useEffect(() => {
+    refresh();
+  }, []);
+  if (!st) return <div className="muted small">{err ?? "…"}</div>;
+  const toggle = async (on: boolean) => {
+    try {
+      setErr(null);
+      if (on) await api.mcpConnect();
+      else await api.mcpDisconnect();
+      setNote(on ? t("about.aiRestart") : null);
+      await refresh();
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(st.claude_code_command);
+      setNote(t("about.aiCopied"));
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  };
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      {st.claude_desktop ? (
+        <label className="check">
+          <input type="checkbox" checked={st.connected} onChange={(e) => toggle(e.target.checked)} />
+          {t("about.aiDesktop")}
+        </label>
+      ) : (
+        <div className="small muted">
+          {t("about.aiNoDesktop")}{" "}
+          <a className="link" onClick={() => openUrl("https://claude.ai/download").catch(() => {})}>
+            claude.ai/download
+          </a>
+        </div>
+      )}
+      <div className="row" style={{ gap: 8 }}>
+        <code className="small mono muted" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0, flex: 1 }}>
+          {st.claude_code_command}
+        </code>
+        <button className="btn sm" onClick={copy}>
+          {t("about.aiCopy")}
+        </button>
+      </div>
+      {note && <span className="small" style={{ color: "var(--clean)" }}>{note}</span>}
+      {err && <span className="small" style={{ color: "var(--alert)" }}>{err}</span>}
+      <div className="muted small">{t("about.aiHint")}</div>
     </div>
   );
 }

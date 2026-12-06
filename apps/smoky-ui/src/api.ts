@@ -126,6 +126,9 @@ export const api = {
   settingsSet: (settings: Settings) => invoke<void>("settings_set", { settings }),
   lookupHashes: (hashes: string[]) => invoke<Reputation[]>("lookup_hashes", { hashes }),
   clamavStatus: (path: string) => invoke<ClamInfo | null>("clamav_status", { path }),
+  mcpStatus: () => invoke<McpStatus>("mcp_status"),
+  mcpConnect: () => invoke<void>("mcp_connect"),
+  mcpDisconnect: () => invoke<void>("mcp_disconnect"),
   shellStatus: () => invoke<ShellStatus>("shell_status"),
   shellRegister: (lang: string) => invoke<void>("shell_register", { lang }),
   shellUnregister: () => invoke<void>("shell_unregister"),
@@ -142,6 +145,12 @@ export interface Settings {
   reputation: { malwarebazaar: string; virustotal: string };
   auto_lookup: boolean;
   clamav: { enabled: boolean; path: string };
+}
+
+export interface McpStatus {
+  claude_desktop: boolean;
+  connected: boolean;
+  claude_code_command: string;
 }
 
 export interface ClamInfo {

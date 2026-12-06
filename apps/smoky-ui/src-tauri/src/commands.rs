@@ -385,6 +385,65 @@ pub async fn clamav_status(path: String) -> Res<Option<smoky_scanner::clamav::Cl
     blocking(move || Ok(smoky_scanner::clamav::detect(Some(&path)))).await
 }
 
+/// Флаг запуска MCP-сервера: `smoky.exe --mcp`.
+pub const MCP_FLAG: &str = "--mcp";
+
+#[derive(Serialize)]
+pub struct McpStatus {
+    /// Claude Desktop установлен (есть папка его настроек).
+    claude_desktop: bool,
+    /// smoky прописан в конфиге и указывает на этот exe.
+    connected: bool,
+    /// Команда для Claude Code.
+    claude_code_command: String,
+}
+
+fn this_exe() -> Res<PathBuf> {
+    std::env::current_exe().map_err(|e| e.to_string())
+}
+
+fn desktop_configs() -> Vec<PathBuf> {
+    smoky_app::mcp::claude_desktop::config_dirs()
+        .into_iter()
+        .map(|d| d.join("claude_desktop_config.json"))
+        .collect()
+}
+
+#[tauri::command]
+pub fn mcp_status() -> Res<McpStatus> {
+    let exe = this_exe()?;
+    let configs = desktop_configs();
+    Ok(McpStatus {
+        claude_desktop: !configs.is_empty(),
+        connected: configs
+            .iter()
+            .any(|c| smoky_app::mcp::claude_desktop::is_registered(c, &exe)),
+        claude_code_command: format!("claude mcp add smoky -- \"{}\" {MCP_FLAG}", exe.display()),
+    })
+}
+
+/// Прописать smoky в Claude Desktop. Подхватится после перезапуска Claude.
+#[tauri::command]
+pub fn mcp_connect() -> Res<()> {
+    let exe = this_exe()?;
+    let configs = desktop_configs();
+    if configs.is_empty() {
+        return Err("Claude Desktop не найден: установите его с claude.ai/download".into());
+    }
+    for c in configs {
+        smoky_app::mcp::claude_desktop::register(&c, &exe, &[MCP_FLAG])?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn mcp_disconnect() -> Res<()> {
+    for c in desktop_configs() {
+        smoky_app::mcp::claude_desktop::unregister(&c)?;
+    }
+    Ok(())
+}
+
 /// Пути, с которыми smoky запустили (`--scan` из проводника).
 pub struct Startup(pub Mutex<Vec<String>>);
 
