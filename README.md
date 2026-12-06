@@ -24,15 +24,23 @@ It doesn't sit in the background: run it when you want to check the system or a 
 
 ## 📸 Screenshots
 
-| **Overview** | **System check** |
-|:---:|:---:|
-| <a href="docs/screenshots/en/overview.png"><img src="docs/screenshots/en/overview.png" alt="Overview" /></a> | <a href="docs/screenshots/en/triage.png"><img src="docs/screenshots/en/triage.png" alt="System check" /></a> |
-| **File scan** | **Quarantine** |
-| <a href="docs/screenshots/en/scan.png"><img src="docs/screenshots/en/scan.png" alt="File scan" /></a> | <a href="docs/screenshots/en/quarantine.png"><img src="docs/screenshots/en/quarantine.png" alt="Quarantine" /></a> |
-| **Reports** | **Settings** |
-| <a href="docs/screenshots/en/reports.png"><img src="docs/screenshots/en/reports.png" alt="Reports" /></a> | <a href="docs/screenshots/en/settings.png"><img src="docs/screenshots/en/settings.png" alt="Settings" /></a> |
-| **About** |  |
-| <a href="docs/screenshots/en/about.png"><img src="docs/screenshots/en/about.png" alt="About" /></a> |  |
+<table>
+  <tr>
+    <td align="center" colspan="2"><b>Overview</b><br><a href="docs/screenshots/en/overview.png"><img src="docs/screenshots/en/overview.png" alt="Overview" /></a></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><b>System check</b><br><a href="docs/screenshots/en/triage.png"><img src="docs/screenshots/en/triage.png" alt="System check" /></a></td>
+    <td align="center" width="50%"><b>File scan</b><br><a href="docs/screenshots/en/scan.png"><img src="docs/screenshots/en/scan.png" alt="File scan" /></a></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><b>Quarantine</b><br><a href="docs/screenshots/en/quarantine.png"><img src="docs/screenshots/en/quarantine.png" alt="Quarantine" /></a></td>
+    <td align="center" width="50%"><b>Reports</b><br><a href="docs/screenshots/en/reports.png"><img src="docs/screenshots/en/reports.png" alt="Reports" /></a></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><b>Settings</b><br><a href="docs/screenshots/en/settings.png"><img src="docs/screenshots/en/settings.png" alt="Settings" /></a></td>
+    <td align="center" width="50%"><b>About</b><br><a href="docs/screenshots/en/about.png"><img src="docs/screenshots/en/about.png" alt="About" /></a></td>
+  </tr>
+</table>
 
 <sub>Test data: names, paths and detections on the screenshots are made up.</sub>
 
