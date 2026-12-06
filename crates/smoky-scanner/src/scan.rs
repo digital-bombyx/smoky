@@ -104,7 +104,7 @@ pub fn severity(max_score: i64, signature: Option<&SignatureInfo>) -> Severity {
     }
 }
 
-fn meta_rule(rule: &yara_x::Rule<'_, '_>) -> RuleMatch {
+pub(crate) fn meta_rule(rule: &yara_x::Rule<'_, '_>) -> RuleMatch {
     let mut m = RuleMatch {
         rule: rule.identifier().to_string(),
         namespace: rule.namespace().to_string(),

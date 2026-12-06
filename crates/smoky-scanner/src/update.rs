@@ -32,7 +32,7 @@ pub enum UpdateError {
 /// Корневые сертификаты берём из системы (на Windows — хранилище
 /// сертификатов через SChannel): так загрузка работает и за корпоративным
 /// прокси с собственным сертификатом.
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     let provider = if cfg!(windows) {
         TlsProvider::NativeTls

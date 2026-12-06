@@ -46,6 +46,8 @@ export interface DbInfo {
   rule_count: number;
   skipped_rules: number;
   dir: string;
+  age_days: number | null;
+  stale: boolean;
 }
 
 export interface RunResult {
@@ -118,6 +120,9 @@ export const api = {
     invoke<ScanResult>("scan_paths", { paths, quarantine }),
   cancelScan: () => invoke<void>("cancel_scan"),
   takeStartupPaths: () => invoke<string[]>("take_startup_paths"),
+  settingsGet: () => invoke<Settings>("settings_get"),
+  settingsSet: (settings: Settings) => invoke<void>("settings_set", { settings }),
+  lookupHashes: (hashes: string[]) => invoke<Reputation[]>("lookup_hashes", { hashes }),
   shellStatus: () => invoke<ShellStatus>("shell_status"),
   shellRegister: (lang: string) => invoke<void>("shell_register", { lang }),
   shellUnregister: () => invoke<void>("shell_unregister"),
@@ -129,6 +134,36 @@ export const api = {
   reportsList: () => invoke<ReportEntry[]>("reports_list"),
   reportLoad: (id: string) => invoke<Report>("report_load", { id }),
 };
+
+export interface Settings {
+  reputation: { malwarebazaar: string; virustotal: string };
+  auto_lookup: boolean;
+}
+
+export type Verdict =
+  | { status: "known"; label: string; detections?: string; first_seen?: string; link: string }
+  | { status: "clean"; link: string }
+  | { status: "not_found" }
+  | { status: "error"; message: string };
+
+export interface Reputation {
+  sha256: string;
+  malwarebazaar?: Verdict;
+  virustotal?: Verdict;
+}
+
+/** Найденные файлы из отчёта проверки. */
+export function detectionsOf(r: RunResult | null): Detection[] {
+  return r
+    ? r.report.findings
+        .filter((f) => f.category === "File Scan" && f.data && (f.data as Detection).path)
+        .map((f) => f.data as Detection)
+    : [];
+}
+
+export function hasKeys(s: Settings | null): boolean {
+  return !!s && (s.reputation.malwarebazaar.trim() !== "" || s.reputation.virustotal.trim() !== "");
+}
 
 export interface ShellStatus {
   registered: boolean;

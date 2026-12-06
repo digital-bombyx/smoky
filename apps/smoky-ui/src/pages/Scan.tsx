@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
+  ExternalLink,
   File,
   FilePlus,
   FolderOpen,
   FolderPlus,
+  Globe,
   Loader2,
   Play,
   ShieldCheck,
@@ -15,8 +17,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { api, errorText, formatBytes, type Detection } from "../api";
-import { FindingList, Progress, SevPill } from "../components";
+import { api, detectionsOf, errorText, formatBytes, hasKeys, type Detection, type Verdict } from "../api";
+import { DbStaleBanner, FindingList, Progress, SevPill } from "../components";
 import { filesWord, useI18n } from "../i18n";
 import { useStore } from "../store";
 import { DbCard } from "./Overview";
@@ -63,6 +65,7 @@ function DetectionItem({ d }: { d: Detection }) {
         </div>
       </div>
       <div className="body">
+        <ReputationLine sha256={d.sha256} />
         {d.matches.map((m) => (
           <div key={`${m.namespace}:${m.rule}`} className="small" style={{ marginBottom: 4 }}>
             <span className="pill tag">{m.score}</span> <b>{m.rule}</b>
@@ -101,11 +104,7 @@ export function Scan() {
   };
 
   const r = scan.result;
-  const detections: Detection[] = r
-    ? r.report.findings
-        .filter((f) => f.category === "File Scan" && f.data && (f.data as Detection).path)
-        .map((f) => f.data as Detection)
-    : [];
+  const detections: Detection[] = detectionsOf(r);
   const other = r ? r.report.findings.filter((f) => !(f.category === "File Scan" && f.data && (f.data as Detection).path)) : [];
   const p = scan.progress;
 
@@ -115,6 +114,7 @@ export function Scan() {
         <h1>{t("scan.title")}</h1>
         <p>{t("scan.subtitle")}</p>
       </div>
+      <DbStaleBanner />
       <div className="stack">
         <div className="card stack">
           <div className="row">
@@ -199,6 +199,7 @@ export function Scan() {
                 {r.cancelled && <div style={{ color: "var(--warn)" }}>{t("scan.cancelled")}</div>}
               </div>
             </div>
+            {detections.length > 0 && <LookupBar hashes={detections.map((d) => d.sha256)} />}
             {detections.map((d) => (
               <DetectionItem key={d.path} d={d} />
             ))}
@@ -209,5 +210,79 @@ export function Scan() {
         {!r && !scan.running && <DbCard />}
       </div>
     </>
+  );
+}
+
+/** Ответы MalwareBazaar и VirusTotal для одного хэша. */
+function ReputationLine({ sha256 }: { sha256: string }) {
+  const { t } = useI18n();
+  const { reputation } = useStore();
+  const r = reputation[sha256];
+  if (!r) return null;
+  const rows: [string, Verdict | undefined][] = [
+    ["MalwareBazaar", r.malwarebazaar],
+    ["VirusTotal", r.virustotal],
+  ];
+  return (
+    <div className="stack" style={{ gap: 4, marginBottom: 8 }}>
+      {rows
+        .filter(([, v]) => v)
+        .map(([name, v]) => {
+          const verdict = v!;
+          let color = "var(--muted)";
+          let text: string;
+          let link: string | null = null;
+          switch (verdict.status) {
+            case "known":
+              color = "var(--alert)";
+              text = [verdict.label, verdict.detections, verdict.first_seen && `${t("rep.firstSeen")} ${verdict.first_seen}`]
+                .filter(Boolean)
+                .join(" · ");
+              link = verdict.link;
+              break;
+            case "clean":
+              color = "var(--clean)";
+              text = t("rep.clean");
+              link = verdict.link;
+              break;
+            case "not_found":
+              text = t("rep.notFound");
+              break;
+            case "error":
+              color = "var(--warn)";
+              text = verdict.message;
+              break;
+          }
+          return (
+            <div key={name} className="small row" style={{ gap: 6 }}>
+              <span className="muted">{name}:</span>
+              <span style={{ color }}>{text}</span>
+              {link && (
+                <a className="link" onClick={() => openUrl(link!).catch(() => {})}>
+                  <ExternalLink size={12} />
+                </a>
+              )}
+            </div>
+          );
+        })}
+    </div>
+  );
+}
+
+/** Проверка хэшей найденного онлайн (или подсказка, где взять ключ). */
+function LookupBar({ hashes }: { hashes: string[] }) {
+  const { t } = useI18n();
+  const { settings, reputation, lookup, lookupBusy, lookupError } = useStore();
+  const done = hashes.every((h) => reputation[h]);
+  if (!hasKeys(settings)) return <div className="muted small">{t("rep.noKeys")}</div>;
+  return (
+    <div className="row" style={{ gap: 10 }}>
+      <button className="btn sm" onClick={() => lookup(hashes)} disabled={lookupBusy}>
+        {lookupBusy ? <Loader2 size={14} className="spin" /> : <Globe size={14} />}
+        {done ? t("rep.again") : t("rep.check")}
+      </button>
+      <span className="muted small">{t("rep.privacy")}</span>
+      {lookupError && <span className="small" style={{ color: "var(--alert)" }}>{lookupError}</span>}
+    </div>
   );
 }

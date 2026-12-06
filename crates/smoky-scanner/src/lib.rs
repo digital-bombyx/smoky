@@ -4,7 +4,9 @@
 //! Сканер не зависит от Windows: подпись файла приходит снаружи через
 //! [`smoky_analysis::FileInspector`], поэтому тесты идут на любой ОС.
 
+pub mod memory;
 pub mod quarantine;
+pub mod reputation;
 pub mod scan;
 pub mod signatures;
 pub mod store;

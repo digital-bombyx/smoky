@@ -1,0 +1,74 @@
+//! Настройки smoky: `settings.json` в каталоге данных.
+//!
+//! Ключи сервисов репутации лежат здесь открытым текстом — это ключи
+//! бесплатных API, а файл находится в профиле пользователя.
+
+use serde::{Deserialize, Serialize};
+use smoky_scanner::reputation::Keys;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Settings {
+    /// Ключи MalwareBazaar и VirusTotal.
+    #[serde(default)]
+    pub reputation: Keys,
+    /// Проверять хэши найденного сразу после проверки файлов.
+    #[serde(default)]
+    pub auto_lookup: bool,
+}
+
+pub fn file() -> PathBuf {
+    crate::paths::data_dir().join("settings.json")
+}
+
+impl Settings {
+    /// Прочитать настройки; нет файла или он битый — по умолчанию.
+    pub fn load_from(path: &Path) -> Self {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn load() -> Self {
+        Self::load_from(&file())
+    }
+
+    pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let text = serde_json::to_string_pretty(self).expect("serializable");
+        std::fs::write(path, text)
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        self.save_to(&file())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrip_and_defaults() {
+        let d = std::env::temp_dir().join(format!("smoky-settings-{}", std::process::id()));
+        let p = d.join("settings.json");
+        assert!(!Settings::load_from(&p).auto_lookup);
+        let s = Settings {
+            reputation: Keys {
+                malwarebazaar: "mb".into(),
+                virustotal: String::new(),
+            },
+            auto_lookup: true,
+        };
+        s.save_to(&p).unwrap();
+        let back = Settings::load_from(&p);
+        assert!(back.auto_lookup);
+        assert_eq!(back.reputation.malwarebazaar, "mb");
+        std::fs::write(&p, "{ broken").unwrap();
+        assert!(!Settings::load_from(&p).auto_lookup);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

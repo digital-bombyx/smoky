@@ -454,13 +454,22 @@ code,
   height: 15px;
 }
 
-select {
+select,
+.input {
   font: inherit;
   color: var(--text);
   background: var(--panel-hover);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 7px 10px;
+}
+.input {
+  width: 340px;
+  user-select: text;
+}
+.input:focus {
+  outline: none;
+  border-color: rgba(255, 45, 85, 0.6);
 }
 
 /* ---------- находки ---------- */

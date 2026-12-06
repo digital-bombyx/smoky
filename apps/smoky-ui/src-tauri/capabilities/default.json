@@ -24,6 +24,15 @@
         },
         {
           "url": "https://v2.tauri.app/*"
+        },
+        {
+          "url": "https://auth.abuse.ch/*"
+        },
+        {
+          "url": "https://bazaar.abuse.ch/*"
+        },
+        {
+          "url": "https://www.virustotal.com/*"
         }
       ]
     }
