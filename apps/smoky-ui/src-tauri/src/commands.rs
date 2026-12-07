@@ -141,8 +141,14 @@ pub async fn update_rules(
         smoky_scanner::update::update(&dir, &package, &mut |m| {
             let _ = app.emit("update-log", m);
         })
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        // Индикаторы abuse.ch — заодно; их сбой не портит обновление базы
+        if let Err(e) = smoky_app::update_ioc(&mut |m| {
+            let _ = app.emit("update-log", m);
+        }) {
+            let _ = app.emit("update-log", format!("IOC: {e}"));
+        }
+        Ok(())
     })
     .await?;
     let state_db = {

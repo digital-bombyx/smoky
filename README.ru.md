@@ -65,6 +65,7 @@
 - WMI-подписки на события и задания BITS с загрузкой не с апдейт-серверов.
 - Расширения браузеров во всех профилях Chrome, Edge, Brave, Vivaldi, Яндекс Браузера и Firefox. Распакованное или поставленное мимо магазина с опасными правами (cookies, скрипты или перехват запросов на всех сайтах; debugger, proxy, native messaging) — WARN, как и неподписанное дополнение Firefox и политика, принудительно ставящая расширение со стороннего адреса. Расширения из магазина только перечисляются.
 - DGA-домены и редкие TLD в DNS-кэше, именованные каналы известных C2-фреймворков, свежие запуски LOLBin по Prefetch.
+- Офлайн-индикаторы [abuse.ch](https://abuse.ch): адреса и домены серверов управления ботнетами из [ThreatFox](https://threatfox.abuse.ch) (уверенность ≥ 75) и [Feodo Tracker](https://feodotracker.abuse.ch). Соединение с адресом и портом из списка — ALERT, с тем же адресом на другой порт — WARN, домен из списка (или его поддомен) в DNS-кэше — WARN. Списки скачивает `update-ioc` (и заодно `update-rules`) в `ioc\` в папке данных, во время проверки ничего не отправляется. Для ThreatFox нужен бесплатный Auth-Key abuse.ch — тот же, что для MalwareBazaar; без него скачивается только Feodo Tracker. Фид, который не скачался, сохраняет прежние записи; общие площадки (GitHub, Discord, Telegram, облачные хранилища) индикаторами не считаются.
 
 ### 🛡️ Защита системы
 
@@ -259,6 +260,7 @@ GitHub Actions при каждом пуше собирает два артефа
 ```powershell
 .\smoky-cli.exe triage                         # проверить систему
 .\smoky-cli.exe update-rules                   # скачать базу YARA Forge (core)
+.\smoky-cli.exe update-ioc                     # скачать списки серверов управления abuse.ch (ThreatFox, Feodo Tracker)
 .\smoky-cli.exe update-clamav                  # скачать или обновить базу ClamAV
 .\smoky-cli.exe scan C:\Users\me\Downloads      # проверить папку
 .\smoky-cli.exe scan D:\file.exe --quarantine  # и изолировать найденное
@@ -327,6 +329,7 @@ pwsh -File .\scripts\build-portable.ps1
 - **[YARA Forge](https://github.com/YARAHQ/yara-forge)** (YARAHQ) — отобранные пакеты правил YARA; скачиваются командой `update-rules` и не входят в репозиторий, у каждого правила своя лицензия автора.
 - **[ClamAV](https://www.clamav.net)** (Cisco Talos, GPL-2.0) — второй движок по желанию. Установщик и портативная сборка кладут рядом со smoky его неизменённые `clamd` и `freshclam`; smoky запускает их отдельными программами и не линкует libclamav (см. `NOTICE`).
 - **[MalwareBazaar](https://bazaar.abuse.ch)** (abuse.ch) и **[VirusTotal](https://www.virustotal.com)** — репутация хэшей по ключам пользователя.
+- **[ThreatFox](https://threatfox.abuse.ch)** и **[Feodo Tracker](https://feodotracker.abuse.ch)** (abuse.ch) — индикаторы серверов управления ботнетами, скачиваются командой `update-ioc`.
 - **[Wazuh](https://wazuh.com)** — идея контроля целостности файлов между запусками.
 - **[goblin](https://github.com/m4b/goblin)** (MIT) — разбор PE для статических эвристик сканера.
 - Идеи эвристик для PE, архивов и автозапуска взяты из разбора других открытых антивирусов, код не копировался: wenle-edr (сочетания импортов, бюджеты для архивов, подпись не оправдывает детекты с названием семейства), [C.U.R.E](https://github.com/MadB0i/C.U.R.E) (без скидки за подпись при атакующей командной строке), [aegis-antivirus](https://github.com/rounak1434/aegis-antivirus) и [HispanShield](https://github.com/murdok1982/HispanShield-antivirus-for-Windows) (двойные расширения), Heretic Antivirus (секции упаковщиков, автозапуск на несуществующий файл), [Amaru](https://github.com/CripterHack/Amaru) (статические проверки PE).

@@ -201,7 +201,7 @@ const en = {
   "settings.shellHint": "On Windows 11 it is under \"Show more options\".",
 
   "settings.repHint": "Keys are free. Only SHA-256 of found files is sent. Keys are encrypted with your Windows account (DPAPI): in portable mode on another computer they need to be entered again.",
-  "settings.repMb": "MalwareBazaar Auth-Key",
+  "settings.repMb": "abuse.ch Auth-Key (MalwareBazaar, ThreatFox)",
   "settings.repVt": "VirusTotal API key",
   "settings.repGetKey": "Get a key",
   "settings.keySet": "Key set: ••••{last4}",
@@ -490,7 +490,7 @@ const ru: Record<Key, string> = {
   "settings.shellHint": "В Windows 11 он в «Показать дополнительные параметры».",
 
   "settings.repHint": "Ключи бесплатные. Отправляется только SHA-256 найденного. Ключи шифруются вашей учётной записью Windows (DPAPI): в портативном режиме на другом компьютере их придётся ввести заново.",
-  "settings.repMb": "Auth-Key MalwareBazaar",
+  "settings.repMb": "Auth-Key abuse.ch (MalwareBazaar, ThreatFox)",
   "settings.repVt": "Ключ API VirusTotal",
   "settings.repGetKey": "Получить ключ",
   "settings.keySet": "Ключ задан: ••••{last4}",
@@ -739,6 +739,17 @@ const categories: Record<string, { ru: string; what: [string, string]; todo?: [s
     ru: "Изменения с прошлой проверки",
     what: ["What changed in the system since last time: new services, autostart, tasks.", "Что изменилось в системе с прошлого раза: новые службы, автозапуск, задания."],
     todo: ["Look through what is new: did you install all of it yourself?", "Просмотрите новое: всё ли это вы устанавливали сами?"],
+  },
+  "Threat Intel": {
+    ru: "Индикаторы угроз",
+    what: [
+      "A connection or DNS request matches a botnet command-and-control server from abuse.ch threat feeds.",
+      "Соединение или DNS-запрос совпадает с сервером управления ботнетом из фидов abuse.ch.",
+    ],
+    todo: [
+      "Find the process with the connection, scan its file and check the hash online; if confirmed, disconnect from the network, end the process and remove the file.",
+      "Найдите процесс с этим соединением, проверьте его файл и хэш онлайн; если подтвердится, отключите компьютер от сети, завершите процесс и удалите файл.",
+    ],
   },
   "Memory Scan": {
     ru: "Память процессов",

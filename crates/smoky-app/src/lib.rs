@@ -153,6 +153,10 @@ pub fn triage(
     std::fs::create_dir_all(&state)
         .map_err(|e| AppError::Io(format!("{}: {e}", state.display())))?;
     findings.extend(trust_findings(&rules_path));
+    findings.extend(smoky_analysis::ioc::check(
+        &snapshot,
+        &smoky_scanner::ioc::load(&paths::ioc_dir()),
+    ));
     if opts.cancelled() {
         return Err(AppError::Cancelled);
     }
@@ -370,6 +374,17 @@ pub fn update_clamav(
         return Err("@no_bundled_clamav".into());
     }
     smoky_scanner::clamd::update(&p, &s.network.proxy, cancel, log)
+}
+
+/// Скачать индикаторы abuse.ch. Ключ — тот же, что для MalwareBazaar
+/// (общий Auth-Key abuse.ch); без него обновится только Feodo Tracker.
+pub fn update_ioc(
+    log: &mut dyn FnMut(&str),
+) -> std::result::Result<smoky_core::ioc::IocSet, String> {
+    let s = settings::Settings::load();
+    let key = s.reputation.malwarebazaar.trim();
+    smoky_scanner::ioc::update(&paths::ioc_dir(), (!key.is_empty()).then_some(key), log)
+        .map_err(|e| e.to_string())
 }
 
 /// Сколько файлов ClamAV проверяет одновременно.

@@ -65,6 +65,7 @@ It doesn't sit in the background: run it when you want to check the system or a 
 - WMI event subscriptions and BITS jobs downloading from anything but update servers.
 - Browser extensions in every profile of Chrome, Edge, Brave, Vivaldi, Yandex Browser and Firefox. Loaded unpacked or installed outside the store with dangerous permissions (cookies, scripts or request interception on all sites; debugger, proxy, native messaging) is WARN, an unsigned Firefox add-on too, and so is a policy that force-installs an extension from a non-store address. Store extensions are only listed.
 - DGA domains and rare TLDs in the DNS cache, named pipes of known C2 frameworks, recent LOLBin runs from Prefetch.
+- Offline threat intel from [abuse.ch](https://abuse.ch): botnet C2 addresses and domains from [ThreatFox](https://threatfox.abuse.ch) (confidence ≥ 75) and [Feodo Tracker](https://feodotracker.abuse.ch). A connection to a listed C2 address and port is ALERT, to the same address on another port WARN, a listed domain (or its subdomain) in the DNS cache WARN. Lists are downloaded by `update-ioc` (and together with `update-rules`) into `ioc\` in the data folder, nothing is sent during the check. ThreatFox needs the free abuse.ch Auth-Key, the same one as for MalwareBazaar; without it only Feodo Tracker is downloaded. A feed that fails keeps its previous entries; shared platforms (GitHub, Discord, Telegram, cloud storage) are never treated as indicators.
 
 ### 🛡️ System protection
 
@@ -259,6 +260,7 @@ Both include ClamAV in `clamav\`; its database is downloaded on request (see abo
 ```powershell
 .\smoky-cli.exe triage                         # check the system
 .\smoky-cli.exe update-rules                   # download the YARA Forge database (core)
+.\smoky-cli.exe update-ioc                     # download abuse.ch C2 lists (ThreatFox, Feodo Tracker)
 .\smoky-cli.exe update-clamav                  # download or update the ClamAV database
 .\smoky-cli.exe scan C:\Users\me\Downloads      # scan a folder
 .\smoky-cli.exe scan D:\file.exe --quarantine  # and isolate what's found
@@ -327,6 +329,7 @@ Detection rules live in [`rules/default.toml`](rules/default.toml) and are built
 - **[YARA Forge](https://github.com/YARAHQ/yara-forge)** (YARAHQ) — curated YARA rule packages; they are downloaded by `update-rules` and are not part of the repository, every rule keeps its author's license.
 - **[ClamAV](https://www.clamav.net)** (Cisco Talos, GPL-2.0) — the optional second engine. The installer and the portable build ship its unmodified `clamd` and `freshclam` next to smoky; smoky runs them as separate programs and doesn't link libclamav (see `NOTICE`).
 - **[MalwareBazaar](https://bazaar.abuse.ch)** (abuse.ch) and **[VirusTotal](https://www.virustotal.com)** — hash reputation with the user's own keys.
+- **[ThreatFox](https://threatfox.abuse.ch)** and **[Feodo Tracker](https://feodotracker.abuse.ch)** (abuse.ch) — botnet C2 indicators, downloaded by `update-ioc`.
 - **[Wazuh](https://wazuh.com)** — the idea of file integrity monitoring between runs.
 - **[goblin](https://github.com/m4b/goblin)** (MIT) — PE parsing for the static file heuristics.
 - Ideas for the PE, archive and autorun heuristics came from reviewing other open-source antiviruses; no code was copied: wenle-edr (combinations of imports, archive budgets, signatures not excusing named detections), [C.U.R.E](https://github.com/MadB0i/C.U.R.E) (no signature discount for attack-style command lines), [aegis-antivirus](https://github.com/rounak1434/aegis-antivirus) and [HispanShield](https://github.com/murdok1982/HispanShield-antivirus-for-Windows) (double extensions), Heretic Antivirus (packer sections, autoruns pointing to missing files), [Amaru](https://github.com/CripterHack/Amaru) (static PE checks).

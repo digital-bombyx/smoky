@@ -9,6 +9,7 @@ pub mod browser;
 pub mod checks;
 pub mod defense;
 pub mod fim;
+pub mod ioc;
 pub mod process;
 pub mod winpath;
 

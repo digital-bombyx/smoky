@@ -1,0 +1,279 @@
+//! Сверка соединений и DNS-кэша с офлайн-индикаторами abuse.ch
+//! (ThreatFox, Feodo Tracker). Набор скачивается командой обновления;
+//! здесь — только поиск по нему, без сети.
+
+use serde::Serialize;
+use smoky_core::ioc::{IocInfo, IocSet};
+use smoky_core::snapshot::{SystemSnapshot, TcpState};
+use smoky_core::{Finding, Severity};
+use std::collections::BTreeMap;
+
+pub const CAT: &str = "Threat Intel";
+
+/// Набор старше этого срока — предупреждение INFO: адреса серверов
+/// управления живут дни и недели.
+pub const STALE_DAYS: i64 = 14;
+
+#[derive(Serialize)]
+struct ConnHit<'a> {
+    pid: u32,
+    process: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exe: Option<&'a str>,
+    remote: String,
+    source: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    malware: &'a str,
+    confidence: u8,
+}
+
+#[derive(Serialize)]
+struct DnsHit<'a> {
+    name: &'a str,
+    indicator: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    resolved: &'a str,
+    source: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    malware: &'a str,
+    confidence: u8,
+}
+
+fn families<'a>(infos: impl Iterator<Item = &'a IocInfo>) -> String {
+    let mut names: Vec<&str> = infos
+        .map(|i| i.malware.as_str())
+        .filter(|m| !m.is_empty())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    if names.is_empty() {
+        "unknown family".into()
+    } else {
+        names.join(", ")
+    }
+}
+
+/// Находки по индикаторам.
+///
+/// * соединение с адресом сервера управления на его порт (или фид порт
+///   не указал) — ALERT; на другой порт — WARN: тот же адрес может
+///   обслуживать и обычный сайт;
+/// * имя из DNS-кэша (или его родительский домен) в списке — WARN: кэш
+///   говорит о запросе, но не о том, какой программой;
+/// * набор не скачан или устарел — INFO.
+pub fn check(snapshot: &SystemSnapshot, iocs: &IocSet) -> Vec<Finding> {
+    let mut out = Vec::new();
+    if iocs.is_empty() {
+        out.push(Finding::new(
+            CAT,
+            Severity::Info,
+            "Connections and DNS were not checked against abuse.ch threat feeds: the feeds aren't downloaded (smoky-cli update-ioc)",
+        ));
+        return out;
+    }
+    if let Some(updated) = iocs.updated {
+        let age = (chrono::Local::now() - updated).num_days();
+        if age > STALE_DAYS {
+            out.push(Finding::new(
+                CAT,
+                Severity::Info,
+                format!(
+                    "abuse.ch threat feeds are {age} days old: update them (smoky-cli update-ioc)"
+                ),
+            ));
+        }
+    }
+
+    let procs: BTreeMap<u32, _> = snapshot.processes.iter().map(|p| (p.pid, p)).collect();
+    let mut strong = Vec::new();
+    let mut weak = Vec::new();
+    for c in &snapshot.connections {
+        if c.state == TcpState::Listen {
+            continue;
+        }
+        let Some(info) = iocs.ip(&c.remote_addr) else {
+            continue;
+        };
+        let p = procs.get(&c.pid);
+        let hit = (
+            ConnHit {
+                pid: c.pid,
+                process: p.map(|p| p.name.as_str()).unwrap_or(""),
+                exe: p.and_then(|p| p.exe.as_deref()),
+                remote: format!("{}:{}", c.remote_addr, c.remote_port),
+                source: &info.source,
+                malware: &info.malware,
+                confidence: info.confidence,
+            },
+            info,
+        );
+        if info.port.is_none_or(|port| port == c.remote_port) {
+            strong.push(hit);
+        } else {
+            weak.push(hit);
+        }
+    }
+    for (hits, sev, what) in [
+        (
+            strong,
+            Severity::Alert,
+            "Connection to a known botnet C2 server",
+        ),
+        (
+            weak,
+            Severity::Warn,
+            "Connection to an address listed as a botnet C2 server (different port)",
+        ),
+    ] {
+        if hits.is_empty() {
+            continue;
+        }
+        let fam = families(hits.iter().map(|h| h.1));
+        let data: Vec<&ConnHit> = hits.iter().map(|h| &h.0).collect();
+        out.push(
+            Finding::new(
+                CAT,
+                sev,
+                format!("{what}: {fam} ({} connections)", data.len()),
+            )
+            .with_mitre(vec!["T1071".into()])
+            .with_data(&data),
+        );
+    }
+
+    let mut seen = BTreeMap::new();
+    for e in &snapshot.dns {
+        for name in [&e.entry, &e.name] {
+            if name.is_empty() {
+                continue;
+            }
+            if let Some((ind, info)) = iocs.domain(name) {
+                seen.entry(name.trim_end_matches('.').to_ascii_lowercase())
+                    .or_insert((
+                        DnsHit {
+                            name,
+                            indicator: ind,
+                            resolved: &e.data,
+                            source: &info.source,
+                            malware: &info.malware,
+                            confidence: info.confidence,
+                        },
+                        info,
+                    ));
+            }
+        }
+    }
+    if !seen.is_empty() {
+        let fam = families(seen.values().map(|h| h.1));
+        let data: Vec<&DnsHit> = seen.values().map(|h| &h.0).collect();
+        out.push(
+            Finding::new(
+                CAT,
+                Severity::Warn,
+                format!(
+                    "DNS cache contains known botnet C2 domains: {fam} ({} entries)",
+                    data.len()
+                ),
+            )
+            .with_mitre(vec!["T1071.004".into()])
+            .with_data(&data),
+        );
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smoky_core::snapshot::{Connection, DnsEntry, ProcessInfo};
+
+    fn set() -> IocSet {
+        let mut s = IocSet {
+            updated: Some(chrono::Local::now()),
+            ..Default::default()
+        };
+        s.ips.insert(
+            "45.155.205.10".into(),
+            IocInfo {
+                source: "ThreatFox".into(),
+                malware: "Cobalt Strike".into(),
+                confidence: 100,
+                port: Some(443),
+                ..Default::default()
+            },
+        );
+        s.domains.insert(
+            "evil-example.net".into(),
+            IocInfo {
+                source: "ThreatFox".into(),
+                malware: "AsyncRAT".into(),
+                confidence: 75,
+                ..Default::default()
+            },
+        );
+        s
+    }
+
+    fn conn(addr: &str, port: u16, state: TcpState) -> Connection {
+        Connection {
+            pid: 42,
+            local_addr: "10.0.0.2".into(),
+            local_port: 50000,
+            remote_addr: addr.into(),
+            remote_port: port,
+            state,
+        }
+    }
+
+    #[test]
+    fn connections_and_dns() {
+        let mut snap = SystemSnapshot::default();
+        snap.processes.push(ProcessInfo {
+            pid: 42,
+            name: "rundll32.exe".into(),
+            ..Default::default()
+        });
+        snap.connections = vec![
+            conn("45.155.205.10", 443, TcpState::Established),
+            conn("::ffff:45.155.205.10", 8080, TcpState::Established),
+            conn("45.155.205.10", 443, TcpState::Listen),
+            conn("8.8.8.8", 443, TcpState::Established),
+        ];
+        snap.dns = vec![
+            DnsEntry {
+                entry: "c2.Evil-Example.net.".into(),
+                name: "c2.evil-example.net".into(),
+                data: "45.155.205.11".into(),
+                ttl: 60,
+            },
+            DnsEntry {
+                entry: "example.net".into(),
+                name: "example.net".into(),
+                data: "1.1.1.1".into(),
+                ttl: 60,
+            },
+        ];
+        let f = check(&snap, &set());
+        assert_eq!(f.len(), 3, "{f:#?}");
+        assert_eq!(f[0].severity, Severity::Alert);
+        assert!(f[0].message.contains("Cobalt Strike (1 connections)"));
+        assert_eq!(f[0].data[0]["process"], "rundll32.exe");
+        assert_eq!(f[1].severity, Severity::Warn);
+        assert_eq!(f[2].severity, Severity::Warn);
+        assert!(f[2].message.contains("AsyncRAT (1 entries)"));
+        assert_eq!(f[2].data[0]["indicator"], "evil-example.net");
+    }
+
+    #[test]
+    fn empty_and_stale() {
+        let snap = SystemSnapshot::default();
+        let f = check(&snap, &IocSet::default());
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].severity, Severity::Info);
+        let mut s = set();
+        s.updated = Some(chrono::Local::now() - chrono::Duration::days(30));
+        let f = check(&snap, &s);
+        assert_eq!(f.len(), 1);
+        assert!(f[0].message.contains("30 days old"));
+    }
+}

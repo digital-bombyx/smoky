@@ -8,6 +8,7 @@ pub mod archive;
 pub mod cache;
 pub mod clamav;
 pub mod clamd;
+pub mod ioc;
 pub mod memory;
 pub mod pe;
 pub mod quarantine;

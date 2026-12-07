@@ -59,6 +59,11 @@ pub fn scan_cache_file() -> PathBuf {
     data_dir().join("cache").join("scan-cache.bin")
 }
 
+/// Индикаторы abuse.ch (ThreatFox, Feodo Tracker).
+pub fn ioc_dir() -> PathBuf {
+    data_dir().join("ioc")
+}
+
 /// База сигнатур.
 pub fn signatures_dir() -> PathBuf {
     data_dir().join("signatures")
