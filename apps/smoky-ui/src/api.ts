@@ -135,8 +135,6 @@ export const api = {
   mcpStatus: () => invoke<McpStatus>("mcp_status"),
   mcpConnect: () => invoke<void>("mcp_connect"),
   mcpDisconnect: () => invoke<void>("mcp_disconnect"),
-  mcpCodeConnect: () => invoke<void>("mcp_code_connect"),
-  mcpCodeDisconnect: () => invoke<void>("mcp_code_disconnect"),
   shellStatus: () => invoke<ShellStatus>("shell_status"),
   shellRegister: (lang: string) => invoke<void>("shell_register", { lang }),
   shellUnregister: () => invoke<void>("shell_unregister"),
@@ -182,9 +180,9 @@ export interface SettingsPatch {
 
 export interface McpStatus {
   claude_desktop: boolean;
-  connected: boolean;
   claude_code: boolean;
-  code_connected: boolean;
+  /** smoky прописан и в чатах Claude Desktop, и в Claude Code (где они есть). */
+  connected: boolean;
   claude_code_command: string;
 }
 

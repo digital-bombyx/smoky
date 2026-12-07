@@ -226,11 +226,9 @@ const en = {
   "settings.clamDbOld": "The ClamAV database is {n} {days} old: run freshclam.",
   "settings.clamHint": "smoky runs clamscan as a separate program after YARA. It is slower: ClamAV loads its database on every scan. Keep its database fresh with freshclam.",
 
-  "settings.aiDesktop": "Connect to Claude Desktop chats (MCP)",
-  "settings.aiCode": "Connect to Claude Code (CLI and the Code tab in Claude Desktop)",
+  "settings.aiDesktop": "Connect to Claude: chats and Claude Code (MCP)",
   "settings.aiNoDesktop": "Claude Desktop isn't installed:",
-  "settings.aiRestart": "Done. Quit Claude Desktop completely (tray icon → Quit), open it again and ask, for example: \"look at my latest smoky check\".",
-  "settings.aiCodeRestart": "Done. Start a new Claude Code session (in Claude Desktop, a new chat in the Code tab) and ask, for example: \"look at my latest smoky check\".",
+  "settings.aiRestart": "Done. For chats, quit Claude Desktop from the tray icon and open it again; for Claude Code, start a new session (a new chat in the Code tab). Then ask, for example: \"look at my latest smoky check\".",
   "settings.aiCopy": "Copy for Claude Code",
   "settings.aiCopied": "Copied: run it in a terminal.",
   "settings.aiHint": "Claude can read reports and quarantine and scan files, but can't delete, restore or change anything.",
@@ -275,7 +273,6 @@ const en = {
   "err.file_missing": "File not found: {0}",
   "err.no_keys": "No MalwareBazaar or VirusTotal key: add one in Settings.",
   "err.no_claude_desktop": "Claude Desktop not found: install it from claude.ai/download.",
-  "err.no_claude_code": "Claude Code settings (~/.claude.json) not found: start Claude Code once first.",
 };
 
 type Key = keyof typeof en;
@@ -501,11 +498,9 @@ const ru: Record<Key, string> = {
   "settings.clamDbOld": "Базе ClamAV {n} {days}: запустите freshclam.",
   "settings.clamHint": "smoky запускает clamscan отдельной программой после YARA. Это медленнее: ClamAV загружает базу при каждой проверке. Базу ClamAV обновляет freshclam.",
 
-  "settings.aiDesktop": "Подключить к чатам Claude Desktop (MCP)",
-  "settings.aiCode": "Подключить к Claude Code (CLI и вкладка Code в Claude Desktop)",
+  "settings.aiDesktop": "Подключить к Claude: чаты и Claude Code (MCP)",
   "settings.aiNoDesktop": "Claude Desktop не установлен:",
-  "settings.aiRestart": "Готово. Полностью закройте Claude Desktop (значок в трее → Выход), откройте снова и спросите, например: «посмотри мою последнюю проверку smoky».",
-  "settings.aiCodeRestart": "Готово. Начните новую сессию Claude Code (в Claude Desktop — новый чат во вкладке Code) и спросите, например: «посмотри мою последнюю проверку smoky».",
+  "settings.aiRestart": "Готово. Для чатов закройте Claude Desktop через значок в трее и откройте снова, для Claude Code начните новую сессию (новый чат во вкладке Code). Затем спросите, например: «посмотри мою последнюю проверку smoky».",
   "settings.aiCopy": "Скопировать для Claude Code",
   "settings.aiCopied": "Скопировано: выполните в терминале.",
   "settings.aiHint": "Claude сможет читать отчёты и карантин и проверять файлы, но не сможет ничего удалить, восстановить или изменить.",
@@ -550,7 +545,6 @@ const ru: Record<Key, string> = {
   "err.file_missing": "Файл не найден: {0}",
   "err.no_keys": "Нет ключа MalwareBazaar или VirusTotal: добавьте его в настройках.",
   "err.no_claude_desktop": "Claude Desktop не найден: установите его с claude.ai/download.",
-  "err.no_claude_code": "Не найдены настройки Claude Code (~/.claude.json): сначала запустите Claude Code хотя бы раз.",
 };
 
 const dicts: Record<Lang, Record<Key, string>> = { en, ru };

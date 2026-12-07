@@ -224,8 +224,8 @@ smoky doesn't compete with Defender, it fills in what Defender doesn't show. Kee
 smoky has a built-in [MCP](https://modelcontextprotocol.io) server, so you can ask Claude about your results right in the chat: "what's alarming in my latest triage?", "what changed since last week?", "is this process legit?". It works with the **Claude Desktop** app on a regular subscription, no API key needed, and with Claude Code.
 
 - **Connect:** Settings → AI assistant.
-  - "Connect to Claude Desktop chats" writes `claude_desktop_config.json`. Quit Claude Desktop from the tray and open it again.
-  - "Connect to Claude Code" writes `~/.claude.json` (user scope). This covers the CLI and the Code tab in Claude Desktop, which don't read `claude_desktop_config.json`. Start a new session afterwards.
+  - One checkbox, "Connect to Claude", writes smoky to both places: `claude_desktop_config.json` for Claude Desktop chats and `~/.claude.json` (user scope) for Claude Code, meaning the CLI and the Code tab in Claude Desktop, which don't read the chat config.
+  - Then quit Claude Desktop from the tray and open it again for chats, or start a new session for Claude Code.
   - The same page copies `claude mcp add -s user …` if you'd rather run it yourself.
 - **Manually:** add to `claude_desktop_config.json`:
   ```json
