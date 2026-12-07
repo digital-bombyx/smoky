@@ -54,6 +54,11 @@ pub fn scans_dir() -> PathBuf {
     data_dir().join("scans")
 }
 
+/// Кэш чистых файлов между проверками.
+pub fn scan_cache_file() -> PathBuf {
+    data_dir().join("cache").join("scan-cache.bin")
+}
+
 /// База сигнатур.
 pub fn signatures_dir() -> PathBuf {
     data_dir().join("signatures")

@@ -321,6 +321,9 @@ pub struct ScanFilesOptions {
     /// SHA-256 файлов, которым пользователь доверяет: их обнаружения не
     /// показываются и не уходят в карантин.
     pub trusted_sha256: Vec<String>,
+    /// Не перечитывать файлы, чистые с прошлой проверки этой же базой
+    /// (кэш в `cache\` каталога данных).
+    pub use_cache: bool,
 }
 
 /// Прогресс проверки файлов: (движок, проверено, всего, файл). Движок —
@@ -448,14 +451,27 @@ pub fn scan_files(
     // Дерево обходим один раз: YARA и ClamAV проверяют один и тот же список
     let mut skipped = Vec::new();
     let list = smoky_scanner::scan::collect_files(targets, &mut skipped);
+    let mut scan_opts = opts.scan.clone();
+    let cache = opts.use_cache.then(|| {
+        let stamp = smoky_scanner::cache::stamp(&db.fingerprint, &scan_opts);
+        std::sync::Arc::new(smoky_scanner::cache::ScanCache::load(
+            &paths::scan_cache_file(),
+            &stamp,
+        ))
+    });
+    scan_opts.cache = cache.clone();
     let mut summary = smoky_scanner::scan::scan_list(
         list.clone(),
         skipped,
         &db.rules,
-        &opts.scan,
+        &scan_opts,
         &files,
         &|d, t, f| progress("YARA", d, t, f),
     );
+    if let Some(c) = cache {
+        // Кэш — только ускорение: не сохранился, и ладно
+        let _ = c.save();
+    }
 
     let mut extra = Vec::new();
     if let Some(clam) = opts.clamav.as_ref().filter(|_| !summary.cancelled) {

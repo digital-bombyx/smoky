@@ -455,6 +455,7 @@ impl Server {
             out_dir: Some(self.scans.clone()),
             clamav: crate::clamav_from_settings(&settings),
             trusted_sha256: settings.trusted_sha256(),
+            use_cache: true,
             scan: smoky_scanner::ScanOptions {
                 cancel: Some(cancel),
                 ..Default::default()

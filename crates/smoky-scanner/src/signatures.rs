@@ -63,6 +63,9 @@ pub struct SignatureDb {
     /// Правила собраны заново (а не взяты из кэша).
     pub rebuilt: bool,
     pub sources: Vec<SourceReport>,
+    /// Отпечаток исходников базы (и встроенных правил): меняется с любой
+    /// правкой правил. Для кэша проверенных файлов.
+    pub fingerprint: String,
 }
 
 /// Имя файла кэша для текущих встроенных правил.
@@ -222,6 +225,7 @@ impl SignatureDb {
                 builtin_only: true,
                 rebuilt: true,
                 sources,
+                fingerprint: compiled_file(),
             });
         }
         let info = std::fs::read_to_string(dir.join(INFO_FILE))
@@ -247,6 +251,7 @@ impl SignatureDb {
                     builtin_only: false,
                     rebuilt: false,
                     sources: Vec::new(),
+                    fingerprint: format!("{}-{}", compiled_file(), hex::encode(key)),
                 });
             }
         }
@@ -277,6 +282,7 @@ impl SignatureDb {
             builtin_only: false,
             rebuilt: true,
             sources,
+            fingerprint: format!("{}-{}", compiled_file(), hex::encode(key)),
         })
     }
 }

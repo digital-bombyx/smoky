@@ -59,12 +59,19 @@ pub struct SkippedFile {
     pub reason: String,
 }
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct ScanSummary {
     /// Проверку отменили — список неполный.
     pub cancelled: bool,
     pub files_scanned: usize,
     pub bytes_scanned: u64,
+    /// Из них не читались: не менялись с прошлой чистой проверки.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub files_cached: usize,
     pub detections: Vec<Detection>,
     pub skipped: Vec<SkippedFile>,
 }
@@ -83,6 +90,9 @@ pub struct ScanOptions {
     pub archives: Option<ArchiveLimits>,
     /// Статический анализ PE и проверка обманчивых имён файлов.
     pub heuristics: bool,
+    /// Кэш чистых файлов: неизменившиеся с прошлой проверки этой же
+    /// базой не читаются повторно.
+    pub cache: Option<Arc<crate::cache::ScanCache>>,
 }
 
 impl Default for ScanOptions {
@@ -94,6 +104,7 @@ impl Default for ScanOptions {
             cancel: None,
             archives: Some(ArchiveLimits::default()),
             heuristics: true,
+            cache: None,
         }
     }
 }
@@ -264,6 +275,8 @@ pub type Progress<'a> = &'a (dyn Fn(usize, usize, &Path) + Sync);
 
 enum Outcome {
     Clean(u64),
+    /// Чист по кэшу: не менялся с прошлой проверки.
+    Cached(u64),
     Hit(Detection),
     Skip(SkippedFile),
     /// Файл проверен, но часть содержимого архива — нет.
@@ -316,12 +329,16 @@ fn scan_one(
             Vec::new(),
         )
     };
-    let size = match std::fs::metadata(path) {
-        Ok(m) => m.len(),
+    let meta = match std::fs::metadata(path) {
+        Ok(m) => m,
         Err(e) => return skip(e.to_string()),
     };
+    let size = meta.len();
     if size > opts.max_file_size {
         return skip(format!("больше {} МБ", opts.max_file_size / (1024 * 1024)));
+    }
+    if opts.cache.as_ref().is_some_and(|c| c.is_clean(path, &meta)) {
+        return (Outcome::Cached(size), Vec::new());
     }
     let mut magic = [0u8; 4];
     let magic_len = std::fs::File::open(path)
@@ -416,6 +433,12 @@ fn scan_one(
     }
 
     if matches.is_empty() {
+        // В кэш — только целиком проверенное
+        if partial.is_empty() {
+            if let Some(c) = &opts.cache {
+                c.mark_clean(path, &meta);
+            }
+        }
         return (Outcome::Clean(size), partial);
     }
     let (sha256, hash_error) = match sha256_file(path) {
@@ -521,6 +544,11 @@ pub fn scan_list(
                 summary.files_scanned += 1;
                 summary.bytes_scanned += size;
             }
+            Outcome::Cached(size) => {
+                summary.files_scanned += 1;
+                summary.files_cached += 1;
+                summary.bytes_scanned += size;
+            }
             Outcome::Hit(d) => {
                 summary.files_scanned += 1;
                 summary.bytes_scanned += d.size;
@@ -573,6 +601,12 @@ pub fn findings(summary: &ScanSummary) -> Vec<Finding> {
     );
     if !summary.skipped.is_empty() {
         msg.push_str(&format!(", {} skipped", summary.skipped.len()));
+    }
+    if summary.files_cached > 0 {
+        msg.push_str(&format!(
+            ", {} unchanged since the last clean check",
+            summary.files_cached
+        ));
     }
     if summary.cancelled {
         msg.push_str(" — cancelled, results are incomplete");
@@ -836,5 +870,50 @@ mod tests {
         assert!(s.detections.is_empty());
         assert!(s.skipped[0].path.ends_with("bomb.zip!zeros.bin"));
         assert!(s.skipped[0].reason.contains("zip bomb"));
+    }
+
+    #[test]
+    fn cache_skips_unchanged_clean_files_only() {
+        let d = heur_dir("cache");
+        std::fs::write(d.join("clean.txt"), "hello").unwrap();
+        std::fs::write(d.join("bad.bin"), "EVIL-PAYLOAD").unwrap();
+        let cache = Arc::new(crate::cache::ScanCache::load(&d.join("cache.bin"), "s"));
+        let opts = ScanOptions {
+            cache: Some(cache.clone()),
+            ..Default::default()
+        };
+        // Каталог кэша — тот же: его файл тоже проверяется, это не мешает
+        let first = scan(
+            std::slice::from_ref(&d),
+            &rules(),
+            &opts,
+            &Files(false),
+            &|_, _, _| {},
+        );
+        assert_eq!(first.files_cached, 0);
+        assert_eq!(first.detections.len(), 1);
+        cache.save().unwrap();
+
+        let second = scan(
+            std::slice::from_ref(&d),
+            &rules(),
+            &opts,
+            &Files(false),
+            &|_, _, _| {},
+        );
+        // Чистый — из кэша, находка — снова найдена
+        assert_eq!(second.files_cached, 1);
+        assert_eq!(second.detections.len(), 1);
+        assert_eq!(second.files_scanned, first.files_scanned + 1);
+        assert!(findings(&second)
+            .last()
+            .unwrap()
+            .message
+            .contains("unchanged"));
+
+        // Файл изменился — проверяется заново и находится
+        std::fs::write(d.join("clean.txt"), "now EVIL-PAYLOAD here").unwrap();
+        let third = scan(&[d], &rules(), &opts, &Files(false), &|_, _, _| {});
+        assert_eq!(third.detections.len(), 2);
     }
 }

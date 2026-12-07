@@ -74,6 +74,9 @@ enum Command {
         /// Не использовать ClamAV, даже если он включён в настройках
         #[arg(long)]
         no_clamav: bool,
+        /// Перечитать все файлы, не пропуская чистые с прошлой проверки
+        #[arg(long)]
+        no_cache: bool,
     },
     /// MCP-сервер по stdio: ИИ-ассистент (Claude Desktop, Claude Code)
     /// читает отчёты и карантин, проверяет файлы. Ничего не удаляет.
@@ -482,6 +485,7 @@ fn main() -> ExitCode {
             lookup,
             clamav,
             no_clamav,
+            no_cache,
         } => {
             let mut settings = smoky_app::settings::Settings::load();
             settings.clamav.enabled = (settings.clamav.enabled || clamav) && !no_clamav;
@@ -506,6 +510,7 @@ fn main() -> ExitCode {
                 quarantine_alerts: quarantine,
                 clamav: clam,
                 trusted_sha256: settings.trusted_sha256(),
+                use_cache: !no_cache,
             };
             match scan_files(&out, paths, db_dir, opts, lookup) {
                 Ok(code) => ExitCode::from(code as u8),

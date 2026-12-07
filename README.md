@@ -115,7 +115,7 @@ The result is `scans\IR_Scan_<date_time>\scan.json` in the [data folder](#-where
 
 - **Proxy:** Settings → Network. Used for YARA Forge, the ClamAV database and hash lookups: `http://`, `https://`, `socks4://` or `socks5://host:port`. Empty means the Windows system proxy.
 
-Files are scanned in parallel on all cores; files over 100 MB are skipped (`--max-size-mb`). The result is `scans\File_Scan_<date_time>\scan.json`.
+Files are scanned in parallel on all cores; files over 100 MB are skipped (`--max-size-mb`). A file that was clean last time and hasn't changed since (same size and modification time, same database and settings) is not read again; entries expire after a week, and `--no-cache` rescans everything. Files with detections are always checked again. The result is `scans\File_Scan_<date_time>\scan.json`.
 
 ### 🧬 Process memory
 
