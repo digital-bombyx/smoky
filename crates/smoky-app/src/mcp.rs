@@ -939,6 +939,15 @@ pub mod claude_desktop {
 
     /// Добавить (или обновить) smoky в конфиге, не трогая остальное.
     pub fn register(config: &Path, exe: &Path, args: &[&str]) -> Result<(), String> {
+        register_entry(
+            config,
+            json!({ "command": exe.display().to_string(), "args": args }),
+        )
+    }
+
+    /// Записать `mcpServers.smoky` как есть. Общий код для Claude Desktop и
+    /// Claude Code: у обоих серверы лежат в `mcpServers` верхнего уровня.
+    pub(super) fn register_entry(config: &Path, entry: Value) -> Result<(), String> {
         let mut v = read(config)?;
         if !v.is_object() {
             return Err(format!("{}: not a JSON object", config.display()));
@@ -946,7 +955,7 @@ pub mod claude_desktop {
         if !v["mcpServers"].is_object() {
             v["mcpServers"] = json!({});
         }
-        v["mcpServers"][NAME] = json!({ "command": exe.display().to_string(), "args": args });
+        v["mcpServers"][NAME] = entry;
         write(config, &v)
     }
 
@@ -993,6 +1002,70 @@ pub mod claude_desktop {
             let fresh = d.join("new.json");
             register(&fresh, exe, &["--mcp"]).unwrap();
             assert!(is_registered(&fresh, exe));
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+}
+
+/// Подключение к Claude Code (CLI и вкладка Code в Claude Desktop): запись
+/// smoky в `~/.claude.json` с областью user — сервер виден во всех проектах.
+/// `claude_desktop_config.json` Claude Code не читает, а `claude` в PATH есть
+/// не у всех, поэтому пишем сами, как `claude mcp add -s user`.
+pub mod claude_code {
+    use serde_json::json;
+    use std::path::{Path, PathBuf};
+
+    pub use super::claude_desktop::{is_registered, unregister};
+
+    /// `~/.claude.json` (или `$CLAUDE_CONFIG_DIR\.claude.json`), если Claude
+    /// Code на этом компьютере уже запускался.
+    pub fn config_path() -> Option<PathBuf> {
+        let dir = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .filter(|d| !d.is_empty())
+            .or_else(|| std::env::var_os("USERPROFILE"))?;
+        Some(Path::new(&dir).join(".claude.json")).filter(|p| p.is_file())
+    }
+
+    /// Добавить (или обновить) smoky, не трогая остальные настройки Claude Code.
+    pub fn register(config: &Path, exe: &Path, args: &[&str]) -> Result<(), String> {
+        super::claude_desktop::register_entry(
+            config,
+            json!({
+                "type": "stdio",
+                "command": exe.display().to_string(),
+                "args": args,
+                "env": {}
+            }),
+        )
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn register_keeps_claude_code_settings() {
+            let d = std::env::temp_dir().join(format!("smoky-cc-{}", std::process::id()));
+            std::fs::create_dir_all(&d).unwrap();
+            let cfg = d.join(".claude.json");
+            std::fs::write(
+                &cfg,
+                r#"{"numStartups":5,"projects":{"C:/x":{"mcpServers":{}}},"mcpServers":{"other":{"type":"stdio","command":"y"}}}"#,
+            )
+            .unwrap();
+            let exe = Path::new(r"C:\smoky\smoky.exe");
+            register(&cfg, exe, &["--mcp"]).unwrap();
+            assert!(is_registered(&cfg, exe));
+            let v: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+            assert_eq!(v["mcpServers"]["smoky"]["type"], "stdio");
+            assert_eq!(v["mcpServers"]["smoky"]["args"][0], "--mcp");
+            assert_eq!(v["mcpServers"]["other"]["command"], "y");
+            assert_eq!(v["numStartups"], 5);
+            assert!(v["projects"]["C:/x"].is_object());
+            assert!(d.join(".claude.json.smoky-backup").is_file());
+            unregister(&cfg).unwrap();
+            assert!(!is_registered(&cfg, exe));
             let _ = std::fs::remove_dir_all(&d);
         }
     }

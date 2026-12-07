@@ -180,6 +180,8 @@ export interface SettingsPatch {
 
 export interface McpStatus {
   claude_desktop: boolean;
+  claude_code: boolean;
+  /** smoky прописан и в чатах Claude Desktop, и в Claude Code (где они есть). */
   connected: boolean;
   claude_code_command: string;
 }

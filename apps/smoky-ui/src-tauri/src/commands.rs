@@ -567,9 +567,13 @@ pub const MCP_FLAG: &str = "--mcp";
 pub struct McpStatus {
     /// Claude Desktop установлен (есть папка его настроек).
     claude_desktop: bool,
-    /// smoky прописан в конфиге и указывает на этот exe.
+    /// Claude Code уже запускался (есть `~/.claude.json`).
+    claude_code: bool,
+    /// smoky прописан во всех найденных конфигах (чаты Claude Desktop и
+    /// Claude Code) и указывает на этот exe. Если хоть где-то нет —
+    /// false: галочка допишет недостающее.
     connected: bool,
-    /// Команда для Claude Code.
+    /// Команда для Claude Code (если удобнее подключить вручную).
     claude_code_command: String,
 }
 
@@ -588,33 +592,54 @@ fn desktop_configs() -> Vec<PathBuf> {
 pub fn mcp_status() -> Res<McpStatus> {
     let exe = this_exe()?;
     let configs = desktop_configs();
+    let code = smoky_app::mcp::claude_code::config_path();
+    let desktop_ok = configs
+        .iter()
+        .all(|c| smoky_app::mcp::claude_desktop::is_registered(c, &exe));
+    let code_ok = code
+        .as_deref()
+        .is_none_or(|c| smoky_app::mcp::claude_code::is_registered(c, &exe));
     Ok(McpStatus {
         claude_desktop: !configs.is_empty(),
-        connected: configs
-            .iter()
-            .any(|c| smoky_app::mcp::claude_desktop::is_registered(c, &exe)),
-        claude_code_command: format!("claude mcp add smoky -- \"{}\" {MCP_FLAG}", exe.display()),
+        claude_code: code.is_some(),
+        connected: (!configs.is_empty() || code.is_some()) && desktop_ok && code_ok,
+        // -s user: без него сервер виден только в папке, где выполнили команду
+        claude_code_command: format!(
+            "claude mcp add -s user smoky -- \"{}\" {MCP_FLAG}",
+            exe.display()
+        ),
     })
 }
 
-/// Прописать smoky в Claude Desktop. Подхватится после перезапуска Claude.
+/// Прописать smoky везде, где он нужен: в чаты Claude Desktop
+/// (`claude_desktop_config.json`) и в Claude Code (`~/.claude.json`, область
+/// user — CLI и вкладка Code в Claude Desktop). Вкладка Code не читает
+/// конфиг чатов, поэтому одного файла мало.
 #[tauri::command]
 pub fn mcp_connect() -> Res<()> {
     let exe = this_exe()?;
     let configs = desktop_configs();
-    if configs.is_empty() {
+    let code = smoky_app::mcp::claude_code::config_path();
+    if configs.is_empty() && code.is_none() {
         return Err("@no_claude_desktop".into());
     }
     for c in configs {
         smoky_app::mcp::claude_desktop::register(&c, &exe, &[MCP_FLAG])?;
     }
+    if let Some(c) = code {
+        smoky_app::mcp::claude_code::register(&c, &exe, &[MCP_FLAG])?;
+    }
     Ok(())
 }
 
+/// Убрать smoky и из чатов Claude Desktop, и из Claude Code.
 #[tauri::command]
 pub fn mcp_disconnect() -> Res<()> {
     for c in desktop_configs() {
         smoky_app::mcp::claude_desktop::unregister(&c)?;
+    }
+    if let Some(c) = smoky_app::mcp::claude_code::config_path() {
+        smoky_app::mcp::claude_code::unregister(&c)?;
     }
     Ok(())
 }

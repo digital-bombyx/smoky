@@ -432,6 +432,7 @@ function McpSettings() {
   }, []);
   if (!st)
     return err ? <ErrorLine text={err} /> : <div className="muted small">{t("common.loading")}</div>;
+  // Одна галочка на всё: чаты Claude Desktop и Claude Code (CLI, вкладка Code)
   const toggle = async (on: boolean) => {
     setConfirm(false);
     try {
@@ -455,7 +456,7 @@ function McpSettings() {
   return (
     <div className="stack">
       <div className="muted small">{t("settings.aiConfirmText")}</div>
-      {st.claude_desktop ? (
+      {st.claude_desktop || st.claude_code ? (
         <label className="check">
           <input
             type="checkbox"

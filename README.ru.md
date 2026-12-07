@@ -223,7 +223,10 @@ smoky не соревнуется с Defender, а дополняет его те
 
 В smoky встроен [MCP](https://modelcontextprotocol.io)-сервер, поэтому о результатах можно спросить Claude прямо в чате: «что тревожного в последнем триаже?», «что изменилось за неделю?», «этот процесс нормальный?». Работает с приложением **Claude Desktop** по обычной подписке, без API-ключа, и с Claude Code.
 
-- **Подключение:** «Настройки» → «ИИ-ассистент» → «Подключить к Claude Desktop», затем перезапустить Claude Desktop. Для Claude Code там же копируется команда `claude mcp add`.
+- **Подключение:** «Настройки» → «ИИ-ассистент».
+  - Одна галочка «Подключить к Claude» прописывает smoky в оба места: в `claude_desktop_config.json` для чатов Claude Desktop и в `~/.claude.json` (область user) для Claude Code, то есть для CLI и вкладки Code в Claude Desktop. Конфиг чатов они не читают.
+  - После этого для чатов закройте Claude Desktop через трей и откройте снова, а для Claude Code начните новую сессию.
+  - Там же можно скопировать команду `claude mcp add -s user …`, если удобнее вручную.
 - **Вручную:** добавить в `claude_desktop_config.json`:
   ```json
   { "mcpServers": { "smoky": { "command": "C:\\путь\\к\\smoky.exe", "args": ["--mcp"] } } }

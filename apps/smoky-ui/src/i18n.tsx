@@ -226,13 +226,13 @@ const en = {
   "settings.clamDbOld": "The ClamAV database is {n} {days} old: run freshclam.",
   "settings.clamHint": "smoky runs clamscan as a separate program after YARA. It is slower: ClamAV loads its database on every scan. Keep its database fresh with freshclam.",
 
-  "settings.aiDesktop": "Connect to Claude Desktop (MCP)",
+  "settings.aiDesktop": "Connect to Claude: chats and Claude Code (MCP)",
   "settings.aiNoDesktop": "Claude Desktop isn't installed:",
-  "settings.aiRestart": "Done. Restart Claude Desktop, then ask it, for example: \"look at my latest smoky check\".",
+  "settings.aiRestart": "Done. For chats, quit Claude Desktop from the tray icon and open it again; for Claude Code, start a new session (a new chat in the Code tab). Then ask, for example: \"look at my latest smoky check\".",
   "settings.aiCopy": "Copy for Claude Code",
   "settings.aiCopied": "Copied: run it in a terminal.",
   "settings.aiHint": "Claude can read reports and quarantine and scan files, but can't delete, restore or change anything.",
-  "settings.aiConfirmTitle": "Connect smoky to Claude Desktop?",
+  "settings.aiConfirmTitle": "Connect smoky to Claude?",
   "settings.aiConfirmText": "Findings you ask Claude about are sent to the AI provider. They contain command lines, file paths and user names of this computer.",
   "settings.aiConfirm": "Connect",
 
@@ -498,13 +498,13 @@ const ru: Record<Key, string> = {
   "settings.clamDbOld": "Базе ClamAV {n} {days}: запустите freshclam.",
   "settings.clamHint": "smoky запускает clamscan отдельной программой после YARA. Это медленнее: ClamAV загружает базу при каждой проверке. Базу ClamAV обновляет freshclam.",
 
-  "settings.aiDesktop": "Подключить к Claude Desktop (MCP)",
+  "settings.aiDesktop": "Подключить к Claude: чаты и Claude Code (MCP)",
   "settings.aiNoDesktop": "Claude Desktop не установлен:",
-  "settings.aiRestart": "Готово. Перезапустите Claude Desktop и спросите, например: «посмотри мою последнюю проверку smoky».",
+  "settings.aiRestart": "Готово. Для чатов закройте Claude Desktop через значок в трее и откройте снова, для Claude Code начните новую сессию (новый чат во вкладке Code). Затем спросите, например: «посмотри мою последнюю проверку smoky».",
   "settings.aiCopy": "Скопировать для Claude Code",
   "settings.aiCopied": "Скопировано: выполните в терминале.",
   "settings.aiHint": "Claude сможет читать отчёты и карантин и проверять файлы, но не сможет ничего удалить, восстановить или изменить.",
-  "settings.aiConfirmTitle": "Подключить smoky к Claude Desktop?",
+  "settings.aiConfirmTitle": "Подключить smoky к Claude?",
   "settings.aiConfirmText": "Находки, о которых вы спросите Claude, уходят ИИ-провайдеру. В них командные строки, пути к файлам и имена пользователей этого компьютера.",
   "settings.aiConfirm": "Подключить",
 
