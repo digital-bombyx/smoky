@@ -217,6 +217,8 @@ const en = {
   "settings.repAuto": "Check hashes automatically after a file scan",
 
   "settings.clamUse": "Also scan files with ClamAV",
+  "settings.clamBuiltinEngine": "Fast mode: smoky's built-in engine instead of clamd",
+  "settings.clamBuiltinEngineHint": "Checks the same files together with YARA, inside archives too, with no separate ClamAV process. Only file and PE section hashes and byte patterns are used: logical signatures, bytecode and unpackers need clamd. Uses a few hundred MB of memory during the scan.",
   "settings.clamDisabledHint": "Available once ClamAV is found.",
   "settings.clamMissing": "ClamAV not found. The installer and the portable build of smoky include it; or install ClamAV yourself and run freshclam:",
   "settings.clamPath": "Path to clamscan.exe",
@@ -506,6 +508,8 @@ const ru: Record<Key, string> = {
   "settings.repAuto": "Проверять хэши сразу после проверки файлов",
 
   "settings.clamUse": "Проверять файлы ещё и ClamAV",
+  "settings.clamBuiltinEngine": "Быстрый режим: встроенный движок smoky вместо clamd",
+  "settings.clamBuiltinEngineHint": "Проверяет те же файлы вместе с YARA, в том числе внутри архивов, без отдельного процесса ClamAV. Используются только хэши файлов и секций PE и байтовые шаблоны: логические сигнатуры, байт-код и распаковщики есть только в clamd. Во время проверки занимает несколько сотен МБ памяти.",
   "settings.clamDisabledHint": "Станет доступно, когда ClamAV будет найден.",
   "settings.clamMissing": "ClamAV не найден. Он есть в установщике и портативной сборке smoky; или установите ClamAV сами и запустите freshclam:",
   "settings.clamPath": "Путь к clamscan.exe",

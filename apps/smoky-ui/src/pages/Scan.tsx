@@ -136,8 +136,10 @@ function ScanProgress() {
     return () => window.clearInterval(id);
   }, []);
   const p = scan.progress;
-  const stages = settings?.clamav.enabled ? 2 : 1;
-  const stage = p?.engine === "ClamAV" ? 2 : 1;
+  // Встроенный движок ClamAV проверяет вместе с YARA, за один проход
+  const builtin = !!settings?.clamav.builtin;
+  const stages = settings?.clamav.enabled && !builtin ? 2 : 1;
+  const stage = p?.engine === "ClamAV" && !builtin ? 2 : 1;
   const elapsed = scan.startedAt ? formatDuration(now - scan.startedAt) : "";
   return (
     <div className="stack" style={{ gap: 8 }}>

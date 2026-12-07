@@ -93,6 +93,9 @@ pub struct ScanOptions {
     /// Кэш чистых файлов: неизменившиеся с прошлой проверки этой же
     /// базой не читаются повторно.
     pub cache: Option<Arc<crate::cache::ScanCache>>,
+    /// Встроенный движок сигнатур ClamAV: проверяет те же байты, что и
+    /// YARA, включая файлы внутри архивов.
+    pub clam: Option<Arc<crate::clamsig::ClamDb>>,
 }
 
 impl Default for ScanOptions {
@@ -105,6 +108,7 @@ impl Default for ScanOptions {
             archives: Some(ArchiveLimits::default()),
             heuristics: true,
             cache: None,
+            clam: None,
         }
     }
 }
@@ -348,9 +352,10 @@ fn scan_one(
     let is_pe = opts.heuristics && magic.starts_with(b"MZ");
     let is_zip = opts.archives.is_some() && magic == archive::ZIP_MAGIC;
 
-    // PE читаем в память один раз: и для YARA, и для разбора заголовков
+    // PE (и любой файл, если включён движок ClamAV) читаем в память один
+    // раз: и для YARA, и для разбора заголовков и сигнатур ClamAV
     let mut pe_data = None;
-    let scanned = if is_pe {
+    let scanned = if is_pe || opts.clam.is_some() {
         match std::fs::read(path) {
             Ok(d) => {
                 let r = scanner.scan(&d).map(|r| {
@@ -374,9 +379,12 @@ fn scan_one(
         Err(e) => return skip(e.to_string()),
     };
     let p = path.display().to_string();
+    if let (Some(clam), Some(d)) = (&opts.clam, &pe_data) {
+        matches.extend(clam_matches(clam, d, ""));
+    }
     if opts.heuristics {
         matches.extend(name_match(file_name(&p), ""));
-        if let Some(d) = &pe_data {
+        if let Some(d) = pe_data.as_ref().filter(|_| is_pe) {
             matches.extend(crate::pe::heuristic_match(d, &HEURISTIC_RULES.pe));
         }
     }
@@ -401,6 +409,9 @@ fn scan_one(
                         })),
                         Err(yara_x::ScanError::Timeout) => timeouts += 1,
                         Err(_) => {}
+                    }
+                    if let Some(clam) = &opts.clam {
+                        inner.extend(clam_matches(clam, &e.data, &e.name));
                     }
                     if opts.heuristics {
                         inner.extend(name_match(file_name(&e.name), &e.name));
@@ -465,6 +476,25 @@ fn scan_one(
         }),
         partial,
     )
+}
+
+/// Срабатывания встроенного движка ClamAV — в том же виде, что и от
+/// `clamd`: PUA и эвристики — WARN, остальное — ALERT.
+fn clam_matches(
+    db: &crate::clamsig::ClamDb,
+    data: &[u8],
+    location: &str,
+) -> impl Iterator<Item = RuleMatch> {
+    let location = location.to_string();
+    db.scan(data).into_iter().map(move |rule| RuleMatch {
+        score: crate::clamav::score(&rule),
+        rule,
+        namespace: "ClamAV".into(),
+        author: "ClamAV".into(),
+        description: "ClamAV signature, smoky built-in engine".into(),
+        location: location.clone(),
+        ..Default::default()
+    })
 }
 
 /// Проверить файлы и папки.
@@ -851,6 +881,43 @@ mod tests {
         };
         let s = scan(&[d], &rules(), &off, &Files(false), &|_, _, _| {});
         assert!(s.detections.is_empty());
+    }
+
+    #[test]
+    fn builtin_clamav_checks_files_and_archive_entries() {
+        use crate::archive::tests::make_zip;
+        let d = heur_dir("clamsig");
+        let payload = b"xx clamav-test-pattern xx";
+        std::fs::write(d.join("plain.bin"), payload).unwrap();
+        std::fs::write(d.join("pack.zip"), make_zip(&[("in/x.bin", payload)])).unwrap();
+        std::fs::write(d.join("clean.txt"), b"nothing").unwrap();
+        let mut db = crate::clamsig::ClamDb::default();
+        db.load_text(
+            "t.ndb",
+            "Win.Test.Pattern-1:0:*:636c616d61762d746573742d7061747465726e\n\
+             PUA.Win.Tool.Test-1:0:*:6e6f7468696e67",
+        );
+        db.finish();
+        let opts = ScanOptions {
+            clam: Some(Arc::new(db)),
+            ..Default::default()
+        };
+        let s = scan(&[d], &rules(), &opts, &Files(false), &|_, _, _| {});
+        assert_eq!(s.detections.len(), 3, "{:?}", s.detections);
+        let by = |name: &str| {
+            s.detections
+                .iter()
+                .find(|x| x.path.ends_with(name))
+                .unwrap()
+        };
+        let m = &by("plain.bin").matches[0];
+        assert_eq!(
+            (m.rule.as_str(), m.namespace.as_str()),
+            ("Win.Test.Pattern-1", "ClamAV")
+        );
+        assert_eq!(by("plain.bin").severity, Severity::Alert);
+        assert_eq!(by("pack.zip").matches[0].location, "in/x.bin");
+        assert_eq!(by("clean.txt").severity, Severity::Warn, "PUA is WARN");
     }
 
     #[test]

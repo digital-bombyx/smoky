@@ -293,6 +293,7 @@ pub async fn scan_paths(
         let clamav = smoky_app::clamav_from_settings(&settings);
         let opts = smoky_app::ScanFilesOptions {
             clamav,
+            clamav_builtin: settings.clamav.builtin,
             trusted_sha256: settings.trusted_sha256(),
             use_cache: true,
             scan: ScanOptions {

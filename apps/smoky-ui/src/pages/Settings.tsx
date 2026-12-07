@@ -305,7 +305,7 @@ function ClamavSettings() {
   }, [path === null]);
   if (!settings || path === null) return <div className="muted small">{t("common.loading")}</div>;
 
-  const save = async (clamav: { enabled: boolean; path: string }) => {
+  const save = async (clamav: { enabled: boolean; path: string; builtin?: boolean }) => {
     try {
       setErr(null);
       await saveSettings({ clamav });
@@ -345,12 +345,29 @@ function ClamavSettings() {
             checked={settings.clamav.enabled}
             disabled={disabled}
             aria-describedby="clam-dis"
-            onChange={(e) => save({ enabled: e.target.checked, path })}
+            onChange={(e) => save({ ...settings.clamav, enabled: e.target.checked, path })}
           />
           {t("settings.clamUse")}
         </label>
         <SavedMark show={saved} />
       </div>
+      {found?.bundled && path.trim() === "" && (
+        <div className="stack" style={{ gap: 4 }}>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={!!settings.clamav.builtin}
+              disabled={!settings.clamav.enabled}
+              aria-describedby="clam-builtin-hint"
+              onChange={(e) => save({ ...settings.clamav, path, builtin: e.target.checked })}
+            />
+            {t("settings.clamBuiltinEngine")}
+          </label>
+          <div className="muted small" id="clam-builtin-hint">
+            {t("settings.clamBuiltinEngineHint")}
+          </div>
+        </div>
+      )}
       {disabled && found !== undefined && (
         <div className="muted small" id="clam-dis">
           {t("settings.clamDisabledHint")}

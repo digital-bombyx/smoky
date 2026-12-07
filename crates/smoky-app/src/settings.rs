@@ -55,6 +55,11 @@ pub struct ClamSettings {
     /// Путь к `clamscan.exe` или его папке; пусто — искать самим.
     #[serde(default)]
     pub path: String,
+    /// Проверять базой ClamAV из комплекта встроенным движком smoky, а не
+    /// `clamd`: быстрее и без отдельного процесса, но только часть
+    /// сигнатур (хэши, хэши секций PE, байтовые шаблоны).
+    #[serde(default)]
+    pub builtin: bool,
 }
 
 pub fn file() -> PathBuf {

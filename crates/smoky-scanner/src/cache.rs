@@ -161,6 +161,10 @@ pub fn stamp(db_fingerprint: &str, opts: &crate::ScanOptions) -> String {
     h.update(smoky_core::rules::DEFAULT_RULES.as_bytes());
     h.update(db_fingerprint.as_bytes());
     h.update([u8::from(opts.heuristics)]);
+    match &opts.clam {
+        Some(c) => h.update(c.fingerprint.as_bytes()),
+        None => h.update(b"no-clam"),
+    }
     match &opts.archives {
         Some(a) => h.update(format!("{a:?}").as_bytes()),
         None => h.update(b"no-archives"),

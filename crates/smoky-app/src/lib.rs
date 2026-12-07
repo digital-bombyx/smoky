@@ -322,6 +322,9 @@ pub struct ScanFilesOptions {
     pub quarantine_alerts: bool,
     /// Проверить файлы ещё и ClamAV (если установлен).
     pub clamav: Option<smoky_scanner::clamav::ClamInfo>,
+    /// Базу ClamAV из комплекта проверяет встроенный движок smoky вместе с
+    /// YARA, а не `clamd` отдельным проходом.
+    pub clamav_builtin: bool,
     /// SHA-256 файлов, которым пользователь доверяет: их обнаружения не
     /// показываются и не уходят в карантин.
     pub trusted_sha256: Vec<String>,
@@ -332,6 +335,8 @@ pub struct ScanFilesOptions {
 
 /// Прогресс проверки файлов: (движок, проверено, всего, файл). Движок —
 /// `"YARA"`, затем `"ClamAV"`; у ClamAV пустой файл — он ещё грузит базу.
+/// Со встроенным движком ClamAV: сначала загрузка его базы (`"ClamAV"`,
+/// пустой файл), затем один проход `"YARA + ClamAV"`.
 pub type ScanProgress<'a> = &'a (dyn Fn(&str, usize, usize, &Path) + Sync);
 
 /// ClamAV из настроек: включён и найден.
@@ -467,6 +472,41 @@ pub fn scan_files(
     let mut skipped = Vec::new();
     let list = smoky_scanner::scan::collect_files(targets, &mut skipped);
     let mut scan_opts = opts.scan.clone();
+    let mut extra = Vec::new();
+    // Встроенный движок ClamAV: база грузится один раз, проверка — в том
+    // же проходе, что и YARA. Не загрузилась — проверит clamd, как обычно
+    let mut clam_builtin = false;
+    if let Some(clam) = opts
+        .clamav
+        .as_ref()
+        .filter(|c| opts.clamav_builtin && c.bundled && c.has_db)
+    {
+        progress("ClamAV", 0, list.len(), Path::new(""));
+        match smoky_scanner::clamsig::ClamDb::load_dir(&paths::clamav().db) {
+            Ok(db) => {
+                extra.push(
+                    Finding::new(
+                        "File Scan",
+                        Severity::Info,
+                        format!(
+                            "ClamAV signatures checked by the built-in engine: {} loaded, {} not supported (logical signatures, bytecode) — {}",
+                            db.stats.total(),
+                            db.stats.unsupported,
+                            clam.version
+                        ),
+                    )
+                    .with_data(&db.stats),
+                );
+                scan_opts.clam = Some(std::sync::Arc::new(db));
+                clam_builtin = true;
+            }
+            Err(e) => extra.push(Finding::new(
+                "File Scan",
+                Severity::Info,
+                format!("Built-in ClamAV engine unavailable, using clamd: {e}"),
+            )),
+        }
+    }
     let cache = opts.use_cache.then(|| {
         let stamp = smoky_scanner::cache::stamp(&db.fingerprint, &scan_opts);
         std::sync::Arc::new(smoky_scanner::cache::ScanCache::load(
@@ -481,15 +521,27 @@ pub fn scan_files(
         &db.rules,
         &scan_opts,
         &files,
-        &|d, t, f| progress("YARA", d, t, f),
+        &|d, t, f| {
+            let engine = if clam_builtin {
+                "YARA + ClamAV"
+            } else {
+                "YARA"
+            };
+            progress(engine, d, t, f)
+        },
     );
     if let Some(c) = cache {
         // Кэш — только ускорение: не сохранился, и ладно
         let _ = c.save();
     }
 
-    let mut extra = Vec::new();
-    if let Some(clam) = opts.clamav.as_ref().filter(|_| !summary.cancelled) {
+    // База движка больше не нужна, а весит сотни МБ
+    scan_opts.clam = None;
+    if let Some(clam) = opts
+        .clamav
+        .as_ref()
+        .filter(|_| !summary.cancelled && !clam_builtin)
+    {
         progress("ClamAV", 0, list.len(), Path::new(""));
         let result = if clam.bundled && !clam.has_db {
             Err("the ClamAV database is not downloaded yet: Settings → ClamAV → Download database (or smoky-cli update-clamav)".to_string())
