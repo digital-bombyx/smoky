@@ -318,19 +318,6 @@ Detection rules live in [`rules/default.toml`](rules/default.toml) and are built
 - **Trusted launcher applications** go to `processes.trusted_launchers`.
 - **MITRE rules** are data (`[[mitre]]` with `when` conditions): new techniques are added without code changes.
 
-## 🗺️ Plan
-
-1. ~~Skeleton and IR triage in the CLI~~ — done.
-2. ~~File scanner: YARA-X + YARA Forge, quarantine, database updates~~ — done.
-3. ~~App on Tauri 2 + React ([palette](docs/palette.md))~~ — done.
-4. ~~"Scan with smoky" in the Explorer context menu, installer and portable version~~ — done.
-5. ~~YARA over process memory, hash reputation (MalwareBazaar / VirusTotal), stale database reminder~~ — done.
-6. ~~File integrity monitoring (like Wazuh FIM), ClamAV as a second engine~~ — done.
-7. ~~MCP server: ask Claude about the results~~ — done.
-8. ~~ClamAV in the box (clamd + freshclam), proxy for downloads~~ — done.
-
-Next: the first release v0.1.0 with a signed installer.
-
 ## 🙏 Acknowledgements
 
 - **[MITRE ATT&CK](https://attack.mitre.org/)** — the technique taxonomy findings are mapped to.
