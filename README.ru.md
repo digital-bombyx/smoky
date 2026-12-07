@@ -340,6 +340,8 @@ pwsh -File .\scripts\build-portable.ps1
 - **[ClamAV](https://www.clamav.net)** (Cisco Talos, GPL-2.0) — второй движок по желанию. Установщик и портативная сборка кладут рядом со smoky его неизменённые `clamd` и `freshclam`; smoky запускает их отдельными программами и не линкует libclamav (см. `NOTICE`).
 - **[MalwareBazaar](https://bazaar.abuse.ch)** (abuse.ch) и **[VirusTotal](https://www.virustotal.com)** — репутация хэшей по ключам пользователя.
 - **[Wazuh](https://wazuh.com)** — идея контроля целостности файлов между запусками.
+- **[goblin](https://github.com/m4b/goblin)** (MIT) — разбор PE для статических эвристик сканера.
+- Идеи эвристик для PE, архивов и автозапуска взяты из разбора других открытых антивирусов, код не копировался: wenle-edr (сочетания импортов, бюджеты для архивов, подпись не оправдывает детекты с названием семейства), [C.U.R.E](https://github.com/MadB0i/C.U.R.E) (без скидки за подпись при атакующей командной строке), [aegis-antivirus](https://github.com/rounak1434/aegis-antivirus) и [HispanShield](https://github.com/murdok1982/HispanShield-antivirus-for-Windows) (двойные расширения), Heretic Antivirus (секции упаковщиков, автозапуск на несуществующий файл), [Amaru](https://github.com/CripterHack/Amaru) (статические проверки PE).
 - Крейты **[sysinfo](https://github.com/GuillaumeGomez/sysinfo)**, **[netstat2](https://github.com/ohadravid/netstat2-rs)**, **[winreg](https://github.com/gentoo90/winreg-rs)**, **[wmi](https://github.com/ohadravid/wmi-rs)** и **[windows-rs](https://github.com/microsoft/windows-rs)** — сбор данных Windows.
 
 ## 🤝 Участие

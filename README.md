@@ -340,6 +340,8 @@ Next: the first release v0.1.0 with a signed installer.
 - **[ClamAV](https://www.clamav.net)** (Cisco Talos, GPL-2.0) — the optional second engine. The installer and the portable build ship its unmodified `clamd` and `freshclam` next to smoky; smoky runs them as separate programs and doesn't link libclamav (see `NOTICE`).
 - **[MalwareBazaar](https://bazaar.abuse.ch)** (abuse.ch) and **[VirusTotal](https://www.virustotal.com)** — hash reputation with the user's own keys.
 - **[Wazuh](https://wazuh.com)** — the idea of file integrity monitoring between runs.
+- **[goblin](https://github.com/m4b/goblin)** (MIT) — PE parsing for the static file heuristics.
+- Ideas for the PE, archive and autorun heuristics came from reviewing other open-source antiviruses; no code was copied: wenle-edr (combinations of imports, archive budgets, signatures not excusing named detections), [C.U.R.E](https://github.com/MadB0i/C.U.R.E) (no signature discount for attack-style command lines), [aegis-antivirus](https://github.com/rounak1434/aegis-antivirus) and [HispanShield](https://github.com/murdok1982/HispanShield-antivirus-for-Windows) (double extensions), Heretic Antivirus (packer sections, autoruns pointing to missing files), [Amaru](https://github.com/CripterHack/Amaru) (static PE checks).
 - Crates **[sysinfo](https://github.com/GuillaumeGomez/sysinfo)**, **[netstat2](https://github.com/ohadravid/netstat2-rs)**, **[winreg](https://github.com/gentoo90/winreg-rs)**, **[wmi](https://github.com/ohadravid/wmi-rs)** and **[windows-rs](https://github.com/microsoft/windows-rs)** — Windows data collection.
 
 ## 🤝 Contributing

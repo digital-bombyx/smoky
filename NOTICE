@@ -46,8 +46,8 @@ smoky is based on IRScout, an incident-response triage script by the same
 author. The detection lists, scoring and false-positive suppression logic were
 ported from it to Rust.
 
-Rust dependencies (sysinfo, netstat2, winreg, windows-rs, serde, regex, clap
-and others) are used under their own licenses (MIT, Apache-2.0 and similar),
+Rust dependencies (sysinfo, netstat2, winreg, windows-rs, goblin, serde, regex,
+clap and others) are used under their own licenses (MIT, Apache-2.0 and similar),
 all compatible with GPL-3.0.
 
 The installer and the portable build ship ClamAV (Copyright (C) Cisco
