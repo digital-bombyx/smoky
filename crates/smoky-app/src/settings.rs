@@ -51,11 +51,20 @@ pub fn file() -> PathBuf {
 
 impl Settings {
     /// Прочитать настройки; нет файла или он битый — по умолчанию.
+    ///
+    /// Битый файл не затирается молча при следующем сохранении: его копия
+    /// остаётся рядом как `settings.json.broken`.
     pub fn load_from(path: &Path) -> Self {
-        let mut s: Self = std::fs::read_to_string(path)
-            .ok()
-            .and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok())
-            .unwrap_or_default();
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return Self::default();
+        };
+        let mut s: Self = match serde_json::from_str(text.trim_start_matches('\u{feff}')) {
+            Ok(s) => s,
+            Err(_) => {
+                let _ = std::fs::copy(path, path.with_extension("json.broken"));
+                return Self::default();
+            }
+        };
         s.reputation.malwarebazaar = unprotect(&s.reputation.malwarebazaar);
         s.reputation.virustotal = unprotect(&s.reputation.virustotal);
         s
@@ -82,7 +91,8 @@ impl Settings {
         disk.reputation.malwarebazaar = protect(&self.reputation.malwarebazaar);
         disk.reputation.virustotal = protect(&self.reputation.virustotal);
         let text = serde_json::to_string_pretty(&disk).expect("serializable");
-        std::fs::write(path, text)
+        // Атомарно: оборванная запись не оставит битый файл
+        smoky_scanner::store::write_atomic(path, text.as_bytes())
     }
 
     pub fn save(&self) -> std::io::Result<()> {
@@ -203,6 +213,7 @@ mod tests {
         assert_eq!(back.reputation.malwarebazaar, "mb");
         std::fs::write(&p, "{ broken").unwrap();
         assert!(!Settings::load_from(&p).auto_lookup);
+        assert!(d.join("settings.json.broken").is_file());
         let _ = std::fs::remove_dir_all(&d);
     }
 

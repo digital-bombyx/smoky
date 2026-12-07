@@ -88,6 +88,10 @@ pub struct MemorySummary {
     pub bytes_scanned: u64,
     /// Процессы, к памяти которых нет доступа (защищённые, системные).
     pub denied: usize,
+    /// Участки, которые YARA не досканировал (таймаут, ошибка): их нельзя
+    /// считать проверенными.
+    #[serde(default)]
+    pub regions_failed: usize,
     pub hits: Vec<MemoryHit>,
 }
 
@@ -104,6 +108,7 @@ fn severity(max_score: i64) -> Severity {
 enum Outcome {
     Scanned {
         regions: usize,
+        failed: usize,
         bytes: u64,
         hit: Option<MemoryHit>,
     },
@@ -117,13 +122,18 @@ fn scan_process(
     opts: &MemoryOptions,
 ) -> Outcome {
     let mut regions = 0;
+    let mut failed = 0;
     let mut bytes = 0u64;
     let mut matches: Vec<RuleMatch> = Vec::new();
     let mut hits = Vec::new();
     let res = reader.for_each_region(t.pid, opts.max_region, &mut |base, protect, data| {
         regions += 1;
         bytes += data.len() as u64;
-        if let Ok(r) = scanner.scan(data) {
+        let scanned = scanner.scan(data);
+        if scanned.is_err() {
+            failed += 1;
+        }
+        if let Ok(r) = scanned {
             let found: Vec<RuleMatch> = r.matching_rules().map(|m| meta_rule(&m)).collect();
             if !found.is_empty() {
                 hits.push(RegionHit {
@@ -158,6 +168,7 @@ fn scan_process(
     });
     Outcome::Scanned {
         regions,
+        failed,
         bytes,
         hit,
     }
@@ -204,11 +215,13 @@ pub fn scan(
             Outcome::Denied => summary.denied += 1,
             Outcome::Scanned {
                 regions,
+                failed,
                 bytes,
                 hit,
             } => {
                 summary.processes_scanned += 1;
                 summary.regions_scanned += regions;
+                summary.regions_failed += failed;
                 summary.bytes_scanned += bytes;
                 summary.hits.extend(hit);
             }
@@ -251,6 +264,12 @@ pub fn findings(summary: &MemorySummary) -> Vec<Finding> {
     );
     if summary.denied > 0 {
         msg.push_str(&format!(", no access to {}", summary.denied));
+    }
+    if summary.regions_failed > 0 {
+        msg.push_str(&format!(
+            ", {} region(s) not fully scanned (timeout or error)",
+            summary.regions_failed
+        ));
     }
     out.push(Finding::new("Memory Scan", Severity::Info, msg));
     out

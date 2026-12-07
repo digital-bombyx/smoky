@@ -398,7 +398,7 @@ fn quarantine_cmd(action: QuarantineAction, dir: Option<PathBuf>) -> Result<(), 
             for e in list {
                 println!(
                     "{}  {}  {}  [{}]",
-                    &e.id[..8],
+                    e.id.get(..8).unwrap_or(&e.id),
                     e.quarantined_at.format("%Y-%m-%d %H:%M"),
                     e.original_path,
                     e.detections.join(", ")

@@ -432,6 +432,7 @@ export function DetectionItem({ d, quarantineId }: { d: Detection; quarantineId?
       await api.quarantineFile(
         d.path,
         d.matches.map((m) => m.rule),
+        d.sha256 || undefined,
       );
       setState("done");
       refreshQuarantine();

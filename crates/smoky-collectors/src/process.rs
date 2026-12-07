@@ -47,6 +47,7 @@ pub fn collect() -> (Vec<ProcessInfo>, u32, Option<u32>) {
                 .user_id()
                 .and_then(|uid| users.get_user_by_id(uid))
                 .map(|u| u.name().to_string()),
+            start_time: p.start_time(),
         })
         .collect();
 

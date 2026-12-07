@@ -195,14 +195,13 @@ pub async fn run_triage(
         // Без прав триаж уходит в отдельный процесс через UAC
         if !smoky_collectors::system::is_admin() {
             let flag = cancel.clone();
-            let path = crate::elevated::run(no_baseline, &mut progress, &move || {
+            let v = crate::elevated::run(no_baseline, &mut progress, &move || {
                 flag.load(Ordering::Relaxed)
             })?;
-            let report = smoky_app::reports::load(&path).map_err(|e| e.to_string())?;
             return Ok(RunResult {
-                report_id: report_id(&path),
-                report_path: path.display().to_string(),
-                report,
+                report_id: report_id(&v.path),
+                report_path: v.path.display().to_string(),
+                report: v.report,
             });
         }
         let opts = smoky_app::TriageOptions {
@@ -345,10 +344,8 @@ fn quarantine() -> Quarantine {
     Quarantine::new(paths::quarantine_dir())
 }
 
-#[tauri::command]
-pub fn quarantine_list() -> Vec<QuarantineEntry> {
-    quarantine().list()
-}
+// Карантин и отчёты читают и хэшируют файлы целиком: в фоновом потоке,
+// иначе синхронная команда в главном потоке замораживает окно.
 
 /// Ошибка карантина — кодом для интерфейса.
 fn q_err(e: smoky_scanner::quarantine::QuarantineError) -> String {
@@ -357,6 +354,7 @@ fn q_err(e: smoky_scanner::quarantine::QuarantineError) -> String {
         E::NotFound(id) => format!("@q_not_found|{id}"),
         E::Exists(p) => format!("@q_exists|{}", p.display()),
         E::Corrupted(id) => format!("@q_corrupted|{id}"),
+        E::Changed(p) => format!("@q_changed|{}", p.display()),
         E::Io(p, e) if e.kind() == std::io::ErrorKind::NotFound => {
             format!("@file_missing|{}", p.display())
         }
@@ -365,37 +363,56 @@ fn q_err(e: smoky_scanner::quarantine::QuarantineError) -> String {
 }
 
 #[tauri::command]
-pub fn quarantine_file(path: String, rules: Vec<String>) -> Res<QuarantineEntry> {
-    quarantine().put(Path::new(&path), rules).map_err(q_err)
+pub async fn quarantine_list() -> Res<Vec<QuarantineEntry>> {
+    blocking(|| Ok(quarantine().list())).await
 }
 
-/// Вернуть файл на исходное место или в `to` («Восстановить как…»).
+/// `sha256` — хэш файла на момент проверки: если файл с тех пор подменили,
+/// в карантин он не уйдёт (и не будет удалён).
 #[tauri::command]
-pub fn quarantine_restore(id: String, to: Option<String>) -> Res<String> {
-    quarantine()
-        .restore(&id, to.as_deref().map(Path::new))
-        .map(|p| p.display().to_string())
-        .map_err(q_err)
-}
-
-#[tauri::command]
-pub fn quarantine_delete(id: String) -> Res<()> {
-    quarantine().delete(&id).map(|_| ()).map_err(q_err)
-}
-
-#[tauri::command]
-pub fn reports_list() -> Vec<reports::ReportEntry> {
-    reports::list(&paths::scans_dir())
+pub async fn quarantine_file(
+    path: String,
+    rules: Vec<String>,
+    sha256: Option<String>,
+) -> Res<QuarantineEntry> {
+    blocking(move || {
+        quarantine()
+            .put_checked(Path::new(&path), rules, sha256.as_deref())
+            .map_err(q_err)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn report_delete(id: String) -> Res<()> {
-    reports::delete_by_id(&paths::scans_dir(), &id).map_err(|e| e.to_string())
+pub async fn quarantine_restore(id: String, to: Option<String>) -> Res<String> {
+    blocking(move || {
+        quarantine()
+            .restore(&id, to.as_deref().map(Path::new))
+            .map(|p| p.display().to_string())
+            .map_err(q_err)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn report_load(id: String) -> Res<Report> {
-    reports::load_by_id(&paths::scans_dir(), &id).map_err(|e| e.to_string())
+pub async fn quarantine_delete(id: String) -> Res<()> {
+    blocking(move || quarantine().delete(&id).map(|_| ()).map_err(q_err)).await
+}
+
+#[tauri::command]
+pub async fn reports_list() -> Res<Vec<reports::ReportEntry>> {
+    blocking(|| Ok(reports::list(&paths::scans_dir()))).await
+}
+
+#[tauri::command]
+pub async fn report_delete(id: String) -> Res<()> {
+    blocking(move || reports::delete_by_id(&paths::scans_dir(), &id).map_err(|e| e.to_string()))
+        .await
+}
+
+#[tauri::command]
+pub async fn report_load(id: String) -> Res<Report> {
+    blocking(move || reports::load_by_id(&paths::scans_dir(), &id).map_err(|e| e.to_string())).await
 }
 
 /// Состояние ключа без самого ключа: в окно ключи не отдаются.

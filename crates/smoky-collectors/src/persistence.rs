@@ -17,18 +17,29 @@ use std::path::Path;
 #[cfg(windows)]
 mod imp {
     use super::*;
-    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_READ};
     use winreg::RegKey;
 
-    /// `HKLM\SOFTWARE\...` → (корень, подключ)
+    /// `HKLM\SOFTWARE\...` → (корень, подключ). HKCU — куст проверяемого
+    /// пользователя: при UAC «через плечо» (пароль другого администратора)
+    /// процесс с правами работает от чужой учётной записи, и его HKCU — не
+    /// тот, где закрепился вредонос.
     fn open(path: &str) -> Option<RegKey> {
         let (hive, sub) = path.split_once('\\')?;
-        let root = match hive.to_ascii_uppercase().as_str() {
-            "HKLM" | "HKEY_LOCAL_MACHINE" => RegKey::predef(HKEY_LOCAL_MACHINE),
-            "HKCU" | "HKEY_CURRENT_USER" => RegKey::predef(HKEY_CURRENT_USER),
-            _ => return None,
-        };
-        root.open_subkey_with_flags(sub, KEY_READ).ok()
+        match hive.to_ascii_uppercase().as_str() {
+            "HKLM" | "HKEY_LOCAL_MACHINE" => RegKey::predef(HKEY_LOCAL_MACHINE)
+                .open_subkey_with_flags(sub, KEY_READ)
+                .ok(),
+            "HKCU" | "HKEY_CURRENT_USER" => match crate::system::target_user_sid() {
+                Some(sid) => RegKey::predef(HKEY_USERS)
+                    .open_subkey_with_flags(format!("{sid}\\{sub}"), KEY_READ)
+                    .ok(),
+                None => RegKey::predef(HKEY_CURRENT_USER)
+                    .open_subkey_with_flags(sub, KEY_READ)
+                    .ok(),
+            },
+            _ => None,
+        }
     }
 
     pub fn run_keys(keys: &[String]) -> Vec<AutorunEntry> {
@@ -89,44 +100,82 @@ mod imp {
 
     pub fn winlogon() -> Option<WinlogonInfo> {
         let k = open(r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon")?;
+        let user_shell = open(r"HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon")
+            .and_then(|u| u.get_value::<String, _>("Shell").ok())
+            .unwrap_or_default();
         Some(WinlogonInfo {
             shell: k.get_value("Shell").unwrap_or_default(),
             userinit: k.get_value("Userinit").unwrap_or_default(),
+            user_shell,
         })
     }
 
+    /// IFEO: `Debugger` (64- и 32-битная ветки) и `SilentProcessExit\
+    /// MonitorProcess` — запуск своей программы при завершении цели.
     pub fn ifeo() -> Vec<IfeoEntry> {
-        let Some(root) =
-            open(r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options")
-        else {
-            return Vec::new();
-        };
-        root.enum_keys()
-            .flatten()
-            .filter_map(|target| {
-                let k = root.open_subkey_with_flags(&target, KEY_READ).ok()?;
-                let debugger: String = k.get_value("Debugger").ok()?;
-                Some(IfeoEntry { target, debugger })
-            })
-            .collect()
+        let mut out = Vec::new();
+        for root in [
+            r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options",
+            r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows NT\CurrentVersion\Image File Execution Options",
+        ] {
+            let Some(root) = open(root) else { continue };
+            for target in root.enum_keys().flatten() {
+                let Ok(k) = root.open_subkey_with_flags(&target, KEY_READ) else {
+                    continue;
+                };
+                if let Ok(debugger) = k.get_value::<String, _>("Debugger") {
+                    out.push(IfeoEntry { target, debugger });
+                }
+            }
+        }
+        if let Some(spe) =
+            open(r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SilentProcessExit")
+        {
+            for target in spe.enum_keys().flatten() {
+                let Ok(k) = spe.open_subkey_with_flags(&target, KEY_READ) else {
+                    continue;
+                };
+                if let Ok(monitor) = k.get_value::<String, _>("MonitorProcess") {
+                    if !monitor.trim().is_empty() {
+                        out.push(IfeoEntry {
+                            target,
+                            debugger: monitor,
+                        });
+                    }
+                }
+            }
+        }
+        out.sort_by(|a, b| {
+            (a.target.to_lowercase(), &a.debugger).cmp(&(b.target.to_lowercase(), &b.debugger))
+        });
+        out.dedup_by(|a, b| a.target.eq_ignore_ascii_case(&b.target) && a.debugger == b.debugger);
+        out
     }
 
-    /// Первые 500 CLSID в HKCU с InprocServer32.
+    /// Все CLSID в HKCU с InprocServer32 или LocalServer32 (без
+    /// ограничения количества: перехват мог оказаться и за 500-м ключом).
     pub fn com() -> Vec<ComEntry> {
         let Some(root) = open(r"HKCU\Software\Classes\CLSID") else {
             return Vec::new();
         };
-        root.enum_keys()
-            .flatten()
-            .take(500)
-            .filter_map(|clsid| {
-                let k = root
-                    .open_subkey_with_flags(format!(r"{clsid}\InprocServer32"), KEY_READ)
-                    .ok()?;
-                let dll: String = k.get_value("").ok()?;
-                (!dll.is_empty()).then_some(ComEntry { clsid, dll })
-            })
-            .collect()
+        let mut out = Vec::new();
+        for clsid in root.enum_keys().flatten() {
+            for server in ["InprocServer32", "LocalServer32"] {
+                let Ok(k) = root.open_subkey_with_flags(format!(r"{clsid}\{server}"), KEY_READ)
+                else {
+                    continue;
+                };
+                if let Ok(dll) = k.get_value::<String, _>("") {
+                    if !dll.is_empty() {
+                        out.push(ComEntry {
+                            clsid: clsid.clone(),
+                            dll,
+                        });
+                    }
+                }
+            }
+        }
+        out
     }
 }
 
@@ -202,8 +251,72 @@ fn modified(meta: &std::fs::Metadata) -> Option<DateTime<Local>> {
     meta.modified().ok().map(DateTime::<Local>::from)
 }
 
+/// Переменная окружения проверяемого пользователя: APPDATA и USERPROFILE
+/// при UAC «через плечо» берутся из его профиля, а не из профиля
+/// администратора, от которого работает процесс.
 fn env(name: &str) -> Option<String> {
+    if let Some(profile) = crate::system::target_user_profile() {
+        match name {
+            "USERPROFILE" => return Some(profile),
+            "APPDATA" => return Some(format!(r"{profile}\AppData\Roaming")),
+            "LOCALAPPDATA" => return Some(format!(r"{profile}\AppData\Local")),
+            _ => {}
+        }
+    }
     std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+/// Читаемые строки ярлыка (ASCII и UTF-16): цель и аргументы без разбора
+/// формата `.lnk`.
+pub fn link_strings(bytes: &[u8]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let printable = |c: u16| (0x20..0x7f).contains(&c) || (0x400..0x500).contains(&c);
+    // UTF-16LE
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| u16::from_le_bytes(c))
+        .collect();
+    let mut cur = Vec::new();
+    for &u in &units {
+        if printable(u) {
+            cur.push(u);
+        } else {
+            if cur.len() >= 6 {
+                out.push(String::from_utf16_lossy(&cur));
+            }
+            cur.clear();
+        }
+    }
+    if cur.len() >= 6 {
+        out.push(String::from_utf16_lossy(&cur));
+    }
+    // ASCII
+    let mut cur = String::new();
+    for &b in bytes {
+        if (0x20..0x7f).contains(&b) {
+            cur.push(b as char);
+        } else {
+            if cur.len() >= 6 {
+                out.push(std::mem::take(&mut cur));
+            }
+            cur.clear();
+        }
+    }
+    if cur.len() >= 6 {
+        out.push(cur);
+    }
+    out.dedup();
+    let mut s = out.join(" | ");
+    if s.len() > 2048 {
+        let mut end = 2048;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.truncate(end);
+    }
+    s
 }
 
 /// Файлы в папках автозагрузки пользователя и всех пользователей.
@@ -234,11 +347,19 @@ pub fn startup_items() -> Vec<StartupItem> {
                 .extension()
                 .map(|x| format!(".{}", x.to_string_lossy().to_lowercase()))
                 .unwrap_or_default();
+            let link_strings = if extension == ".lnk" && meta.len() < 1024 * 1024 {
+                std::fs::read(e.path())
+                    .map(|b| link_strings(&b))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
             out.push(StartupItem {
                 folder: dir.clone(),
                 name,
                 extension,
                 last_write: modified(&meta),
+                link_strings,
             });
         }
     }

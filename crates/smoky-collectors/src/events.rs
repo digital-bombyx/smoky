@@ -10,8 +10,10 @@ use smoky_core::snapshot::SecurityEvent;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-/// Сколько событий брать из одного журнала (самые свежие).
-pub const MAX_EVENTS: usize = 5000;
+/// Сколько событий брать на один ID (самые свежие). Лимит отдельный для
+/// каждого ID: иначе шумные 4624/4688 вытесняли бы редкие 1102 (очистка
+/// журнала) и 4720 (новая учётная запись).
+pub const MAX_EVENTS_PER_ID: usize = 2000;
 
 const WINDOW_MS: u64 = 24 * 60 * 60 * 1000;
 
@@ -58,7 +60,7 @@ pub fn parse_event_xml(xml: &str) -> Option<SecurityEvent> {
 }
 
 #[cfg(windows)]
-fn query(channel: &str, ids: &[u32]) -> Option<Vec<SecurityEvent>> {
+fn query(channel: &str, ids: &[u32], limit: usize) -> Option<Vec<SecurityEvent>> {
     use windows::core::HSTRING;
     use windows::Win32::System::EventLog::{
         EvtClose, EvtNext, EvtQuery, EvtQueryChannelPath, EvtQueryReverseDirection, EvtRender,
@@ -79,7 +81,7 @@ fn query(channel: &str, ids: &[u32]) -> Option<Vec<SecurityEvent>> {
         .ok()?;
 
         let mut buf: Vec<u16> = vec![0; 16 * 1024];
-        'outer: while out.len() < MAX_EVENTS {
+        'outer: while out.len() < limit {
             let mut handles = [0isize; 64];
             let mut got = 0u32;
             if EvtNext(q, &mut handles, 1000, 0, &mut got).is_err() || got == 0 {
@@ -121,7 +123,7 @@ fn query(channel: &str, ids: &[u32]) -> Option<Vec<SecurityEvent>> {
                     }
                 }
                 let _ = EvtClose(h);
-                if out.len() >= MAX_EVENTS {
+                if out.len() >= limit {
                     // закрыть оставшиеся хэндлы пачки
                     for &rest in &batch[i + 1..] {
                         let _ = EvtClose(EVT_HANDLE(rest));
@@ -140,8 +142,18 @@ fn query(channel: &str, ids: &[u32]) -> Option<Vec<SecurityEvent>> {
 #[cfg(windows)]
 pub fn collect(ids: &[u32]) -> Option<Vec<SecurityEvent>> {
     let (system, security): (Vec<u32>, Vec<u32>) = ids.iter().partition(|&&i| i == 7045);
-    let mut events = query("Security", &security)?;
-    events.extend(query("System", &system).unwrap_or_default());
+    let mut events = Vec::new();
+    for (i, id) in security.iter().enumerate() {
+        match query("Security", &[*id], MAX_EVENTS_PER_ID) {
+            Some(e) => events.extend(e),
+            // Первый запрос не прошёл — журнал недоступен (нет прав)
+            None if i == 0 => return None,
+            None => {}
+        }
+    }
+    for id in &system {
+        events.extend(query("System", &[*id], MAX_EVENTS_PER_ID).unwrap_or_default());
+    }
     Some(events)
 }
 

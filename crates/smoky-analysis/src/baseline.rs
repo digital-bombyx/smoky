@@ -59,7 +59,8 @@ impl Baseline {
             Box::new(
                 s.tasks
                     .iter()
-                    .map(|t| format!("{}{}|{}", t.path, t.name, t.actions)),
+                    // С аргументами: смена `-enc …` у той же программы — изменение
+                    .map(|t| format!("{}{}|{}|{}", t.path, t.name, t.actions, t.arguments)),
             ),
         );
         put(
@@ -68,12 +69,14 @@ impl Baseline {
                 s.wmi
                     .filters
                     .iter()
-                    .map(|f| format!("Filter|{}", f.name))
+                    .map(|f| format!("Filter|{}|{}", f.name, f.query))
+                    // Класс и команда потребителя: подмена команды у
+                    // системного имени тоже изменение
                     .chain(
                         s.wmi
                             .consumers
                             .iter()
-                            .map(|c| format!("Consumer|{}", c.name)),
+                            .map(|c| format!("Consumer|{}|{}|{}", c.name, c.kind, c.command)),
                     ),
             ),
         );

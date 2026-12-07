@@ -14,6 +14,10 @@ pub struct ProcessInfo {
     pub exe: Option<String>,
     pub cmdline: String,
     pub owner: Option<String>,
+    /// Время запуска, секунды Unix (0 — неизвестно). Нужно, чтобы не
+    /// принять за родителя процесс с переиспользованным PID.
+    #[serde(default)]
+    pub start_time: u64,
 }
 
 impl ProcessInfo {
@@ -92,6 +96,9 @@ pub struct PrefetchEntry {
 pub struct WinlogonInfo {
     pub shell: String,
     pub userinit: String,
+    /// `Shell` из HKCU (переопределяет системный для пользователя).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub user_shell: String,
 }
 
 /// IFEO: отладчик, назначенный программе.
@@ -109,6 +116,10 @@ pub struct StartupItem {
     /// Расширение в нижнем регистре с точкой: `.lnk`
     pub extension: String,
     pub last_write: Option<DateTime<Local>>,
+    /// Для `.lnk`: читаемые строки ярлыка (цель, аргументы) — без
+    /// разбора формата, для эвристик.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub link_strings: String,
 }
 
 /// Файл профиля PowerShell.
@@ -230,6 +241,10 @@ pub struct DefenseConfig {
     pub firewall_profiles: Vec<FirewallProfile>,
     /// Антивирусы и фаерволы, зарегистрированные в Центре безопасности.
     pub av_products: Vec<String>,
+    /// `pathToSignedProductExe` сторонних антивирусов (не Defender): по
+    /// ним проверяем, что регистрация не поддельная (defendnot и т.п.).
+    #[serde(default)]
+    pub av_product_exes: Vec<String>,
     pub firewall_products: Vec<String>,
     /// Включённые правила, разрешающие входящие для конкретной программы.
     pub firewall_inbound_allow: Vec<FirewallRule>,
@@ -251,7 +266,7 @@ pub struct BitsJob {
     pub files: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ServiceInfo {
     pub name: String,
     pub display_name: String,

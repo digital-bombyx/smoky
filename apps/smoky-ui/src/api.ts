@@ -139,8 +139,8 @@ export const api = {
   shellRegister: (lang: string) => invoke<void>("shell_register", { lang }),
   shellUnregister: () => invoke<void>("shell_unregister"),
   quarantineList: () => invoke<QuarantineEntry[]>("quarantine_list"),
-  quarantineFile: (path: string, rules: string[]) =>
-    invoke<QuarantineEntry>("quarantine_file", { path, rules }),
+  quarantineFile: (path: string, rules: string[], sha256?: string) =>
+    invoke<QuarantineEntry>("quarantine_file", { path, rules, sha256 }),
   quarantineRestore: (id: string, to?: string) => invoke<string>("quarantine_restore", { id, to: to ?? null }),
   quarantineDelete: (id: string) => invoke<void>("quarantine_delete", { id }),
   reportsList: () => invoke<ReportEntry[]>("reports_list"),

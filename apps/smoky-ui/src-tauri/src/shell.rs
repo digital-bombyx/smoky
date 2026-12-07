@@ -27,9 +27,20 @@ pub fn scan_paths(args: &[String]) -> Vec<String> {
         Some(i) => args[i + 1..]
             .iter()
             .filter(|a| !a.is_empty() && !a.starts_with("--"))
-            .cloned()
+            .map(|a| fix_drive_arg(a))
             .collect(),
         None => Vec::new(),
+    }
+}
+
+/// Проводник передаёт корень диска как `"D:\"`, а по правилам разбора
+/// командной строки `\"` — это кавычка внутри аргумента: приходит `D:"`.
+/// Возвращаем завершающий `\`.
+fn fix_drive_arg(a: &str) -> String {
+    match a.strip_suffix('"') {
+        Some(rest) if rest.ends_with(':') => format!("{rest}\\"),
+        Some(rest) => rest.to_string(),
+        None => a.to_string(),
     }
 }
 
@@ -151,6 +162,8 @@ mod tests {
             scan_paths(&s(&["--scan", "C:\\a b\\x.exe", "D:\\"])),
             s(&["C:\\a b\\x.exe", "D:\\"])
         );
+        // Корень диска из меню проводника приходит как `D:"`
+        assert_eq!(scan_paths(&s(&["--scan", "D:\""])), s(&["D:\\"]));
         assert!(scan_paths(&s(&[])).is_empty());
         assert!(scan_paths(&s(&["C:\\x.exe"])).is_empty());
     }

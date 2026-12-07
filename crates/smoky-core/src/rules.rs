@@ -330,7 +330,14 @@ impl Rules {
             ifeo_whitelist: lower_set(ps.ifeo_whitelist),
             ifeo_telemetry_targets: lower_set(ps.ifeo_telemetry_targets),
             ifeo_security_targets: lower_set(ps.ifeo_security_targets),
-            task_whitelist: res(&ps.task_whitelist)?,
+            // Якорь в начале имени: `OneDrive` не должен пропускать
+            // `Evil_OneDrive`; сопоставление продолжений (`…TaskMachineUA`)
+            // допускаем, но анализ задач дополнительно требует подпись
+            task_whitelist: ps
+                .task_whitelist
+                .iter()
+                .map(|p| re(&format!("^(?:{p})")))
+                .collect::<Result<_, _>>()?,
             bits_url_whitelist: re(&ps.bits_url_whitelist)?,
         };
 

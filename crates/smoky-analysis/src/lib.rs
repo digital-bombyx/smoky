@@ -9,6 +9,7 @@ pub mod checks;
 pub mod defense;
 pub mod fim;
 pub mod process;
+pub mod winpath;
 
 use smoky_core::snapshot::{SignatureInfo, SystemSnapshot};
 use smoky_core::{Finding, Rules};
@@ -33,10 +34,10 @@ pub fn analyze(
     findings.extend(checks::tasks_services_autoruns(snapshot, rules, files));
     findings.extend(checks::winlogon(snapshot));
     findings.extend(checks::ifeo(snapshot, rules));
-    findings.extend(checks::startup_profiles_com(snapshot));
+    findings.extend(checks::startup_profiles_com(snapshot, rules));
     findings.extend(defense::wmi(snapshot, rules));
     findings.extend(defense::bits(snapshot, rules));
-    findings.extend(defense::defender(snapshot, rules));
+    findings.extend(defense::defender(snapshot, rules, files));
     findings.extend(defense::events(snapshot));
     findings.extend(defense::config(snapshot, rules));
     findings

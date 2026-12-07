@@ -16,6 +16,8 @@ use serde_json::{json, Map, Value};
 use smoky_core::{Finding, Report, Severity};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 /// Версии с рукопожатием `initialize`.
 const LEGACY_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -41,6 +43,7 @@ Triage itself can't be started from here: it needs administrator rights, ask the
 pub struct Server {
     pub scans: PathBuf,
     pub quarantine: PathBuf,
+    pub session: Session,
 }
 
 impl Default for Server {
@@ -48,8 +51,61 @@ impl Default for Server {
         Self {
             scans: paths::scans_dir(),
             quarantine: paths::quarantine_dir(),
+            session: Session::default(),
         }
     }
+}
+
+/// Сколько проверок файлов за сеанс: каждая пишет отчёт, и ИИ в цикле
+/// иначе завалил бы ими каталог.
+pub const MAX_SCANS_PER_SESSION: usize = 30;
+/// Больше файлов за одну проверку из MCP не берём: `C:\` целиком — часы.
+pub const MAX_MCP_FILES: usize = 20_000;
+/// Предел времени одной проверки из MCP.
+pub const MCP_SCAN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Состояние сеанса: счётчик проверок и флаг отмены текущего вызова.
+#[derive(Default)]
+pub struct Session {
+    scans: std::sync::atomic::AtomicUsize,
+    /// id текущего `tools/call` и его флаг отмены (`notifications/cancelled`).
+    current: std::sync::Mutex<Option<(Value, Arc<AtomicBool>)>>,
+}
+
+impl Session {
+    fn cancel_flag(&self) -> Option<Arc<AtomicBool>> {
+        self.current
+            .lock()
+            .ok()
+            .and_then(|c| c.as_ref().map(|(_, f)| f.clone()))
+    }
+
+    /// Отменить вызов с этим id (если он сейчас идёт).
+    pub fn cancel(&self, request_id: &Value) {
+        if let Ok(c) = self.current.lock() {
+            if let Some((id, flag)) = c.as_ref() {
+                if id == request_id {
+                    flag.store(true, Ordering::Relaxed);
+                }
+            }
+        }
+    }
+}
+
+/// Путь от ИИ: только абсолютный локальный. UNC (`\\host\share`) и пути
+/// устройств — нет: по подсказке из текста находки (prompt-injection)
+/// обращение к `\\attacker\share` отдало бы NTLM-хэш пользователя.
+pub fn check_mcp_path(p: &str) -> Result<PathBuf, String> {
+    let t = p.trim();
+    let slashes = t.replace('/', "\\");
+    if slashes.starts_with("\\\\") || slashes.starts_with("\\??\\") {
+        return Err(format!("{t}: network and device paths are not allowed"));
+    }
+    let path = PathBuf::from(t);
+    if !path.is_absolute() {
+        return Err(format!("{t}: absolute local path required"));
+    }
+    Ok(path)
 }
 
 fn server_info() -> Value {
@@ -353,24 +409,61 @@ impl Server {
             .ok_or("paths is required")?
             .iter()
             .filter_map(Value::as_str)
-            .map(PathBuf::from)
-            .collect();
+            .map(check_mcp_path)
+            .collect::<Result<_, _>>()?;
         if targets.is_empty() {
             return Err("paths is empty".into());
         }
         if let Some(p) = targets.iter().find(|p| !p.exists()) {
             return Err(format!("not found: {}", p.display()));
         }
+        if self.session.scans.load(Ordering::Relaxed) >= MAX_SCANS_PER_SESSION {
+            return Err(format!(
+                "scan limit for this session reached ({MAX_SCANS_PER_SESSION}); ask the user to scan in the smoky app"
+            ));
+        }
+        let mut skipped = Vec::new();
+        let count = smoky_scanner::scan::collect_files(&targets, &mut skipped).len();
+        if count > MAX_MCP_FILES {
+            return Err(format!(
+                "{count} files — more than {MAX_MCP_FILES}; narrow the path or scan in the smoky app"
+            ));
+        }
+        self.session.scans.fetch_add(1, Ordering::Relaxed);
         let db = crate::load_db(None).map_err(|e| e.to_string())?;
+        // Отмена — по `notifications/cancelled` или по таймауту
+        let cancel = self
+            .session
+            .cancel_flag()
+            .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+        let done = Arc::new(AtomicBool::new(false));
+        {
+            let (cancel, done) = (cancel.clone(), done.clone());
+            std::thread::spawn(move || {
+                let start = std::time::Instant::now();
+                while !done.load(Ordering::Relaxed) {
+                    if start.elapsed() > MCP_SCAN_TIMEOUT {
+                        cancel.store(true, Ordering::Relaxed);
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+            });
+        }
         let settings = crate::settings::Settings::load();
         let opts = crate::ScanFilesOptions {
             out_dir: Some(self.scans.clone()),
             clamav: crate::clamav_from_settings(&settings),
             trusted_sha256: settings.trusted_sha256(),
+            scan: smoky_scanner::ScanOptions {
+                cancel: Some(cancel),
+                ..Default::default()
+            },
             ..Default::default()
         };
-        let res =
-            crate::scan_files(&targets, &db, &opts, &|_, _, _, _| {}).map_err(|e| e.to_string())?;
+        let res = crate::scan_files(&targets, &db, &opts, &|_, _, _, _| {});
+        done.store(true, Ordering::Relaxed);
+        let res = res.map_err(|e| e.to_string())?;
         let detections: Vec<Value> = res
             .summary
             .detections
@@ -391,6 +484,7 @@ impl Server {
             "report_id": res.report_path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()),
             "signature_db_downloaded": !db.builtin_only,
             "warning": db.builtin_only.then_some("The signature database isn't downloaded: only the built-in EICAR test rule ran. Ask the user to update it in the smoky app (Overview) or run `smoky-cli update-rules`."),
+            "cancelled": res.summary.cancelled,
             "files_scanned": res.summary.files_scanned,
             "bytes_scanned": res.summary.bytes_scanned,
             "skipped": res.summary.skipped.len(),
@@ -529,7 +623,14 @@ impl Server {
                     .get("arguments")
                     .cloned()
                     .unwrap_or_else(|| json!({}));
-                match self.tool_result(name, &args) {
+                if let Ok(mut c) = self.session.current.lock() {
+                    *c = Some((id.clone(), Arc::new(AtomicBool::new(false))));
+                }
+                let r = self.tool_result(name, &args);
+                if let Ok(mut c) = self.session.current.lock() {
+                    *c = None;
+                }
+                match r {
                     Some(r) => finish(r),
                     None => rpc_error(&id, -32602, &format!("Unknown tool: {name}"), None),
                 }
@@ -538,38 +639,76 @@ impl Server {
         })
     }
 
+    /// Ответ на строку ввода: одно сообщение или пакет (массив).
+    fn reply(&self, line: &str) -> Option<Value> {
+        match serde_json::from_str::<Value>(line) {
+            Ok(Value::Array(batch)) if batch.is_empty() => Some(rpc_error(
+                &Value::Null,
+                -32600,
+                "Invalid Request: empty batch",
+                None,
+            )),
+            Ok(Value::Array(batch)) => {
+                let replies: Vec<Value> = batch.iter().filter_map(|m| self.handle(m)).collect();
+                (!replies.is_empty()).then(|| Value::Array(replies))
+            }
+            Ok(msg) => self.handle(&msg),
+            Err(e) => Some(rpc_error(
+                &Value::Null,
+                -32700,
+                &format!("Parse error: {e}"),
+                None,
+            )),
+        }
+    }
+
     /// Обслуживать клиента до конца ввода. Логи — только в stderr: stdout
     /// принадлежит протоколу.
-    pub fn serve(&self, input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
-        for line in input.lines() {
-            let line = line?;
-            let line = line.trim();
-            if line.is_empty() {
-                continue;
+    ///
+    /// Ввод читает отдельный поток: пока идёт долгая проверка файлов,
+    /// `notifications/cancelled` от клиента должно дойти и отменить её.
+    pub fn serve(&self, input: impl BufRead + Send, mut output: impl Write) -> std::io::Result<()> {
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                for line in input.lines() {
+                    let Ok(line) = line else { break };
+                    let line = line.trim().to_string();
+                    if line.is_empty() {
+                        continue;
+                    }
+                    // Отмена обрабатывается сразу, не в очереди
+                    if let Ok(msg) = serde_json::from_str::<Value>(&line) {
+                        if msg.get("method").and_then(Value::as_str)
+                            == Some("notifications/cancelled")
+                        {
+                            if let Some(id) = msg.get("params").and_then(|p| p.get("requestId")) {
+                                self.session.cancel(id);
+                            }
+                            continue;
+                        }
+                    }
+                    if tx.send(line).is_err() {
+                        break;
+                    }
+                }
+            });
+            for line in rx {
+                if let Some(r) = self.reply(&line) {
+                    writeln!(output, "{r}")?;
+                    output.flush()?;
+                }
             }
-            let reply = match serde_json::from_str::<Value>(line) {
-                Ok(msg) => self.handle(&msg),
-                Err(e) => Some(rpc_error(
-                    &Value::Null,
-                    -32700,
-                    &format!("Parse error: {e}"),
-                    None,
-                )),
-            };
-            if let Some(r) = reply {
-                writeln!(output, "{r}")?;
-                output.flush()?;
-            }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 }
 
 /// Запустить сервер на stdin/stdout процесса.
 pub fn serve_stdio() -> std::io::Result<()> {
-    let stdin = std::io::stdin();
+    let stdin = std::io::BufReader::new(std::io::stdin());
     let stdout = std::io::stdout();
-    Server::default().serve(stdin.lock(), stdout.lock())
+    Server::default().serve(stdin, stdout.lock())
 }
 
 #[cfg(test)]
@@ -604,9 +743,42 @@ mod tests {
             Server {
                 scans,
                 quarantine: dir.join("quarantine"),
+                session: Session::default(),
             },
             dir,
         )
+    }
+
+    #[test]
+    fn mcp_rejects_network_and_relative_paths() {
+        assert!(check_mcp_path(r"\\attacker\share\x").is_err());
+        assert!(check_mcp_path("//attacker/share").is_err());
+        assert!(check_mcp_path(r"\\?\C:\x").is_err());
+        assert!(check_mcp_path("relative/dir").is_err());
+        let abs = std::env::temp_dir();
+        assert!(check_mcp_path(&abs.display().to_string()).is_ok());
+    }
+
+    #[test]
+    fn batch_requests_get_batch_reply() {
+        let (s, dir) = server();
+        let r = s
+            .reply(r#"[{"jsonrpc":"2.0","id":1,"method":"ping","params":{}},{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":2,"method":"ping","params":{}}]"#)
+            .unwrap();
+        assert_eq!(r.as_array().map(Vec::len), Some(2));
+        assert!(s.reply("[]").unwrap()["error"].is_object());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cancel_sets_flag_for_matching_request() {
+        let s = Session::default();
+        let flag = Arc::new(AtomicBool::new(false));
+        *s.current.lock().unwrap() = Some((json!(7), flag.clone()));
+        s.cancel(&json!(8));
+        assert!(!flag.load(Ordering::Relaxed));
+        s.cancel(&json!(7));
+        assert!(flag.load(Ordering::Relaxed));
     }
 
     fn call(s: &Server, name: &str, args: Value) -> Value {
@@ -742,21 +914,26 @@ pub mod claude_desktop {
     }
 
     fn write(path: &Path, v: &Value) -> Result<(), String> {
-        // Один раз сохраняем исходный файл — вдруг пользователь захочет назад
+        // Перед каждой записью сохраняем текущий файл — вдруг пользователь
+        // захочет назад; сама запись атомарная, чтобы сбой не оставил
+        // конфиг Claude битым
         let bak = path.with_extension("json.smoky-backup");
-        if path.is_file() && !bak.exists() {
+        if path.is_file() {
             let _ = std::fs::copy(path, &bak);
         }
         let text = serde_json::to_string_pretty(v).map_err(|e| e.to_string())?;
-        std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+        smoky_scanner::store::write_atomic(path, text.as_bytes())
+            .map_err(|e| format!("{}: {e}", path.display()))
     }
 
-    /// Запись в конфиге указывает на этот exe.
+    /// Запись в конфиге указывает на этот exe (без учёта регистра — пути
+    /// Windows).
     pub fn is_registered(config: &Path, exe: &Path) -> bool {
+        let exe = exe.display().to_string().to_lowercase();
         read(config).ok().is_some_and(|v| {
             v["mcpServers"][NAME]["command"]
                 .as_str()
-                .is_some_and(|c| Path::new(c) == exe)
+                .is_some_and(|c| c.to_lowercase() == exe)
         })
     }
 

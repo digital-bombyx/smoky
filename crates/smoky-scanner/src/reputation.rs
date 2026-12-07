@@ -140,22 +140,32 @@ pub fn parse_virustotal(sha256: &str, body: &str) -> Verdict {
     let stats = &a["last_analysis_stats"];
     let n = |k: &str| stats[k].as_u64().unwrap_or(0);
     let bad = n("malicious");
-    let total = bad + n("suspicious") + n("undetected") + n("harmless");
+    let suspicious = n("suspicious");
+    let total = bad + suspicious + n("undetected") + n("harmless");
     let link = format!("https://www.virustotal.com/gui/file/{sha256}");
-    if bad == 0 {
+    // Нет статистики (анализ не готов) — это не «чисто»: пользователь может
+    // поверить и восстановить файл из карантина
+    if total == 0 {
+        return Verdict::NotFound;
+    }
+    if bad == 0 && suspicious == 0 {
         return Verdict::Clean { link };
     }
     let label = a["popular_threat_classification"]["suggested_threat_label"]
         .as_str()
         .map(String::from)
-        .unwrap_or_else(|| "malicious".into());
+        .unwrap_or_else(|| if bad > 0 { "malicious" } else { "suspicious" }.into());
     let first_seen = a["first_submission_date"]
         .as_i64()
         .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
         .map(|d| d.format("%Y-%m-%d").to_string());
     Verdict::Known {
         label,
-        detections: Some(format!("{bad}/{total}")),
+        detections: Some(if bad == 0 {
+            format!("{bad}/{total} (+{suspicious} suspicious)")
+        } else {
+            format!("{bad}/{total}")
+        }),
         first_seen,
         link,
     }
@@ -184,10 +194,49 @@ fn virustotal(agent: &ureq::Agent, key: &str, sha256: &str) -> Verdict {
     }
 }
 
+/// Ограничитель частоты: не больше `per_minute` запросов за любые 60 с.
+/// Публичный ключ VirusTotal — 4 запроса в минуту; без паузы все хэши
+/// после четвёртого получали бы 429.
+pub struct Pacer {
+    per_minute: usize,
+    window: std::time::Duration,
+    recent: std::collections::VecDeque<std::time::Instant>,
+}
+
+impl Pacer {
+    pub fn new(per_minute: usize) -> Self {
+        Self {
+            per_minute: per_minute.max(1),
+            window: std::time::Duration::from_secs(60),
+            recent: Default::default(),
+        }
+    }
+
+    /// Сколько ждать перед следующим запросом (и записать его).
+    pub fn next_delay(&mut self, now: std::time::Instant) -> std::time::Duration {
+        while self
+            .recent
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= self.window)
+        {
+            self.recent.pop_front();
+        }
+        let wait = if self.recent.len() >= self.per_minute {
+            let oldest = self.recent[self.recent.len() - self.per_minute];
+            self.window.saturating_sub(now.duration_since(oldest))
+        } else {
+            std::time::Duration::ZERO
+        };
+        self.recent.push_back(now + wait);
+        wait
+    }
+}
+
 /// Спросить сервисы, для которых есть ключ. Повторы хэшей схлопываются.
 pub fn lookup(keys: &Keys, hashes: &[String]) -> Vec<Reputation> {
     let agent = crate::update::agent();
     let mut seen = std::collections::HashSet::new();
+    let mut vt_pacer = Pacer::new(4);
     hashes
         .iter()
         .map(|h| h.trim().to_ascii_lowercase())
@@ -195,8 +244,10 @@ pub fn lookup(keys: &Keys, hashes: &[String]) -> Vec<Reputation> {
         .map(|h| Reputation {
             malwarebazaar: (!keys.malwarebazaar.trim().is_empty())
                 .then(|| malwarebazaar(&agent, &keys.malwarebazaar, &h)),
-            virustotal: (!keys.virustotal.trim().is_empty())
-                .then(|| virustotal(&agent, &keys.virustotal, &h)),
+            virustotal: (!keys.virustotal.trim().is_empty()).then(|| {
+                std::thread::sleep(vt_pacer.next_delay(std::time::Instant::now()));
+                virustotal(&agent, &keys.virustotal, &h)
+            }),
             sha256: h,
         })
         .collect()
@@ -207,6 +258,25 @@ mod tests {
     use super::*;
 
     const H: &str = "094fd325049b8a9cf6d3e5ef2a6d4cc6a567d7d49c35f8bb8dd9e3c6acf3d78d";
+
+    #[test]
+    fn virustotal_suspicious_or_empty_is_not_clean() {
+        let susp = r#"{"data":{"attributes":{"last_analysis_stats":{"malicious":0,"suspicious":3,"undetected":60}}}}"#;
+        assert!(matches!(parse_virustotal(H, susp), Verdict::Known { .. }));
+        let empty = r#"{"data":{"attributes":{}}}"#;
+        assert!(matches!(parse_virustotal(H, empty), Verdict::NotFound));
+    }
+
+    #[test]
+    fn pacer_spaces_requests() {
+        let t0 = std::time::Instant::now();
+        let mut p = Pacer::new(4);
+        for _ in 0..4 {
+            assert_eq!(p.next_delay(t0), std::time::Duration::ZERO);
+        }
+        let d = p.next_delay(t0 + std::time::Duration::from_secs(10));
+        assert_eq!(d, std::time::Duration::from_secs(50));
+    }
 
     #[test]
     fn malwarebazaar_known_and_missing() {

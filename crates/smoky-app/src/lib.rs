@@ -56,7 +56,7 @@ pub fn baseline_diff(path: &Path, snapshot: &SystemSnapshot) -> Finding {
         },
     };
     if let Ok(json) = serde_json::to_string_pretty(&current) {
-        let _ = std::fs::write(path, json);
+        let _ = smoky_scanner::store::write_atomic(path, json.as_bytes());
     }
     finding
 }
@@ -82,7 +82,7 @@ pub fn fim_diff(
         },
     };
     if let Ok(json) = serde_json::to_string_pretty(&current) {
-        let _ = std::fs::write(path, json);
+        let _ = smoky_scanner::store::write_atomic(path, json.as_bytes());
     }
     findings
 }
@@ -148,6 +148,11 @@ pub fn triage(
     let scans = opts.out_dir.clone().unwrap_or_else(paths::scans_dir);
     std::fs::create_dir_all(&scans)
         .map_err(|e| AppError::Io(format!("{}: {e}", scans.display())))?;
+    // Снимки для сравнения — в защищённом каталоге, если он есть
+    let state = opts.out_dir.clone().unwrap_or_else(paths::state_dir);
+    std::fs::create_dir_all(&state)
+        .map_err(|e| AppError::Io(format!("{}: {e}", state.display())))?;
+    findings.extend(trust_findings(&rules_path));
     if opts.cancelled() {
         return Err(AppError::Cancelled);
     }
@@ -157,7 +162,7 @@ pub fn triage(
             last,
             "Checking file integrity",
         );
-        findings.extend(fim_diff(&scans.join("fim.json"), &rules, &files));
+        findings.extend(fim_diff(&state.join("fim.json"), &rules, &files));
     }
     if opts.cancelled() {
         return Err(AppError::Cancelled);
@@ -170,7 +175,18 @@ pub fn triage(
         return Err(AppError::Cancelled);
     }
     if !opts.no_baseline {
-        findings.push(baseline_diff(&scans.join("baseline.json"), &snapshot));
+        // Без прав задачи, журнал Security и исключения Defender не видны:
+        // такой снимок, записанный как baseline, следующий прогон с правами
+        // показал бы как «всё добавлено»
+        if snapshot.is_admin {
+            findings.push(baseline_diff(&state.join("baseline.json"), &snapshot));
+        } else {
+            findings.push(Finding::new(
+                "Baseline Diff",
+                Severity::Info,
+                "Baseline comparison skipped — run as administrator",
+            ));
+        }
     }
     sort_findings(&mut findings);
 
@@ -188,6 +204,33 @@ pub fn triage(
         report_path,
         snapshot,
     })
+}
+
+/// Предупреждения о доверии к окружению процесса с правами.
+fn trust_findings(rules_path: &Path) -> Vec<Finding> {
+    let mut out = Vec::new();
+    if !cfg!(windows) || !paths::elevated() {
+        return out;
+    }
+    let user_rules = paths::data_dir().join("rules.toml");
+    if user_rules.is_file() && user_rules != rules_path {
+        out.push(Finding::new(
+            "smoky",
+            Severity::Info,
+            format!(
+                "User rules file {} is not applied with administrator rights — put rules.toml next to smoky.exe instead",
+                user_rules.display()
+            ),
+        ));
+    }
+    if !paths::exe_dir_protected() {
+        out.push(Finding::new(
+            "smoky",
+            Severity::Warn,
+            "smoky runs with administrator rights from a folder any program can write to (portable copy or per-user install): its files and saved state could be tampered with — install smoky for all users",
+        ));
+    }
+    out
 }
 
 /// Чтение памяти через `smoky-collectors`.
@@ -216,7 +259,15 @@ const MEMORY_SKIP: [&str; 5] = [
 /// YARA по исполняемой памяти процессов. Без скачанной базы смысла нет —
 /// встроенные правила ловят только EICAR.
 fn memory_findings(snapshot: &SystemSnapshot) -> Vec<Finding> {
-    let db = match load_db(None) {
+    // С правами администратора — без скомпилированного кэша: он лежит в
+    // каталоге пользователя, а десериализация чужого кэша в процессе с
+    // правами недопустима
+    let loaded = if paths::elevated() {
+        SignatureDb::load_uncached(&paths::signatures_dir()).map_err(AppError::from)
+    } else {
+        load_db(None)
+    };
+    let db = match loaded {
         Ok(db) if !db.builtin_only => db,
         Ok(_) => {
             return vec![Finding::new(
@@ -321,14 +372,20 @@ pub fn scan_files(
 ) -> Result<ScanFilesResult> {
     let started = Local::now();
     let files = smoky_collectors::files::WinFiles::new();
-    let mut summary = smoky_scanner::scan(targets, &db.rules, &opts.scan, &files, &|d, t, f| {
-        progress("YARA", d, t, f)
-    });
+    // Дерево обходим один раз: YARA и ClamAV проверяют один и тот же список
+    let mut skipped = Vec::new();
+    let list = smoky_scanner::scan::collect_files(targets, &mut skipped);
+    let mut summary = smoky_scanner::scan::scan_list(
+        list.clone(),
+        skipped,
+        &db.rules,
+        &opts.scan,
+        &files,
+        &|d, t, f| progress("YARA", d, t, f),
+    );
 
     let mut extra = Vec::new();
     if let Some(clam) = opts.clamav.as_ref().filter(|_| !summary.cancelled) {
-        let mut skipped = Vec::new();
-        let list = smoky_scanner::scan::collect_files(targets, &mut skipped);
         progress("ClamAV", 0, list.len(), Path::new(""));
         match smoky_scanner::clamav::scan(
             Path::new(&clam.path),
@@ -393,20 +450,27 @@ pub fn scan_files(
             .filter(|d| d.severity == Severity::Alert)
         {
             let rules = d.matches.iter().map(|m| m.rule.clone()).collect();
-            findings.push(match q.put(Path::new(&d.path), rules) {
-                Ok(e) => Finding::new(
-                    "Quarantine",
-                    Severity::Info,
-                    format!("{} moved to quarantine (id {})", d.path, &e.id[..8]),
-                )
-                .with_data(serde_json::json!({ "path": d.path, "quarantine_id": e.id })),
-                Err(e) => Finding::new(
-                    "Quarantine",
-                    Severity::Warn,
-                    format!("Failed to quarantine: {e}"),
-                )
-                .with_data(serde_json::json!({ "path": d.path, "error": e.to_string() })),
-            });
+            // Хэш на момент проверки: подменённый с тех пор файл не трогаем
+            findings.push(
+                match q.put_checked(Path::new(&d.path), rules, Some(&d.sha256)) {
+                    Ok(e) => Finding::new(
+                        "Quarantine",
+                        Severity::Info,
+                        format!(
+                            "{} moved to quarantine (id {})",
+                            d.path,
+                            e.id.get(..8).unwrap_or(&e.id)
+                        ),
+                    )
+                    .with_data(serde_json::json!({ "path": d.path, "quarantine_id": e.id })),
+                    Err(e) => Finding::new(
+                        "Quarantine",
+                        Severity::Warn,
+                        format!("Failed to quarantine: {e}"),
+                    )
+                    .with_data(serde_json::json!({ "path": d.path, "error": e.to_string() })),
+                },
+            );
         }
     }
     sort_findings(&mut findings);

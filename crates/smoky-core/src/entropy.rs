@@ -42,6 +42,26 @@ static B64_BLOB: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9+/=]{
 static HEX_0X: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b0x[0-9a-f]+\b").unwrap());
 static HEX_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b[0-9a-f]{20,99}\b").unwrap());
 
+/// Убрать все вхождения `needle` без учёта ASCII-регистра.
+fn remove_ci(haystack: &str, needle: &str) -> String {
+    let n = needle.len();
+    let mut out = String::with_capacity(haystack.len());
+    let mut i = 0;
+    while i < haystack.len() {
+        if haystack.len() - i >= n
+            && haystack.is_char_boundary(i + n)
+            && haystack[i..i + n].eq_ignore_ascii_case(needle)
+        {
+            i += n;
+            continue;
+        }
+        let ch = haystack[i..].chars().next().unwrap_or_default();
+        out.push(ch);
+        i += ch.len_utf8().max(1);
+    }
+    out
+}
+
 /// Есть ли в АРГУМЕНТАХ командной строки признаки обфускации.
 ///
 /// Аргументы нормализуются: вычищаются путь к exe, Chromium-флаги с
@@ -53,10 +73,9 @@ pub fn is_high_entropy_cmdline(cmdline: &str, exe_path: Option<&str>) -> bool {
         return false;
     }
     let mut args = match exe_path.filter(|p| !p.is_empty()) {
-        Some(exe) => {
-            let re = Regex::new(&format!("(?i){}", regex::escape(exe))).unwrap();
-            re.replace_all(cmdline, "").into_owned()
-        }
+        // Без регулярки на каждый процесс: регистронезависимое (ASCII)
+        // удаление подстроки
+        Some(exe) => remove_ci(cmdline, exe),
         None => {
             if let Some(c) = QUOTED_FIRST.captures(cmdline) {
                 c[1].to_string()

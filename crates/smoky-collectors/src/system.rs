@@ -8,6 +8,22 @@ fn var(name: &str) -> Option<String> {
     env::var(name).ok().filter(|v| !v.is_empty())
 }
 
+/// SID проверяемого пользователя (`SMOKY_USER_SID`): окно без прав
+/// передаёт его исполнителю с правами, чтобы тот читал HKCU и профиль
+/// того, кто работает за компьютером, а не администратора из UAC.
+pub fn target_user_sid() -> Option<String> {
+    var("SMOKY_USER_SID").filter(|s| {
+        s.starts_with("S-1-")
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || b == b'-' || b == b'S')
+    })
+}
+
+/// Профиль проверяемого пользователя (`SMOKY_USER_PROFILE`).
+pub fn target_user_profile() -> Option<String> {
+    var("SMOKY_USER_PROFILE").filter(|p| std::path::Path::new(p).is_absolute())
+}
+
 /// Временные и общедоступные каталоги — запуск оттуда подозрителен.
 pub fn env_paths() -> EnvPaths {
     let system_root = var("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
@@ -19,6 +35,10 @@ pub fn env_paths() -> EnvPaths {
         }
     }
     temp_roots.push(format!(r"{system_root}\Temp"));
+    if let Some(profile) = target_user_profile() {
+        temp_roots.push(format!(r"{profile}\AppData\Local\Temp"));
+        temp_roots.push(format!(r"{profile}\AppData\Roaming"));
+    }
     if let Some(profile) = var("USERPROFILE") {
         temp_roots.push(format!(r"{profile}\AppData\Local\Temp"));
         temp_roots.push(format!(r"{profile}\AppData\Roaming"));

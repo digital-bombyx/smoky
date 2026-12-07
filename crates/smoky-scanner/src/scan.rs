@@ -31,6 +31,10 @@ pub struct Detection {
     pub path: String,
     pub size: u64,
     pub sha256: String,
+    /// Почему не посчитан SHA-256 (файл заблокирован и т.п.): пустой хэш
+    /// не должен молча уходить в отчёт и проверку репутации.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hash_error: Option<String>,
     pub severity: Severity,
     pub matches: Vec<RuleMatch>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -86,22 +90,59 @@ impl Default for ScanOptions {
 pub const ALERT_SCORE: i64 = 80;
 const DEFAULT_SCORE: i64 = 70;
 
+/// Издатели, чья подпись снимает ALERT (из встроенных правил:
+/// `processes.trusted_signers`, сравнение по префиксу).
+static TRUSTED_SIGNERS: std::sync::LazyLock<Vec<String>> =
+    std::sync::LazyLock::new(|| smoky_core::Rules::builtin().processes.trusted_signers);
+
+fn trusted_vendor(sig: &SignatureInfo) -> bool {
+    sig.trusted
+        && TRUSTED_SIGNERS
+            .iter()
+            .any(|t| sig.signer.to_lowercase().starts_with(&t.to_lowercase()))
+}
+
 /// Уровень находки по оценкам правил и подписи файла.
 ///
-/// Валидная доверенная подпись понижает уровень на ступень: правила на
-/// хакерские утилиты и упаковщики часто срабатывают на легитимный
-/// подписанный софт (Sysinternals, установщики).
+/// Подпись понижает уровень на ступень, но осторожно:
+/// - WARN → INFO — любая валидная подпись (правила на хакерские утилиты и
+///   упаковщики часто срабатывают на подписанный софт);
+/// - ALERT → WARN — только подпись доверенного издателя (Microsoft):
+///   вредонос, подписанный украденным сертификатом, остаётся ALERT и
+///   уходит в карантин.
 pub fn severity(max_score: i64, signature: Option<&SignatureInfo>) -> Severity {
+    severity_with(max_score, signature, false)
+}
+
+/// То же, но `engine_alert` — ALERT второго движка (ClamAV): его сигнатуры
+/// точечные, подписью не понижаются вовсе.
+pub fn severity_with(
+    max_score: i64,
+    signature: Option<&SignatureInfo>,
+    engine_alert: bool,
+) -> Severity {
     let base = if max_score >= ALERT_SCORE {
         Severity::Alert
     } else {
         Severity::Warn
     };
-    match (base, signature.is_some_and(|s| s.trusted)) {
-        (Severity::Alert, true) => Severity::Warn,
-        (Severity::Warn, true) => Severity::Info,
-        (s, _) => s,
+    let trusted = signature.is_some_and(|s| s.trusted);
+    let vendor = signature.is_some_and(trusted_vendor);
+    match base {
+        Severity::Alert if vendor && !engine_alert => Severity::Warn,
+        Severity::Alert => Severity::Alert,
+        Severity::Warn if trusted => Severity::Info,
+        s => s,
     }
+}
+
+/// Уровень обнаружения по всем совпадениям.
+pub fn detection_severity(matches: &[RuleMatch], signature: Option<&SignatureInfo>) -> Severity {
+    let max = matches.iter().map(|m| m.score).max().unwrap_or(0);
+    let engine_alert = matches
+        .iter()
+        .any(|m| m.namespace == "ClamAV" && m.score >= ALERT_SCORE);
+    severity_with(max, signature, engine_alert)
 }
 
 pub(crate) fn meta_rule(rule: &yara_x::Rule<'_, '_>) -> RuleMatch {
@@ -151,7 +192,22 @@ pub fn collect_files(targets: &[PathBuf], skipped: &mut Vec<SkippedFile>) -> Vec
     for t in targets {
         for entry in walkdir::WalkDir::new(t).follow_links(false) {
             match entry {
-                Ok(e) if e.file_type().is_file() => out.push(e.into_path()),
+                Ok(e) if e.file_type().is_file() => {
+                    if let Some(reason) = cloud_placeholder(&e) {
+                        skipped.push(SkippedFile {
+                            path: e.path().display().to_string(),
+                            reason,
+                        });
+                    } else {
+                        out.push(e.into_path());
+                    }
+                }
+                // Ссылки и junction не раскрываем, но и не молчим о них:
+                // иначе пропуск выглядел бы как «чисто»
+                Ok(e) if e.path_is_symlink() => skipped.push(SkippedFile {
+                    path: e.path().display().to_string(),
+                    reason: "link not followed".into(),
+                }),
                 Ok(_) => {}
                 Err(err) => skipped.push(SkippedFile {
                     path: err
@@ -167,6 +223,28 @@ pub fn collect_files(targets: &[PathBuf], skipped: &mut Vec<SkippedFile>) -> Vec
         }
     }
     out
+}
+
+/// Облачный файл-заглушка (OneDrive и т.п.): чтение скачало бы его
+/// целиком. Такие пропускаем с причиной.
+#[cfg(windows)]
+fn cloud_placeholder(e: &walkdir::DirEntry) -> Option<String> {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_OFFLINE: u32 = 0x1000;
+    const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x40000;
+    const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+    let attrs = e.metadata().ok()?.file_attributes();
+    (attrs
+        & (FILE_ATTRIBUTE_OFFLINE
+            | FILE_ATTRIBUTE_RECALL_ON_OPEN
+            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
+        != 0)
+        .then(|| "cloud file not downloaded".into())
+}
+
+#[cfg(not(windows))]
+fn cloud_placeholder(_: &walkdir::DirEntry) -> Option<String> {
+    None
 }
 
 /// Прогресс: (проверено, всего, текущий файл).
@@ -205,18 +283,21 @@ fn scan_one(
     if matches.is_empty() {
         return Outcome::Clean(size);
     }
-    let sha256 = sha256_file(path).unwrap_or_default();
+    let (sha256, hash_error) = match sha256_file(path) {
+        Ok(h) => (h, None),
+        Err(e) => (String::new(), Some(e.to_string())),
+    };
     let p = path.display().to_string();
     let signature = files.signature(&p);
     let signature = (signature.status != "NotSigned").then_some(signature);
     let mut matches = matches;
     matches.sort_by(|a, b| b.score.cmp(&a.score).then(a.rule.cmp(&b.rule)));
-    let max = matches.first().map_or(0, |m| m.score);
     Outcome::Hit(Detection {
         path: p,
         size,
         sha256,
-        severity: severity(max, signature.as_ref()),
+        hash_error,
+        severity: detection_severity(&matches, signature.as_ref()),
         matches,
         signature,
     })
@@ -230,8 +311,24 @@ pub fn scan(
     files: &(dyn FileInspector + Sync),
     progress: Progress<'_>,
 ) -> ScanSummary {
-    let mut summary = ScanSummary::default();
-    let list = collect_files(targets, &mut summary.skipped);
+    let mut skipped = Vec::new();
+    let list = collect_files(targets, &mut skipped);
+    scan_list(list, skipped, rules, opts, files, progress)
+}
+
+/// Проверить готовый список файлов (`skipped` — уже пропущенные при обходе).
+pub fn scan_list(
+    list: Vec<PathBuf>,
+    skipped: Vec<SkippedFile>,
+    rules: &yara_x::Rules,
+    opts: &ScanOptions,
+    files: &(dyn FileInspector + Sync),
+    progress: Progress<'_>,
+) -> ScanSummary {
+    let mut summary = ScanSummary {
+        skipped,
+        ..Default::default()
+    };
     let total = list.len();
     let threads = match opts.threads {
         0 => std::thread::available_parallelism().map_or(4, |n| n.get()),
@@ -440,8 +537,27 @@ mod tests {
             &Files(true),
             &|_, _, _| {},
         );
-        assert_eq!(s.detections[0].severity, Severity::Warn);
+        // Подпись стороннего издателя ALERT не снимает, WARN → INFO
+        assert_eq!(s.detections[0].severity, Severity::Alert);
         assert_eq!(s.detections[1].severity, Severity::Info);
         assert!(findings(&s)[0].message.contains("signed by CN=Good Corp"));
+    }
+
+    #[test]
+    fn severity_rules_for_signatures() {
+        let sig = |signer: &str, trusted: bool| SignatureInfo {
+            status: if trusted { "Valid" } else { "Revoked" }.into(),
+            signer: signer.into(),
+            trusted,
+        };
+        let ms = sig("CN=Microsoft Windows", true);
+        let other = sig("CN=Good Corp", true);
+        let revoked = sig("", false);
+        assert_eq!(severity(90, Some(&ms)), Severity::Warn);
+        assert_eq!(severity(90, Some(&other)), Severity::Alert);
+        assert_eq!(severity(90, Some(&revoked)), Severity::Alert);
+        assert_eq!(severity(70, Some(&other)), Severity::Info);
+        // ALERT ClamAV не понижается даже подписью Microsoft
+        assert_eq!(severity_with(90, Some(&ms), true), Severity::Alert);
     }
 }

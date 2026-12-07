@@ -3,8 +3,13 @@
 //! Окно smoky работает без прав: иначе Windows не пускает в него
 //! перетаскивание из проводника. Триажу права нужны, поэтому он запускает
 //! копию `smoky.exe` в режиме исполнителя через UAC (`runas`). Исполнитель
-//! ничего не показывает, а прогресс и итог пишет строками JSON в файл,
-//! который окно читает, пока исполнитель работает.
+//! ничего не показывает, а прогресс и итог пишет строками JSON в
+//! именованный канал, который создало окно.
+//!
+//! Канал, а не файл во `%TEMP%`: в файл мог бы дописать ложный «готово»
+//! любой процесс пользователя. Окно создаёт канал первым экземпляром и
+//! принимает только клиента с PID запущенного исполнителя. В итоге
+//! исполнитель передаёт SHA-256 отчёта, и окно сверяет его перед показом.
 
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -12,6 +17,10 @@ use std::path::{Path, PathBuf};
 
 /// Аргумент командной строки, по которому `smoky.exe` работает исполнителем.
 pub const WORKER_FLAG: &str = "--triage-worker";
+
+/// Сколько ждать исполнителя: зависший сбор (WMI, журнал событий) не
+/// должен держать окно вечно.
+pub const WORKER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 /// Сообщение исполнителя окну.
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
@@ -24,24 +33,45 @@ pub enum Msg {
     },
     Done {
         report_path: String,
+        /// SHA-256 файла отчёта: окно сверяет его перед показом.
+        #[serde(default)]
+        sha256: String,
     },
     Error {
         message: String,
     },
 }
 
-/// Аргументы исполнителя: `<каталог данных> <файл сообщений> [--no-baseline]`.
-/// Возвращает код выхода.
+/// Аргументы исполнителя: `<каталог данных> <канал> [--no-baseline]
+/// [--cancel-file ПУТЬ] [--user-sid SID] [--user-profile ПУТЬ]`. Возвращает код выхода.
 pub fn worker(args: &[String]) -> i32 {
     let (Some(data_dir), Some(chan)) = (args.first(), args.get(1)) else {
         return 2;
     };
     let no_baseline = args.iter().any(|a| a == "--no-baseline");
+    let opt = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
     // Админская сессия может видеть другой профиль: данные — те же, что у окна.
     // Потоков ещё нет, так что менять окружение безопасно.
     std::env::set_var("SMOKY_DATA_DIR", data_dir);
+    // При UAC «через плечо» исполнитель работает от другой учётной записи:
+    // HKCU и профиль берём того, кто запустил окно
+    if let Some(sid) = opt("--user-sid") {
+        std::env::set_var("SMOKY_USER_SID", sid);
+    }
+    if let Some(profile) = opt("--user-profile") {
+        std::env::set_var("SMOKY_USER_PROFILE", profile);
+    }
 
-    let Ok(mut out) = std::fs::OpenOptions::new().append(true).open(chan) else {
+    // Канал — только именованный канал этого окна
+    if !chan.starts_with(PIPE_PREFIX) {
+        return 3;
+    }
+    let Ok(mut out) = std::fs::OpenOptions::new().write(true).open(chan) else {
         return 3;
     };
     let mut send = |m: &Msg| {
@@ -50,8 +80,10 @@ pub fn worker(args: &[String]) -> i32 {
             let _ = out.flush();
         }
     };
-    // Окно просит отменить, создавая файл `<канал>.cancel`
-    let cancel_file = cancel_path(Path::new(chan));
+    // Окно просит отменить, создавая файл-флаг `--cancel-file`. Исполнитель
+    // его только проверяет, а удаляет окно: удаление по пути из аргументов
+    // с правами администратора не нужно
+    let cancel_file = opt("--cancel-file").map(PathBuf::from);
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let opts = smoky_app::TriageOptions {
         no_baseline,
@@ -59,7 +91,7 @@ pub fn worker(args: &[String]) -> i32 {
         ..Default::default()
     };
     let res = smoky_app::triage(&opts, &mut |step, total, what| {
-        if cancel_file.exists() {
+        if cancel_file.as_deref().is_some_and(Path::exists) {
             cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         send(&Msg::Progress {
@@ -68,11 +100,11 @@ pub fn worker(args: &[String]) -> i32 {
             what: what.to_string(),
         })
     });
-    let _ = std::fs::remove_file(&cancel_file);
     match res {
         Ok(r) => {
             send(&Msg::Done {
                 report_path: r.report_path.display().to_string(),
+                sha256: file_sha256(&r.report_path).unwrap_or_default(),
             });
             0
         }
@@ -102,18 +134,77 @@ fn read_new(data: &[u8], pos: &mut usize) -> Vec<Msg> {
         .collect()
 }
 
+/// Префикс имени канала.
+const PIPE_PREFIX: &str = r"\\.\pipe\smoky-triage-";
+
+fn file_sha256(path: &Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    Ok(hex::encode(Sha256::digest(std::fs::read(path)?)))
+}
+
+/// Отчёт исполнителя, сверенный с хэшем из канала.
+pub struct Verified {
+    pub path: PathBuf,
+    pub report: smoky_core::Report,
+}
+
+/// Загрузить отчёт и проверить SHA-256: между записью исполнителем и
+/// чтением окном файл в каталоге пользователя могли подменить.
+pub fn load_verified(path: &Path, sha256: &str) -> Result<Verified, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    use sha2::{Digest, Sha256};
+    if sha256.is_empty() || hex::encode(Sha256::digest(&bytes)) != sha256 {
+        return Err(format!("{}: report changed after triage", path.display()));
+    }
+    let report = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    Ok(Verified {
+        path: path.to_path_buf(),
+        report,
+    })
+}
+
+/// SID и профиль пользователя окна — для исполнителя с правами.
+#[cfg(windows)]
+fn current_user_sid() -> Option<String> {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL};
+    use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    // SAFETY: хэндл токена закрывается, буфер живёт до конца функции,
+    // строка SID освобождается через LocalFree.
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
+        let mut len = 0u32;
+        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
+        let mut buf = vec![0u8; len as usize];
+        let ok = GetTokenInformation(
+            token,
+            TokenUser,
+            Some(buf.as_mut_ptr().cast()),
+            len,
+            &mut len,
+        )
+        .is_ok();
+        let _ = CloseHandle(token);
+        if !ok {
+            return None;
+        }
+        let user = &*(buf.as_ptr() as *const TOKEN_USER);
+        let mut s = PWSTR::null();
+        ConvertSidToStringSidW(user.User.Sid, &mut s).ok()?;
+        let out = s.to_string().ok();
+        let _ = LocalFree(Some(HLOCAL(s.0.cast())));
+        out
+    }
+}
+
 /// Аргумент для командной строки Windows в кавычках. Завершающие `\`
 /// убираем, иначе `\"` экранирует кавычку.
 fn quote(p: &Path) -> String {
     let s = p.display().to_string();
     format!("\"{}\"", s.trim_end_matches('\\'))
-}
-
-/// Файл-флаг отмены рядом с файлом сообщений.
-pub fn cancel_path(chan: &Path) -> PathBuf {
-    let mut s = chan.as_os_str().to_owned();
-    s.push(".cancel");
-    PathBuf::from(s)
 }
 
 /// Запустить триаж с правами и дождаться отчёта. `cancelled()` опрашивается
@@ -123,31 +214,75 @@ pub fn run(
     no_baseline: bool,
     progress: &mut dyn FnMut(usize, usize, &str),
     cancelled: &dyn Fn() -> bool,
-) -> Result<PathBuf, String> {
+) -> Result<Verified, String> {
     use windows::core::{HSTRING, PCWSTR};
-    use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_OBJECT_0};
-    use windows::Win32::System::Threading::WaitForSingleObject;
+    use windows::Win32::Foundation::{
+        CloseHandle, ERROR_BROKEN_PIPE, ERROR_CANCELLED, ERROR_NO_DATA, ERROR_PIPE_CONNECTED,
+        HANDLE, WAIT_OBJECT_0,
+    };
+    use windows::Win32::Storage::FileSystem::{
+        ReadFile, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND,
+    };
+    use windows::Win32::System::Pipes::{
+        ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, PIPE_NOWAIT,
+        PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
+    };
+    use windows::Win32::System::Threading::{GetProcessId, WaitForSingleObject};
     use windows::Win32::UI::Shell::{
         ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
     };
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or_default();
-    let chan =
-        std::env::temp_dir().join(format!("smoky-triage-{}-{stamp}.jsonl", std::process::id()));
-    std::fs::write(&chan, b"").map_err(|e| format!("{}: {e}", chan.display()))?;
+    struct Owned(HANDLE);
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            // SAFETY: хэндл наш и закрывается один раз.
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+
+    let chan = format!("{PIPE_PREFIX}{}", uuid::Uuid::new_v4().simple());
+    // SAFETY: имя живёт до конца вызова; хэндл закрывает Owned.
+    let pipe = unsafe {
+        CreateNamedPipeW(
+            &HSTRING::from(chan.as_str()),
+            PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            1,
+            0,
+            64 * 1024,
+            0,
+            None,
+        )
+    };
+    if pipe.is_invalid() {
+        return Err(format!(
+            "@triage_pipe_failed|{}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let pipe = Owned(pipe);
 
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut params = format!(
         "{WORKER_FLAG} {} {}",
         quote(&smoky_app::paths::data_dir()),
-        quote(&chan)
+        quote(Path::new(&chan))
     );
     if no_baseline {
         params.push_str(" --no-baseline");
+    }
+    // Отмена — файлом-флагом во временном каталоге окна: канал односторонний
+    let cancel_file =
+        std::env::temp_dir().join(format!("smoky-cancel-{}", uuid::Uuid::new_v4().simple()));
+    params.push_str(&format!(" --cancel-file {}", quote(&cancel_file)));
+    if let Some(sid) = current_user_sid() {
+        params.push_str(&format!(" --user-sid {sid}"));
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE").filter(|p| !p.is_empty()) {
+        params.push_str(&format!(" --user-profile {}", quote(Path::new(&profile))));
     }
     let verb = HSTRING::from("runas");
     let file = HSTRING::from(exe.as_os_str());
@@ -162,39 +297,83 @@ pub fn run(
         ..Default::default()
     };
     if let Err(e) = unsafe { ShellExecuteExW(&mut info) } {
-        let _ = std::fs::remove_file(&chan);
+        let _ = std::fs::remove_file(&cancel_file);
         return Err(if e.code() == ERROR_CANCELLED.to_hresult() {
             "@uac_cancelled".into()
         } else {
             format!("@uac_failed|{e}")
         });
     }
+    let process = Owned(info.hProcess);
+    // SAFETY: хэндл процесса открыт (SEE_MASK_NOCLOSEPROCESS).
+    let worker_pid = unsafe { GetProcessId(process.0) };
 
+    let started = std::time::Instant::now();
+    let mut connected = false;
+    let mut data = Vec::new();
     let mut pos = 0;
     let mut result = None;
-    let cancel_file = cancel_path(&chan);
+    let mut buf = vec![0u8; 16 * 1024];
     let mut cancel_sent = false;
     loop {
         if !cancel_sent && cancelled() {
             cancel_sent = std::fs::write(&cancel_file, b"").is_ok();
         }
-        let finished = unsafe { WaitForSingleObject(info.hProcess, 150) } == WAIT_OBJECT_0;
-        let data = std::fs::read(&chan).unwrap_or_default();
-        for m in read_new(&data, &mut pos) {
-            match m {
-                Msg::Progress { step, total, what } => progress(step, total, &what),
-                Msg::Done { report_path } => result = Some(Ok(PathBuf::from(report_path))),
-                Msg::Error { message } => result = Some(Err(message)),
+        // SAFETY: хэндл процесса жив до конца функции.
+        let finished = unsafe { WaitForSingleObject(process.0, 150) } == WAIT_OBJECT_0;
+        if !connected {
+            // SAFETY: канал в режиме NOWAIT — вызов не блокирует.
+            let r = unsafe { ConnectNamedPipe(pipe.0, None) };
+            let ok = match r {
+                Ok(()) => true,
+                Err(e) => e.code() == ERROR_PIPE_CONNECTED.to_hresult(),
+            };
+            if ok {
+                let mut client = 0u32;
+                // SAFETY: канал подключён, client — наш.
+                let _ = unsafe { GetNamedPipeClientProcessId(pipe.0, &mut client) };
+                if client != worker_pid {
+                    let _ = std::fs::remove_file(&cancel_file);
+                    return Err(format!("@triage_pipe_foreign|{client}"));
+                }
+                connected = true;
+            }
+        }
+        if connected {
+            loop {
+                let mut n = 0u32;
+                // SAFETY: буфер наш, канал в режиме NOWAIT.
+                match unsafe { ReadFile(pipe.0, Some(&mut buf), Some(&mut n), None) } {
+                    Ok(()) if n > 0 => data.extend_from_slice(&buf[..n as usize]),
+                    Ok(()) => break,
+                    Err(e)
+                        if e.code() == ERROR_NO_DATA.to_hresult()
+                            || e.code() == ERROR_BROKEN_PIPE.to_hresult() =>
+                    {
+                        break
+                    }
+                    Err(_) => break,
+                }
+            }
+            for m in read_new(&data, &mut pos) {
+                match m {
+                    Msg::Progress { step, total, what } => progress(step, total, &what),
+                    Msg::Done {
+                        report_path,
+                        sha256,
+                    } => result = Some(load_verified(Path::new(&report_path), &sha256)),
+                    Msg::Error { message } => result = Some(Err(message)),
+                }
             }
         }
         if finished {
             break;
         }
+        if started.elapsed() > WORKER_TIMEOUT {
+            let _ = std::fs::remove_file(&cancel_file);
+            return Err("@triage_timeout".into());
+        }
     }
-    unsafe {
-        let _ = CloseHandle(info.hProcess);
-    }
-    let _ = std::fs::remove_file(&chan);
     let _ = std::fs::remove_file(&cancel_file);
     result.unwrap_or_else(|| Err("@triage_no_result".into()))
 }
@@ -204,7 +383,7 @@ pub fn run(
     _no_baseline: bool,
     _progress: &mut dyn FnMut(usize, usize, &str),
     _cancelled: &dyn Fn() -> bool,
-) -> Result<PathBuf, String> {
+) -> Result<Verified, String> {
     Err("@windows_only".into())
 }
 
@@ -222,6 +401,7 @@ mod tests {
         .unwrap();
         let b = serde_json::to_string(&Msg::Done {
             report_path: "C:\\x\\scan.json".into(),
+            sha256: "ab".into(),
         })
         .unwrap();
         let mut pos = 0;
@@ -232,7 +412,8 @@ mod tests {
         assert_eq!(
             rest,
             [Msg::Done {
-                report_path: "C:\\x\\scan.json".into()
+                report_path: "C:\\x\\scan.json".into(),
+                sha256: "ab".into(),
             }]
         );
         assert!(read_new(full.as_bytes(), &mut pos).is_empty());

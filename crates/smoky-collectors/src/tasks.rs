@@ -96,12 +96,9 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<ScheduledTask>) {
         } else {
             format!("\\{rel_dir}\\")
         };
-        if task_path
-            .to_lowercase()
-            .starts_with("\\microsoft\\windows\\")
-        {
-            continue;
-        }
+        // Папку \Microsoft\Windows\ не пропускаем: там любят прятаться.
+        // Шум от штатных задач отсекает анализ (программа из System32 без
+        // подозрительных аргументов)
         let Ok(bytes) = std::fs::read(&p) else {
             continue;
         };

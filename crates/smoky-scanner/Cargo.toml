@@ -26,6 +26,7 @@ uuid.workspace = true
 # системным прокси (без сборки C-библиотек), на остальных ОС — rustls
 [target.'cfg(windows)'.dependencies]
 ureq = { workspace = true, features = ["native-tls-no-default", "gzip", "win-system-proxy"] }
+windows.workspace = true
 
 [target.'cfg(not(windows))'.dependencies]
 ureq = { workspace = true, features = ["rustls", "platform-verifier", "gzip"] }
