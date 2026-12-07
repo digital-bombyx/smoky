@@ -201,7 +201,7 @@ const en = {
   "settings.shellHint": "On Windows 11 it is under \"Show more options\".",
 
   "settings.repHint": "Keys are free. Only SHA-256 of found files is sent. Keys are encrypted with your Windows account (DPAPI): in portable mode on another computer they need to be entered again.",
-  "settings.repMb": "MalwareBazaar Auth-Key",
+  "settings.repMb": "abuse.ch Auth-Key (MalwareBazaar, ThreatFox)",
   "settings.repVt": "VirusTotal API key",
   "settings.repGetKey": "Get a key",
   "settings.keySet": "Key set: ••••{last4}",
@@ -217,6 +217,8 @@ const en = {
   "settings.repAuto": "Check hashes automatically after a file scan",
 
   "settings.clamUse": "Also scan files with ClamAV",
+  "settings.clamBuiltinEngine": "Fast mode: smoky's built-in engine instead of clamd",
+  "settings.clamBuiltinEngineHint": "Checks the same files together with YARA, inside archives too, with no separate ClamAV process. Only file and PE section hashes and byte patterns are used: logical signatures, bytecode and unpackers need clamd. Uses a few hundred MB of memory during the scan.",
   "settings.clamDisabledHint": "Available once ClamAV is found.",
   "settings.clamMissing": "ClamAV not found. The installer and the portable build of smoky include it; or install ClamAV yourself and run freshclam:",
   "settings.clamPath": "Path to clamscan.exe",
@@ -490,7 +492,7 @@ const ru: Record<Key, string> = {
   "settings.shellHint": "В Windows 11 он в «Показать дополнительные параметры».",
 
   "settings.repHint": "Ключи бесплатные. Отправляется только SHA-256 найденного. Ключи шифруются вашей учётной записью Windows (DPAPI): в портативном режиме на другом компьютере их придётся ввести заново.",
-  "settings.repMb": "Auth-Key MalwareBazaar",
+  "settings.repMb": "Auth-Key abuse.ch (MalwareBazaar, ThreatFox)",
   "settings.repVt": "Ключ API VirusTotal",
   "settings.repGetKey": "Получить ключ",
   "settings.keySet": "Ключ задан: ••••{last4}",
@@ -506,6 +508,8 @@ const ru: Record<Key, string> = {
   "settings.repAuto": "Проверять хэши сразу после проверки файлов",
 
   "settings.clamUse": "Проверять файлы ещё и ClamAV",
+  "settings.clamBuiltinEngine": "Быстрый режим: встроенный движок smoky вместо clamd",
+  "settings.clamBuiltinEngineHint": "Проверяет те же файлы вместе с YARA, в том числе внутри архивов, без отдельного процесса ClamAV. Используются только хэши файлов и секций PE и байтовые шаблоны: логические сигнатуры, байт-код и распаковщики есть только в clamd. Во время проверки занимает несколько сотен МБ памяти.",
   "settings.clamDisabledHint": "Станет доступно, когда ClamAV будет найден.",
   "settings.clamMissing": "ClamAV не найден. Он есть в установщике и портативной сборке smoky; или установите ClamAV сами и запустите freshclam:",
   "settings.clamPath": "Путь к clamscan.exe",
@@ -740,6 +744,17 @@ const categories: Record<string, { ru: string; what: [string, string]; todo?: [s
     what: ["What changed in the system since last time: new services, autostart, tasks.", "Что изменилось в системе с прошлого раза: новые службы, автозапуск, задания."],
     todo: ["Look through what is new: did you install all of it yourself?", "Просмотрите новое: всё ли это вы устанавливали сами?"],
   },
+  "Threat Intel": {
+    ru: "Индикаторы угроз",
+    what: [
+      "A connection or DNS request matches a botnet command-and-control server from abuse.ch threat feeds.",
+      "Соединение или DNS-запрос совпадает с сервером управления ботнетом из фидов abuse.ch.",
+    ],
+    todo: [
+      "Find the process with the connection, scan its file and check the hash online; if confirmed, disconnect from the network, end the process and remove the file.",
+      "Найдите процесс с этим соединением, проверьте его файл и хэш онлайн; если подтвердится, отключите компьютер от сети, завершите процесс и удалите файл.",
+    ],
+  },
   "Memory Scan": {
     ru: "Память процессов",
     what: ["YARA signatures matched the memory of a process.", "Сигнатуры YARA сработали на памяти процесса."],
@@ -770,6 +785,7 @@ const steps: Record<string, string> = {
   "Collecting security events (last 24h)": "Читаю журнал безопасности за сутки",
   "Checking defense configuration (Defender/Firewall/RDP/Admins)":
     "Проверяю настройки защиты (Defender, брандмауэр, RDP, администраторы)",
+  "Checking browser extensions": "Проверяю расширения браузеров",
   "Checking file integrity": "Проверяю целостность системных файлов",
   "Scanning process memory with YARA": "Проверяю память процессов сигнатурами",
 };
@@ -810,6 +826,18 @@ const mitre: Record<string, [string, string]> = {
   "T1568.002": ["Domain Generation Algorithms", "Генерация доменов (DGA)"],
   T1573: ["Encrypted Channel", "Шифрованный канал"],
   T1620: ["Reflective Code Loading", "Рефлективная загрузка кода"],
+  "T1003.001": ["LSASS Memory", "Память LSASS"],
+  "T1027.002": ["Software Packing", "Упаковка программ"],
+  "T1027.007": ["Dynamic API Resolution", "Динамическое получение адресов API"],
+  "T1036.002": ["Right-to-Left Override", "Смена направления текста (RLO)"],
+  "T1036.007": ["Double File Extension", "Двойное расширение файла"],
+  "T1055.012": ["Process Hollowing", "Подмена содержимого процесса (hollowing)"],
+  "T1056.001": ["Keylogging", "Перехват клавиатуры"],
+  "T1176.001": ["Browser Extensions", "Расширения браузера"],
+  "T1484.001": ["Group Policy Modification", "Изменение групповой политики"],
+  T1486: ["Data Encrypted for Impact", "Шифрование данных (вымогатели)"],
+  T1574: ["Hijack Execution Flow", "Перехват потока выполнения"],
+  T1622: ["Debugger Evasion", "Обход отладчика"],
 };
 
 type Params = Record<string, string | number>;

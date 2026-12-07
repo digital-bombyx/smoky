@@ -74,6 +74,14 @@ enum Command {
         /// Не использовать ClamAV, даже если он включён в настройках
         #[arg(long)]
         no_clamav: bool,
+        /// ClamAV из комплекта — встроенным движком smoky (быстрее, без
+        /// clamd, но без логических сигнатур и распаковщиков); включает
+        /// ClamAV
+        #[arg(long, conflicts_with = "no_clamav")]
+        clamav_builtin: bool,
+        /// Перечитать все файлы, не пропуская чистые с прошлой проверки
+        #[arg(long)]
+        no_cache: bool,
     },
     /// MCP-сервер по stdio: ИИ-ассистент (Claude Desktop, Claude Code)
     /// читает отчёты и карантин, проверяет файлы. Ничего не удаляет.
@@ -87,6 +95,10 @@ enum Command {
         #[arg(long)]
         db_dir: Option<PathBuf>,
     },
+    /// Скачать индикаторы abuse.ch (ThreatFox, Feodo Tracker) для сверки
+    /// соединений и DNS при проверке системы. ThreatFox — с ключом
+    /// abuse.ch из настроек (тот же, что для MalwareBazaar)
+    UpdateIoc,
     /// Скачать или обновить базу ClamAV из комплекта smoky (freshclam,
     /// около 110 МБ в первый раз; прокси — из настроек)
     UpdateClamav,
@@ -390,6 +402,23 @@ fn update_rules(out: &Out, package: &str, db_dir: Option<PathBuf>) -> Result<(),
     Ok(())
 }
 
+fn update_ioc(out: &Out) -> Result<(), String> {
+    let set = smoky_app::update_ioc(&mut |m| println!("{}", out.paint("36", m)))?;
+    println!(
+        "{}",
+        out.paint(
+            "1;32",
+            &format!(
+                "Готово: индикаторов abuse.ch — адресов {}, доменов {} → {}",
+                set.ips.len(),
+                set.domains.len(),
+                smoky_app::paths::ioc_dir().display()
+            )
+        )
+    );
+    Ok(())
+}
+
 fn update_clamav(out: &Out) -> Result<(), String> {
     let p = smoky_app::paths::clamav();
     println!("ClamAV: {} → {}", p.engine.display(), p.db.display());
@@ -482,9 +511,13 @@ fn main() -> ExitCode {
             lookup,
             clamav,
             no_clamav,
+            clamav_builtin,
+            no_cache,
         } => {
             let mut settings = smoky_app::settings::Settings::load();
+            let clamav = clamav || clamav_builtin;
             settings.clamav.enabled = (settings.clamav.enabled || clamav) && !no_clamav;
+            settings.clamav.builtin |= clamav_builtin;
             let clam = smoky_app::clamav_from_settings(&settings);
             if clamav && clam.is_none() {
                 eprintln!(
@@ -505,7 +538,9 @@ fn main() -> ExitCode {
                 out_dir,
                 quarantine_alerts: quarantine,
                 clamav: clam,
+                clamav_builtin: settings.clamav.builtin,
                 trusted_sha256: settings.trusted_sha256(),
+                use_cache: !no_cache,
             };
             match scan_files(&out, paths, db_dir, opts, lookup) {
                 Ok(code) => ExitCode::from(code as u8),
@@ -516,6 +551,19 @@ fn main() -> ExitCode {
             }
         }
         Command::UpdateRules { package, db_dir } => match update_rules(&out, &package, db_dir) {
+            Ok(()) => {
+                // Индикаторы abuse.ch — заодно; их сбой не портит обновление базы
+                if let Err(e) = update_ioc(&out) {
+                    eprintln!("{}", out.paint("33", &format!("IOC не обновлены: {e}")));
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{}", out.paint("31", &format!("Ошибка: {e}")));
+                ExitCode::from(3)
+            }
+        },
+        Command::UpdateIoc => match update_ioc(&out) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("{}", out.paint("31", &format!("Ошибка: {e}")));

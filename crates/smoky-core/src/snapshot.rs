@@ -306,6 +306,56 @@ pub struct EnvPaths {
     pub temp_roots: Vec<String>,
 }
 
+/// Расширение браузера в одном профиле.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BrowserExtension {
+    /// `Chrome`, `Edge`, `Brave`, `Vivaldi`, `Yandex`, `Firefox`
+    pub browser: String,
+    /// Папка пользователя Windows (`C:\Users\<user>`): имя.
+    pub user: String,
+    /// Профиль браузера (`Default`, `Profile 1`, папка профиля Firefox).
+    pub profile: String,
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    /// Откуда установлено: `store`, `unpacked` (режим разработчика),
+    /// `policy`, `external`, `sideloaded` (без адреса магазина).
+    pub source: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub path: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub update_url: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permissions: Vec<String>,
+    /// Сайты, к которым есть доступ (host permissions и content scripts).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hosts: Vec<String>,
+    pub enabled: bool,
+    /// Firefox: подписано Mozilla. У Chromium — `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed: Option<bool>,
+}
+
+/// Принудительная установка расширения групповой политикой.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ExtensionPolicy {
+    pub browser: String,
+    /// Ключ реестра, где нашлась запись.
+    pub key: String,
+    /// Id расширения (у Firefox — пусто, только адрес).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    /// Адрес обновления или установки.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BrowserExtensions {
+    pub extensions: Vec<BrowserExtension>,
+    pub policies: Vec<ExtensionPolicy>,
+}
+
 /// Всё, что собрали коллекторы за один проход.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SystemSnapshot {
@@ -331,6 +381,9 @@ pub struct SystemSnapshot {
     /// `None` — журнал безопасности не прочитать (нужны права администратора).
     pub events: Option<Vec<SecurityEvent>>,
     pub defense: DefenseConfig,
+    /// Расширения браузеров всех профилей.
+    #[serde(default)]
+    pub browser_extensions: BrowserExtensions,
 }
 
 #[cfg(test)]

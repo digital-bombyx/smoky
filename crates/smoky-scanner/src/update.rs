@@ -180,15 +180,23 @@ pub struct Updated {
     pub info: DbInfo,
     pub rule_count: usize,
     pub sources: Vec<signatures::SourceReport>,
+    /// Ничего не скачивали: установлена последняя версия.
+    pub up_to_date: bool,
 }
 
 fn write(path: &Path, data: &[u8]) -> Result<(), UpdateError> {
     crate::store::write_atomic(path, data).map_err(|e| UpdateError::Io(path.to_path_buf(), e))
 }
 
-/// SHA-256 ассета из API релизов GitHub (поле `digest`, `sha256:…`).
-/// `Ok(None)` — GitHub не опубликовал хэш для этого ассета.
-fn published_digest(agent: &ureq::Agent, asset_name: &str) -> Result<Option<String>, UpdateError> {
+/// Описание последнего релиза из API GitHub: тег и SHA-256 ассета.
+struct Release {
+    tag: Option<String>,
+    digest: Option<String>,
+}
+
+/// SHA-256 ассета из API релизов GitHub (поле `digest`, `sha256:…`) и
+/// тег релиза. `digest: None` — GitHub не опубликовал хэш для ассета.
+fn latest_release(agent: &ureq::Agent, asset_name: &str) -> Result<Release, UpdateError> {
     let mut resp = agent
         .get(API_LATEST)
         .header("Accept", "application/vnd.github+json")
@@ -200,7 +208,63 @@ fn published_digest(agent: &ureq::Agent, asset_name: &str) -> Result<Option<Stri
         .limit(4 * 1024 * 1024)
         .read_to_vec()
         .map_err(|e| UpdateError::Http(format!("{API_LATEST}: {e}")))?;
-    Ok(digest_from_release(&body, asset_name))
+    Ok(Release {
+        tag: tag_from_release(&body),
+        digest: digest_from_release(&body, asset_name),
+    })
+}
+
+/// Тег релиза (`tag_name`) из ответа `releases/latest`, без префикса `v`.
+pub fn tag_from_release(json: &[u8]) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_slice(json).ok()?;
+    v.get("tag_name")?
+        .as_str()
+        .map(|t| t.trim().trim_start_matches(['v', 'V']).replace('-', ""))
+        .filter(|t| !t.is_empty())
+}
+
+/// Версия YARA Forge — дата `ГГГГММДД`; другие строки не сравниваем.
+fn version_number(v: &str) -> Option<u64> {
+    (v.len() == 8 && v.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| v.parse().ok())
+        .flatten()
+}
+
+/// Новая версия пакета не старее установленной: откат на старый пакет
+/// (подменённый релиз, кэш зеркала) вернул бы удалённые ложные
+/// срабатывания и убрал бы свежие правила.
+pub fn check_not_older(
+    installed: Option<&DbInfo>,
+    package: &str,
+    new_version: &str,
+) -> Result<(), UpdateError> {
+    let Some(old) = installed.filter(|i| i.package == package) else {
+        return Ok(());
+    };
+    match (version_number(&old.version), version_number(new_version)) {
+        (Some(o), Some(n)) if n < o => Err(UpdateError::Integrity(format!(
+            "package {new_version} is older than the installed {} — refusing to roll back",
+            old.version
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Установленная версия уже последняя: тот же пакет и тот же тег.
+pub fn is_up_to_date(installed: Option<&DbInfo>, package: &str, tag: Option<&str>) -> bool {
+    match (installed, tag) {
+        (Some(i), Some(t)) => i.package == package && version_number(t).is_some() && i.version == t,
+        _ => false,
+    }
+}
+
+fn installed_info(dir: &Path) -> Option<DbInfo> {
+    if !dir.join(signatures::FORGE_FILE).is_file() {
+        return None;
+    }
+    std::fs::read_to_string(dir.join(signatures::INFO_FILE))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
 }
 
 /// Разобрать ответ `releases/latest`: digest нужного ассета.
@@ -265,10 +329,31 @@ pub fn update(
     let agent = agent();
 
     let asset_name = format!("yara-forge-rules-{package}.zip");
+    // Хэш и тег берём из API релизов отдельным запросом и сверяем со
+    // скачанным: подмена или порча архива на CDN не пройдёт
+    let release = latest_release(&agent, &asset_name)?;
+    let installed = installed_info(dir);
+    if is_up_to_date(installed.as_ref(), package, release.tag.as_deref()) {
+        let info = installed.expect("checked above");
+        log(&format!(
+            "Установлена последняя версия {} {} — скачивать нечего",
+            info.package, info.version
+        ));
+        let db = SignatureDb::load(dir)?;
+        let rule_count = db
+            .rules
+            .iter()
+            .filter(|r| r.namespace() != signatures::BUILTIN_NAMESPACE)
+            .count();
+        return Ok(Updated {
+            info,
+            rule_count,
+            sources: Vec::new(),
+            up_to_date: true,
+        });
+    }
     log(&format!("Скачиваю {asset_name}..."));
-    // Хэш берём из API релизов отдельным запросом и сверяем со скачанным:
-    // подмена или порча архива на CDN не пройдёт
-    let expected = published_digest(&agent, &asset_name)?;
+    let expected = release.digest;
     let zip_bytes = get(&agent, &format!("{REPO}/latest/download/{asset_name}"))?;
     let sha256 = hex::encode(Sha256::digest(&zip_bytes));
     match &expected {
@@ -282,6 +367,7 @@ pub fn update(
     }
     let rules_text = extract_rules(&zip_bytes, package)?;
     let version = package_version(&rules_text).unwrap_or_else(|| "unknown".into());
+    check_not_older(installed.as_ref(), package, &version)?;
 
     install(
         dir,
@@ -350,6 +436,7 @@ pub fn install(
         info,
         rule_count,
         sources,
+        up_to_date: false,
     })
 }
 
@@ -451,5 +538,58 @@ mod tests {
             update(Path::new("."), "huge", &mut |_| {}),
             Err(UpdateError::Package(_))
         ));
+    }
+
+    #[test]
+    fn release_tag_and_digest() {
+        let json = br#"{"tag_name":"20261129","assets":[
+            {"name":"yara-forge-rules-core.zip","digest":"sha256:ABCD"}]}"#;
+        assert_eq!(tag_from_release(json).as_deref(), Some("20261129"));
+        assert_eq!(
+            digest_from_release(json, "yara-forge-rules-core.zip").as_deref(),
+            Some("abcd")
+        );
+        assert_eq!(
+            tag_from_release(br#"{"tag_name":"v2026-11-29"}"#).as_deref(),
+            Some("20261129")
+        );
+        assert!(tag_from_release(b"{}").is_none());
+    }
+
+    #[test]
+    fn rollback_is_refused() {
+        let installed = DbInfo {
+            package: "core".into(),
+            version: "20261129".into(),
+            ..Default::default()
+        };
+        assert!(check_not_older(Some(&installed), "core", "20261206").is_ok());
+        assert!(check_not_older(Some(&installed), "core", "20261129").is_ok());
+        assert!(matches!(
+            check_not_older(Some(&installed), "core", "20250101"),
+            Err(UpdateError::Integrity(_))
+        ));
+        // Другой пакет или непонятная версия — не сравниваем
+        assert!(check_not_older(Some(&installed), "full", "20250101").is_ok());
+        assert!(check_not_older(Some(&installed), "core", "unknown").is_ok());
+        assert!(check_not_older(None, "core", "20250101").is_ok());
+    }
+
+    #[test]
+    fn up_to_date_detection() {
+        let installed = DbInfo {
+            package: "core".into(),
+            version: "20261129".into(),
+            ..Default::default()
+        };
+        assert!(is_up_to_date(Some(&installed), "core", Some("20261129")));
+        assert!(!is_up_to_date(Some(&installed), "core", Some("20261206")));
+        assert!(!is_up_to_date(
+            Some(&installed),
+            "extended",
+            Some("20261129")
+        ));
+        assert!(!is_up_to_date(Some(&installed), "core", None));
+        assert!(!is_up_to_date(None, "core", Some("20261129")));
     }
 }

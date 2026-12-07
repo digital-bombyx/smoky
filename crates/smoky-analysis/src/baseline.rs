@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// Категории закрепления и обороны: новые записи в них — WARN.
 const PERSISTENCE_CATEGORIES: &[&str] = &[
     "Autoruns",
+    "ExtensionPolicies",
     "Services",
     "Tasks",
     "WMI",
@@ -124,6 +125,26 @@ impl Baseline {
                     format!("Userinit={}", w.userinit),
                 ]
             })),
+        );
+
+        // Новое расширение — не закрепление в системе: INFO, но видно
+        put(
+            "BrowserExtensions",
+            Box::new(s.browser_extensions.extensions.iter().map(|e| {
+                format!(
+                    "{}|{}|{}|{}|{}",
+                    e.browser, e.user, e.profile, e.id, e.source
+                )
+            })),
+        );
+        put(
+            "ExtensionPolicies",
+            Box::new(
+                s.browser_extensions
+                    .policies
+                    .iter()
+                    .map(|p| format!("{}|{}|{}", p.key, p.id, p.url)),
+            ),
         );
 
         let d = &s.defense;

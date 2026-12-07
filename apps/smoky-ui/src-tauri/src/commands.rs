@@ -141,8 +141,14 @@ pub async fn update_rules(
         smoky_scanner::update::update(&dir, &package, &mut |m| {
             let _ = app.emit("update-log", m);
         })
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        // Индикаторы abuse.ch — заодно; их сбой не портит обновление базы
+        if let Err(e) = smoky_app::update_ioc(&mut |m| {
+            let _ = app.emit("update-log", m);
+        }) {
+            let _ = app.emit("update-log", format!("IOC: {e}"));
+        }
+        Ok(())
     })
     .await?;
     let state_db = {
@@ -287,7 +293,9 @@ pub async fn scan_paths(
         let clamav = smoky_app::clamav_from_settings(&settings);
         let opts = smoky_app::ScanFilesOptions {
             clamav,
+            clamav_builtin: settings.clamav.builtin,
             trusted_sha256: settings.trusted_sha256(),
+            use_cache: true,
             scan: ScanOptions {
                 cancel: Some(cancel),
                 ..Default::default()

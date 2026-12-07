@@ -17,6 +17,7 @@ regex.workspace = true
 chrono.workspace = true
 sysinfo.workspace = true
 netstat2.workspace = true
+serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 winreg.workspace = true

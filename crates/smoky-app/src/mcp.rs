@@ -454,7 +454,9 @@ impl Server {
         let opts = crate::ScanFilesOptions {
             out_dir: Some(self.scans.clone()),
             clamav: crate::clamav_from_settings(&settings),
+            clamav_builtin: settings.clamav.builtin,
             trusted_sha256: settings.trusted_sha256(),
+            use_cache: true,
             scan: smoky_scanner::ScanOptions {
                 cancel: Some(cancel),
                 ..Default::default()

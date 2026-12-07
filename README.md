@@ -63,7 +63,9 @@ It doesn't sit in the background: run it when you want to check the system or a 
 - Autostart targets: programs with deceptive names (`invoice.pdf.exe`, right-to-left override) and entries pointing to missing files. A missing file in a user-writable folder is WARN: anything can plant a program there and Windows will start it (T1574).
 - Scripts in Startup folders, PowerShell profiles, HKCU COM objects with a DLL in Temp/Downloads.
 - WMI event subscriptions and BITS jobs downloading from anything but update servers.
+- Browser extensions in every profile of Chrome, Edge, Brave, Vivaldi, Yandex Browser and Firefox. Loaded unpacked or installed outside the store with dangerous permissions (cookies, scripts or request interception on all sites; debugger, proxy, native messaging) is WARN, an unsigned Firefox add-on too, and so is a policy that force-installs an extension from a non-store address. Store extensions are only listed.
 - DGA domains and rare TLDs in the DNS cache, named pipes of known C2 frameworks, recent LOLBin runs from Prefetch.
+- Offline threat intel from [abuse.ch](https://abuse.ch): botnet C2 addresses and domains from [ThreatFox](https://threatfox.abuse.ch) (confidence ≥ 75) and [Feodo Tracker](https://feodotracker.abuse.ch). A connection to a listed C2 address and port is ALERT, to the same address on another port WARN, a listed domain (or its subdomain) in the DNS cache WARN. Lists are downloaded by `update-ioc` (and together with `update-rules`) into `ioc\` in the data folder, nothing is sent during the check. ThreatFox needs the free abuse.ch Auth-Key, the same one as for MalwareBazaar; without it only Feodo Tracker is downloaded. A feed that fails keeps its previous entries; shared platforms (GitHub, Discord, Telegram, cloud storage) are never treated as indicators.
 
 ### 🛡️ System protection
 
@@ -99,7 +101,7 @@ The result is `scans\IR_Scan_<date_time>\scan.json` in the [data folder](#-where
 
 `smoky-cli scan <files and folders>` checks files with [YARA-X](https://github.com/VirusTotal/yara-x) signatures:
 
-- **Database:** a [YARA Forge](https://github.com/YARAHQ/yara-forge) package: `core` (≈5k rules, few false positives), `extended` or `full`. `update-rules` downloads it into `signatures\` in the data folder; it compiles in a couple of seconds and is cached.
+- **Database:** a [YARA Forge](https://github.com/YARAHQ/yara-forge) package: `core` (≈5k rules, few false positives), `extended` or `full`. `update-rules` downloads it into `signatures\` in the data folder; it compiles in a couple of seconds and is cached. Updates are verified: the archive's SHA-256 is checked against the one published in the release, the new database is compiled separately and tested on core Windows files first, rolling back to an older package is refused, and nothing is downloaded when the latest version is already installed.
 - **Stored encoded.** YARA rules are full of malware strings by design, so other antiviruses (Defender included) used to flag the database itself. The YARA Forge package and the compiled cache are kept XOR-encoded on disk and decoded only in memory. A database from older versions is converted automatically.
 - **Your own rules:** any `.yar` in `signatures\custom\` is picked up automatically.
 - **Built-in EICAR rule** works even without a database, handy to check the scanner is alive.
@@ -111,10 +113,11 @@ The result is `scans\IR_Scan_<date_time>\scan.json` in the [data folder](#-where
 - **Quarantine:** with `--quarantine` files with an ALERT are moved to `quarantine\` in altered form (they can't be run by accident). `smoky-cli quarantine list | restore <id> | delete <id>`.
 
 - **ClamAV as a second engine (optional):** the installer and the portable build ship [ClamAV](https://www.clamav.net) (`clamd` and `freshclam`) in the `clamav\` folder. Its signature database (~110 MB) isn't shipped: download it with the button in Settings → ClamAV or `smoky-cli update-clamav`, and update it the same way. After YARA smoky starts `clamd` on 127.0.0.1, streams the same files to it and merges its detections (PUA and heuristics are WARN, the rest ALERT); `clamd` loads the database once per scan and stops when the scan ends. Turn it on in Settings, or per scan with `smoky-cli scan --clamav` (`--no-clamav` to skip). If you prefer your own ClamAV, give the path to its `clamscan.exe`; without the built-in one smoky also looks in PATH and `Program Files\ClamAV`. ClamAV always runs as a separate program: its library is GPLv2-only and can't be linked into GPL-3.0 code.
+- **Fast mode for the bundled ClamAV database (optional):** Settings → ClamAV → "Fast mode" or `smoky-cli scan --clamav-builtin`. Instead of starting `clamd`, smoky's own Rust engine reads the same database (`main.cvd`, `daily.cld` …) and checks every file in the same pass as YARA, including files inside ZIP archives. It supports file hashes (`.hdb`/`.hsb`), PE section hashes (`.mdb`/`.msb`), byte patterns (`.ndb`: nibble masks, `{n-m}` and `*` gaps, offsets from the start, the end, the entry point and PE sections), the `.fp` allow list and `.ign2`. Logical signatures (`.ldb`), bytecode, unpackers and patterns with alternatives are left to `clamd`, so this mode finds less, but it starts in seconds instead of half a minute. Loading takes a few hundred MB of memory for the duration of the scan. If the database can't be loaded, `clamd` checks as usual.
 
 - **Proxy:** Settings → Network. Used for YARA Forge, the ClamAV database and hash lookups: `http://`, `https://`, `socks4://` or `socks5://host:port`. Empty means the Windows system proxy.
 
-Files are scanned in parallel on all cores; files over 100 MB are skipped (`--max-size-mb`). The result is `scans\File_Scan_<date_time>\scan.json`.
+Files are scanned in parallel on all cores; files over 100 MB are skipped (`--max-size-mb`). A file that was clean last time and hasn't changed since (same size and modification time, same database and settings) is not read again; entries expire after a week, and `--no-cache` rescans everything. Files with detections are always checked again. The result is `scans\File_Scan_<date_time>\scan.json`.
 
 ### 🧬 Process memory
 
@@ -258,6 +261,7 @@ Both include ClamAV in `clamav\`; its database is downloaded on request (see abo
 ```powershell
 .\smoky-cli.exe triage                         # check the system
 .\smoky-cli.exe update-rules                   # download the YARA Forge database (core)
+.\smoky-cli.exe update-ioc                     # download abuse.ch C2 lists (ThreatFox, Feodo Tracker)
 .\smoky-cli.exe update-clamav                  # download or update the ClamAV database
 .\smoky-cli.exe scan C:\Users\me\Downloads      # scan a folder
 .\smoky-cli.exe scan D:\file.exe --quarantine  # and isolate what's found
@@ -326,8 +330,10 @@ Detection rules live in [`rules/default.toml`](rules/default.toml) and are built
 - **[YARA Forge](https://github.com/YARAHQ/yara-forge)** (YARAHQ) — curated YARA rule packages; they are downloaded by `update-rules` and are not part of the repository, every rule keeps its author's license.
 - **[ClamAV](https://www.clamav.net)** (Cisco Talos, GPL-2.0) — the optional second engine. The installer and the portable build ship its unmodified `clamd` and `freshclam` next to smoky; smoky runs them as separate programs and doesn't link libclamav (see `NOTICE`).
 - **[MalwareBazaar](https://bazaar.abuse.ch)** (abuse.ch) and **[VirusTotal](https://www.virustotal.com)** — hash reputation with the user's own keys.
+- **[ThreatFox](https://threatfox.abuse.ch)** and **[Feodo Tracker](https://feodotracker.abuse.ch)** (abuse.ch) — botnet C2 indicators, downloaded by `update-ioc`.
 - **[Wazuh](https://wazuh.com)** — the idea of file integrity monitoring between runs.
 - **[goblin](https://github.com/m4b/goblin)** (MIT) — PE parsing for the static file heuristics.
+- **[Ringeris](https://github.com/mel0k1/ringeris)** by mel0k1 (GPL-3.0) — the design of the built-in ClamAV signature engine (reading CVD containers, size-checked hashes, a prefilter on fixed pattern bytes). The code was written anew with fixes: the `.mdb` field order, rejecting patterns it can't match exactly instead of loosening them, no byte-by-byte brute force.
 - Ideas for the PE, archive and autorun heuristics came from reviewing other open-source antiviruses; no code was copied: wenle-edr (combinations of imports, archive budgets, signatures not excusing named detections), [C.U.R.E](https://github.com/MadB0i/C.U.R.E) (no signature discount for attack-style command lines), [aegis-antivirus](https://github.com/rounak1434/aegis-antivirus) and [HispanShield](https://github.com/murdok1982/HispanShield-antivirus-for-Windows) (double extensions), Heretic Antivirus (packer sections, autoruns pointing to missing files), [Amaru](https://github.com/CripterHack/Amaru) (static PE checks).
 - Crates **[sysinfo](https://github.com/GuillaumeGomez/sysinfo)**, **[netstat2](https://github.com/ohadravid/netstat2-rs)**, **[winreg](https://github.com/gentoo90/winreg-rs)**, **[wmi](https://github.com/ohadravid/wmi-rs)** and **[windows-rs](https://github.com/microsoft/windows-rs)** — Windows data collection.
 

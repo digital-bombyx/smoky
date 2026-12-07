@@ -60,6 +60,11 @@ not link to libclamav; ClamAV is distributed alongside smoky, not as part of
 it, and keeps its own license. The ClamAV signature database is not shipped:
 freshclam downloads it from the ClamAV mirrors on the user's request.
 
+The built-in ClamAV signature engine (crates/smoky-scanner/src/clamsig.rs)
+follows the design of Ringeris by mel0k1 (GPL-3.0),
+https://github.com/mel0k1/ringeris; its code was written anew for smoky. It
+only reads the ClamAV signature database and contains no ClamAV code.
+
 Ideas without copied code (credited as a courtesy): Loki-RS by Florian Roth
 and contributors (GPL-3.0), https://github.com/Neo23x0/Loki-RS; Raspirus
 (GPL-3.0), https://github.com/Raspirus/raspirus; ClamUI by Linx Systems (MIT),

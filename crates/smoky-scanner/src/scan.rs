@@ -59,12 +59,19 @@ pub struct SkippedFile {
     pub reason: String,
 }
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct ScanSummary {
     /// Проверку отменили — список неполный.
     pub cancelled: bool,
     pub files_scanned: usize,
     pub bytes_scanned: u64,
+    /// Из них не читались: не менялись с прошлой чистой проверки.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub files_cached: usize,
     pub detections: Vec<Detection>,
     pub skipped: Vec<SkippedFile>,
 }
@@ -83,6 +90,12 @@ pub struct ScanOptions {
     pub archives: Option<ArchiveLimits>,
     /// Статический анализ PE и проверка обманчивых имён файлов.
     pub heuristics: bool,
+    /// Кэш чистых файлов: неизменившиеся с прошлой проверки этой же
+    /// базой не читаются повторно.
+    pub cache: Option<Arc<crate::cache::ScanCache>>,
+    /// Встроенный движок сигнатур ClamAV: проверяет те же байты, что и
+    /// YARA, включая файлы внутри архивов.
+    pub clam: Option<Arc<crate::clamsig::ClamDb>>,
 }
 
 impl Default for ScanOptions {
@@ -94,6 +107,8 @@ impl Default for ScanOptions {
             cancel: None,
             archives: Some(ArchiveLimits::default()),
             heuristics: true,
+            cache: None,
+            clam: None,
         }
     }
 }
@@ -264,6 +279,8 @@ pub type Progress<'a> = &'a (dyn Fn(usize, usize, &Path) + Sync);
 
 enum Outcome {
     Clean(u64),
+    /// Чист по кэшу: не менялся с прошлой проверки.
+    Cached(u64),
     Hit(Detection),
     Skip(SkippedFile),
     /// Файл проверен, но часть содержимого архива — нет.
@@ -316,12 +333,16 @@ fn scan_one(
             Vec::new(),
         )
     };
-    let size = match std::fs::metadata(path) {
-        Ok(m) => m.len(),
+    let meta = match std::fs::metadata(path) {
+        Ok(m) => m,
         Err(e) => return skip(e.to_string()),
     };
+    let size = meta.len();
     if size > opts.max_file_size {
         return skip(format!("больше {} МБ", opts.max_file_size / (1024 * 1024)));
+    }
+    if opts.cache.as_ref().is_some_and(|c| c.is_clean(path, &meta)) {
+        return (Outcome::Cached(size), Vec::new());
     }
     let mut magic = [0u8; 4];
     let magic_len = std::fs::File::open(path)
@@ -331,9 +352,10 @@ fn scan_one(
     let is_pe = opts.heuristics && magic.starts_with(b"MZ");
     let is_zip = opts.archives.is_some() && magic == archive::ZIP_MAGIC;
 
-    // PE читаем в память один раз: и для YARA, и для разбора заголовков
+    // PE (и любой файл, если включён движок ClamAV) читаем в память один
+    // раз: и для YARA, и для разбора заголовков и сигнатур ClamAV
     let mut pe_data = None;
-    let scanned = if is_pe {
+    let scanned = if is_pe || opts.clam.is_some() {
         match std::fs::read(path) {
             Ok(d) => {
                 let r = scanner.scan(&d).map(|r| {
@@ -357,9 +379,12 @@ fn scan_one(
         Err(e) => return skip(e.to_string()),
     };
     let p = path.display().to_string();
+    if let (Some(clam), Some(d)) = (&opts.clam, &pe_data) {
+        matches.extend(clam_matches(clam, d, ""));
+    }
     if opts.heuristics {
         matches.extend(name_match(file_name(&p), ""));
-        if let Some(d) = &pe_data {
+        if let Some(d) = pe_data.as_ref().filter(|_| is_pe) {
             matches.extend(crate::pe::heuristic_match(d, &HEURISTIC_RULES.pe));
         }
     }
@@ -384,6 +409,9 @@ fn scan_one(
                         })),
                         Err(yara_x::ScanError::Timeout) => timeouts += 1,
                         Err(_) => {}
+                    }
+                    if let Some(clam) = &opts.clam {
+                        inner.extend(clam_matches(clam, &e.data, &e.name));
                     }
                     if opts.heuristics {
                         inner.extend(name_match(file_name(&e.name), &e.name));
@@ -416,6 +444,12 @@ fn scan_one(
     }
 
     if matches.is_empty() {
+        // В кэш — только целиком проверенное
+        if partial.is_empty() {
+            if let Some(c) = &opts.cache {
+                c.mark_clean(path, &meta);
+            }
+        }
         return (Outcome::Clean(size), partial);
     }
     let (sha256, hash_error) = match sha256_file(path) {
@@ -442,6 +476,25 @@ fn scan_one(
         }),
         partial,
     )
+}
+
+/// Срабатывания встроенного движка ClamAV — в том же виде, что и от
+/// `clamd`: PUA и эвристики — WARN, остальное — ALERT.
+fn clam_matches(
+    db: &crate::clamsig::ClamDb,
+    data: &[u8],
+    location: &str,
+) -> impl Iterator<Item = RuleMatch> {
+    let location = location.to_string();
+    db.scan(data).into_iter().map(move |rule| RuleMatch {
+        score: crate::clamav::score(&rule),
+        rule,
+        namespace: "ClamAV".into(),
+        author: "ClamAV".into(),
+        description: "ClamAV signature, smoky built-in engine".into(),
+        location: location.clone(),
+        ..Default::default()
+    })
 }
 
 /// Проверить файлы и папки.
@@ -521,6 +574,11 @@ pub fn scan_list(
                 summary.files_scanned += 1;
                 summary.bytes_scanned += size;
             }
+            Outcome::Cached(size) => {
+                summary.files_scanned += 1;
+                summary.files_cached += 1;
+                summary.bytes_scanned += size;
+            }
             Outcome::Hit(d) => {
                 summary.files_scanned += 1;
                 summary.bytes_scanned += d.size;
@@ -573,6 +631,12 @@ pub fn findings(summary: &ScanSummary) -> Vec<Finding> {
     );
     if !summary.skipped.is_empty() {
         msg.push_str(&format!(", {} skipped", summary.skipped.len()));
+    }
+    if summary.files_cached > 0 {
+        msg.push_str(&format!(
+            ", {} unchanged since the last clean check",
+            summary.files_cached
+        ));
     }
     if summary.cancelled {
         msg.push_str(" — cancelled, results are incomplete");
@@ -820,6 +884,43 @@ mod tests {
     }
 
     #[test]
+    fn builtin_clamav_checks_files_and_archive_entries() {
+        use crate::archive::tests::make_zip;
+        let d = heur_dir("clamsig");
+        let payload = b"xx clamav-test-pattern xx";
+        std::fs::write(d.join("plain.bin"), payload).unwrap();
+        std::fs::write(d.join("pack.zip"), make_zip(&[("in/x.bin", payload)])).unwrap();
+        std::fs::write(d.join("clean.txt"), b"nothing").unwrap();
+        let mut db = crate::clamsig::ClamDb::default();
+        db.load_text(
+            "t.ndb",
+            "Win.Test.Pattern-1:0:*:636c616d61762d746573742d7061747465726e\n\
+             PUA.Win.Tool.Test-1:0:*:6e6f7468696e67",
+        );
+        db.finish();
+        let opts = ScanOptions {
+            clam: Some(Arc::new(db)),
+            ..Default::default()
+        };
+        let s = scan(&[d], &rules(), &opts, &Files(false), &|_, _, _| {});
+        assert_eq!(s.detections.len(), 3, "{:?}", s.detections);
+        let by = |name: &str| {
+            s.detections
+                .iter()
+                .find(|x| x.path.ends_with(name))
+                .unwrap()
+        };
+        let m = &by("plain.bin").matches[0];
+        assert_eq!(
+            (m.rule.as_str(), m.namespace.as_str()),
+            ("Win.Test.Pattern-1", "ClamAV")
+        );
+        assert_eq!(by("plain.bin").severity, Severity::Alert);
+        assert_eq!(by("pack.zip").matches[0].location, "in/x.bin");
+        assert_eq!(by("clean.txt").severity, Severity::Warn, "PUA is WARN");
+    }
+
+    #[test]
     fn archive_bomb_is_reported_as_skipped() {
         use crate::archive::tests::make_zip;
         let d = heur_dir("bomb");
@@ -836,5 +937,50 @@ mod tests {
         assert!(s.detections.is_empty());
         assert!(s.skipped[0].path.ends_with("bomb.zip!zeros.bin"));
         assert!(s.skipped[0].reason.contains("zip bomb"));
+    }
+
+    #[test]
+    fn cache_skips_unchanged_clean_files_only() {
+        let d = heur_dir("cache");
+        std::fs::write(d.join("clean.txt"), "hello").unwrap();
+        std::fs::write(d.join("bad.bin"), "EVIL-PAYLOAD").unwrap();
+        let cache = Arc::new(crate::cache::ScanCache::load(&d.join("cache.bin"), "s"));
+        let opts = ScanOptions {
+            cache: Some(cache.clone()),
+            ..Default::default()
+        };
+        // Каталог кэша — тот же: его файл тоже проверяется, это не мешает
+        let first = scan(
+            std::slice::from_ref(&d),
+            &rules(),
+            &opts,
+            &Files(false),
+            &|_, _, _| {},
+        );
+        assert_eq!(first.files_cached, 0);
+        assert_eq!(first.detections.len(), 1);
+        cache.save().unwrap();
+
+        let second = scan(
+            std::slice::from_ref(&d),
+            &rules(),
+            &opts,
+            &Files(false),
+            &|_, _, _| {},
+        );
+        // Чистый — из кэша, находка — снова найдена
+        assert_eq!(second.files_cached, 1);
+        assert_eq!(second.detections.len(), 1);
+        assert_eq!(second.files_scanned, first.files_scanned + 1);
+        assert!(findings(&second)
+            .last()
+            .unwrap()
+            .message
+            .contains("unchanged"));
+
+        // Файл изменился — проверяется заново и находится
+        std::fs::write(d.join("clean.txt"), "now EVIL-PAYLOAD here").unwrap();
+        let third = scan(&[d], &rules(), &opts, &Files(false), &|_, _, _| {});
+        assert_eq!(third.detections.len(), 2);
     }
 }

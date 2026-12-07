@@ -5,8 +5,11 @@
 //! [`smoky_analysis::FileInspector`], поэтому тесты идут на любой ОС.
 
 pub mod archive;
+pub mod cache;
 pub mod clamav;
 pub mod clamd;
+pub mod clamsig;
+pub mod ioc;
 pub mod memory;
 pub mod pe;
 pub mod quarantine;

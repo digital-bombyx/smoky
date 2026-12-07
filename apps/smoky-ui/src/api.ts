@@ -170,7 +170,7 @@ export interface Trusted {
 export interface Settings {
   reputation: Record<KeyService, KeyStatus>;
   auto_lookup: boolean;
-  clamav: { enabled: boolean; path: string };
+  clamav: { enabled: boolean; path: string; builtin?: boolean };
   /** Прокси для загрузок: "" — системный прокси Windows. */
   network: { proxy: string };
   trusted: Trusted[];
