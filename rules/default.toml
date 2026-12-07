@@ -136,6 +136,11 @@ powershell_suspicious = '-enc|IEX|Invoke-Expression|DownloadString|ExecutionPoli
 # base64-аргументом: в IRScout короткий `-enc` у подписанного
 # powershell.exe понижался до INFO.
 strong_cmdline = '-EncodedCommand|FromBase64String|DownloadString|Invoke-Expression|\s[-/]e[a-z]*\s+[A-Za-z0-9+/]{16,}={0,2}(\s|$)'
+# Системная утилита (LOLBin) получает адрес в интернете или сетевую
+# шару: certutil -urlcache http://…, mshta http://…, regsvr32 /i:http://…
+# (Squiblydoo), rundll32 \\host\share\x.dll (WebDAV). Тоже сильный
+# индикатор: подписью Microsoft такие запуски не оправдываются.
+lolbin_remote = '(^|[\\/\s"])(certutil|mshta|regsvr32|rundll32|bitsadmin|msiexec|cmstp|odbcconf|installutil|msbuild|regasm|regsvcs|msxsl|wmic|forfiles|pcalua|hh|scriptrunner)(\.exe)?"?\s.*(https?://|\\\\[a-z0-9._-]+\\|ftp://)'
 
 [network]
 suspicious_ports = [
@@ -199,6 +204,115 @@ third_party_firewalls = [
 # События за последние 24 часа. Журнал Security; 7045 (установка службы)
 # берётся из журнала System. 1102 — журнал безопасности очищен.
 critical_ids = [1102, 4624, 4625, 4648, 4672, 4688, 4697, 4698, 4720, 4722, 4723, 4724, 4725, 4726, 4738, 5140, 7045]
+
+[files]
+# Обманчивые имена файлов (T1036.007, T1036.002). Двойное расширение —
+# «документ.pdf.exe»: предпоследнее расширение из decoy, последнее из
+# executable. Символ RLO (U+202E) в имени разворачивает текст и прячет
+# настоящее расширение — WARN всегда.
+decoy_extensions = [
+    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "txt", "odt",
+    "csv", "jpg", "jpeg", "png", "gif", "bmp", "mp3", "mp4", "avi", "mkv",
+    "mov", "wav", "zip", "rar", "7z", "htm", "html",
+]
+executable_extensions = [
+    "exe", "scr", "com", "pif", "cpl", "msi", "bat", "cmd", "vbs", "vbe",
+    "js", "jse", "wsf", "wsh", "hta", "ps1", "lnk", "jar",
+]
+
+[pe]
+# Статический анализ PE-файлов при проверке файлов. Каждый признак сам
+# по себе слабый: находка появляется только при сочетании признаков
+# (оценка = сильнейший + половина остальных, порог report_score). Оценка
+# эвристики не выше max_score (<80) — значит, она не бывает ALERT и не
+# отправляет файл в карантин; валидная подпись понижает её до INFO.
+report_score = 50
+max_score = 75
+# Секции упаковщиков и протекторов: имя секции (без учёта регистра) → упаковщик
+packer_sections = [
+    ["upx0", "UPX"], ["upx1", "UPX"], ["upx2", "UPX"], [".mpress1", "MPRESS"],
+    [".mpress2", "MPRESS"], [".aspack", "ASPack"], [".adata", "ASPack"],
+    [".themida", "Themida"], [".winlice", "WinLicense"], [".vmp0", "VMProtect"],
+    [".vmp1", "VMProtect"], [".vmp2", "VMProtect"], [".enigma1", "Enigma"],
+    [".enigma2", "Enigma"], [".petite", "Petite"], [".nsp0", "NsPack"],
+    [".nsp1", "NsPack"], ["pec2", "PECompact"], ["pecompact2", "PECompact"],
+    [".packed", "generic packer"], [".boom", "The Boomerang"], [".yp", "Y0da Protector"],
+    [".perplex", "Perplex"], ["mew", "MEW"], [".spack", "Simple Pack"],
+]
+
+# Возможности по импортам: срабатывает, если совпало не меньше
+# `min_groups` групп из `groups` (по умолчанию — все); в группе
+# достаточно одной функции. Одиночные API не считаются: их импортирует
+# и обычный софт.
+[[pe.capabilities]]
+id = "process_injection"
+name = "Process injection APIs (alloc + write + remote thread/APC)"
+mitre = "T1055"
+score = 35
+groups = [
+    ["VirtualAllocEx", "NtAllocateVirtualMemory", "ZwAllocateVirtualMemory"],
+    ["WriteProcessMemory", "NtWriteVirtualMemory", "ZwWriteVirtualMemory"],
+    ["CreateRemoteThread", "CreateRemoteThreadEx", "NtCreateThreadEx", "RtlCreateUserThread", "QueueUserAPC", "NtQueueApcThread"],
+]
+
+[[pe.capabilities]]
+id = "process_hollowing"
+name = "Process hollowing APIs (unmap + set context + resume)"
+mitre = "T1055.012"
+score = 40
+groups = [
+    ["NtUnmapViewOfSection", "ZwUnmapViewOfSection"],
+    ["SetThreadContext", "Wow64SetThreadContext", "NtSetContextThread"],
+    ["ResumeThread", "NtResumeThread"],
+]
+
+[[pe.capabilities]]
+id = "keylogger"
+name = "Keylogger APIs (low-level keyboard hook + foreground window + key translation)"
+mitre = "T1056.001"
+score = 25
+groups = [
+    # GetAsyncKeyState сюда не входит: его импортируют GUI-библиотеки и игры
+    ["SetWindowsHookExA", "SetWindowsHookExW"],
+    ["GetForegroundWindow"],
+    ["GetWindowTextA", "GetWindowTextW", "MapVirtualKeyA", "MapVirtualKeyW", "ToUnicode", "ToAscii"],
+]
+
+[[pe.capabilities]]
+id = "credential_dump"
+name = "Process memory dump API (MiniDumpWriteDump) with process access"
+mitre = "T1003.001"
+score = 30
+groups = [
+    ["MiniDumpWriteDump"],
+    ["OpenProcess", "NtOpenProcess"],
+]
+
+[[pe.capabilities]]
+id = "ransomware_shape"
+name = "Ransomware shape (crypto + file enumeration + move or delete)"
+mitre = "T1486"
+score = 30
+groups = [
+    ["CryptEncrypt", "BCryptEncrypt", "CryptGenKey", "BCryptGenerateSymmetricKey"],
+    ["FindFirstFileW", "FindFirstFileExW", "FindFirstFileA"],
+    ["FindNextFileW", "FindNextFileA"],
+    ["MoveFileExW", "MoveFileW", "DeleteFileW"],
+]
+
+[[pe.capabilities]]
+id = "anti_debug"
+name = "Several anti-debugging checks"
+mitre = "T1622"
+score = 10
+min_groups = 3
+groups = [
+    ["IsDebuggerPresent"],
+    ["CheckRemoteDebuggerPresent"],
+    ["NtQueryInformationProcess", "ZwQueryInformationProcess"],
+    ["NtSetInformationThread", "ZwSetInformationThread"],
+    ["OutputDebugStringA", "OutputDebugStringW"],
+]
 
 [fim]
 # Контроль целостности: эти файлы хэшируются при каждом триаже, изменения

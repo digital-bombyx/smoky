@@ -40,6 +40,7 @@ wmi = "0.18"
 yara-x = "1.25"
 walkdir = "2"
 ureq = { version = "3", default-features = false }
+goblin = { version = "0.10", default-features = false, features = ["std", "pe32", "pe64"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 uuid = { version = "1", features = ["v4"] }
 windows = { version = "0.62", features = [

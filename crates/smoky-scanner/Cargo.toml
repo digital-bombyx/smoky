@@ -20,6 +20,7 @@ thiserror.workspace = true
 yara-x.workspace = true
 walkdir.workspace = true
 zip.workspace = true
+goblin.workspace = true
 uuid.workspace = true
 
 # TLS: на Windows — системный SChannel с хранилищем сертификатов и

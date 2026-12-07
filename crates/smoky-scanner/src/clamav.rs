@@ -275,6 +275,7 @@ pub fn merge(summary: &mut ScanSummary, hits: Vec<ClamHit>, files: &(dyn FileIns
             author: "ClamAV".into(),
             score: score(&h.signature),
             reference: String::new(),
+            location: String::new(),
         };
         // Регистр — по Unicode: пути с кириллицей в разном регистре — один файл
         let key = h.path.to_lowercase();
@@ -366,6 +367,7 @@ mod tests {
                 author: String::new(),
                 score: 60,
                 reference: String::new(),
+                location: String::new(),
             }],
             signature: None,
         });

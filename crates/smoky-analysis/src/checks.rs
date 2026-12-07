@@ -285,7 +285,9 @@ pub fn tasks_services_autoruns(
             }
             all_system &= in_system;
             let line = format!("{exe} {arg}");
-            if rules.patterns.strong_cmdline.is_match(&line) {
+            if rules.patterns.strong_cmdline.is_match(&line)
+                || rules.patterns.lolbin_remote.is_match(&line)
+            {
                 strong = true;
                 reasons.push("Strong indicator in task command line".to_string());
             }
@@ -428,6 +430,146 @@ pub fn tasks_services_autoruns(
             )
             .with_mitre(mitre(&["T1547.001"]))
             .with_data(&snapshot.autoruns),
+        );
+    }
+    out
+}
+
+/// Цели автозапуска: Run-ключи, службы, задачи, папки автозагрузки.
+///
+/// - Обманчивое имя программы (двойное расширение, RLO) — WARN.
+/// - Программы нет на диске, а путь в папке, куда пишет обычный
+///   пользователь, — WARN: любой процесс может положить туда свой файл, и
+///   его запустит система (T1574, захват осиротевшего пути).
+/// - Программы нет в защищённой папке — INFO: обычно остаток удалённого
+///   софта.
+pub fn autorun_targets(
+    snapshot: &SystemSnapshot,
+    rules: &Rules,
+    files: &dyn FileInspector,
+) -> Vec<Finding> {
+    #[derive(Serialize)]
+    struct Target {
+        source: &'static str,
+        entry: String,
+        path: String,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        reason: String,
+    }
+    let env = &snapshot.env;
+    let sr = &env.system_root;
+    // Полный путь из командной строки: без неразвёрнутых переменных и
+    // относительных путей (их Windows ищет по своим правилам)
+    let resolve = |cmd: &str| -> Option<String> {
+        let cmd = expand_vars(cmd.trim(), env);
+        let exe = winpath::exe_of_cmdline(&cmd);
+        let exe = exe.trim_start_matches(r"\??\").trim().to_string();
+        let b = exe.as_bytes();
+        let absolute = b.len() > 3 && b[0].is_ascii_alphabetic() && &b[1..3] == b":\\";
+        (absolute && !exe.contains('%')).then_some(exe)
+    };
+    let mut targets: Vec<(&'static str, String, String)> = Vec::new();
+    for a in &snapshot.autoruns {
+        if let Some(exe) = resolve(&a.value) {
+            targets.push(("Run key", format!("{}\\{}", a.key, a.name), exe));
+        }
+    }
+    for svc in &snapshot.services {
+        if let Some(exe) = resolve(&svc.path_name) {
+            targets.push(("Service", svc.name.clone(), exe));
+        }
+    }
+    for t in &snapshot.tasks {
+        for action in t.actions.split("; ").filter(|a| !a.trim().is_empty()) {
+            let quoted = format!("\"{}\"", action.trim().trim_matches('"'));
+            if let Some(exe) = resolve(&quoted) {
+                targets.push(("Scheduled task", t.name.clone(), exe));
+            }
+        }
+    }
+
+    let mut deceptive = Vec::new();
+    let mut hijackable = Vec::new();
+    let mut leftovers = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (source, entry, exe) in targets {
+        if !seen.insert((source, entry.clone(), exe.to_lowercase())) {
+            continue;
+        }
+        let name = exe.rsplit('\\').next().unwrap_or(&exe);
+        if let Some(d) = smoky_core::filename::deceptive(name, &rules.files) {
+            deceptive.push(Target {
+                source,
+                entry: entry.clone(),
+                path: exe.clone(),
+                reason: d.reason,
+            });
+        }
+        if files.exists(&exe) {
+            continue;
+        }
+        let t = Target {
+            source,
+            entry,
+            path: exe.clone(),
+            reason: String::new(),
+        };
+        if winpath::is_protected_install_dir(&exe, sr, &env.program_files) {
+            leftovers.push(t);
+        } else {
+            hijackable.push(t);
+        }
+    }
+    for item in &snapshot.persistence.startup {
+        if let Some(d) = smoky_core::filename::deceptive(&item.name, &rules.files) {
+            deceptive.push(Target {
+                source: "Startup folder",
+                entry: item.name.clone(),
+                path: format!("{}\\{}", item.folder, item.name),
+                reason: d.reason,
+            });
+        }
+    }
+
+    let mut out = Vec::new();
+    if !deceptive.is_empty() {
+        out.push(
+            Finding::new(
+                "Autorun Targets",
+                Severity::Warn,
+                format!(
+                    "Autostart programs with deceptive file names ({})",
+                    deceptive.len()
+                ),
+            )
+            .with_mitre(mitre(&["T1036.007", "T1547.001"]))
+            .with_data(&deceptive),
+        );
+    }
+    if !hijackable.is_empty() {
+        out.push(
+            Finding::new(
+                "Autorun Targets",
+                Severity::Warn,
+                format!(
+                    "Autostart entries point to missing files in user-writable folders ({}) — any program can plant a file there",
+                    hijackable.len()
+                ),
+            )
+            .with_mitre(mitre(&["T1574", "T1547.001"]))
+            .with_data(&hijackable),
+        );
+    }
+    if !leftovers.is_empty() {
+        out.push(
+            info(
+                "Autorun Targets",
+                format!(
+                    "Autostart entries point to missing files ({}) — likely leftovers of removed software",
+                    leftovers.len()
+                ),
+            )
+            .with_data(&leftovers),
         );
     }
     out
@@ -743,6 +885,92 @@ mod tests {
         fn sha256(&self, _path: &str) -> Option<String> {
             None
         }
+    }
+
+    /// Файлы, которых нет на диске.
+    struct MissingFiles(&'static [&'static str]);
+
+    impl FileInspector for MissingFiles {
+        fn signature(&self, path: &str) -> smoky_core::snapshot::SignatureInfo {
+            if self.0.iter().any(|p| p.eq_ignore_ascii_case(path)) {
+                smoky_core::snapshot::SignatureInfo::not_found()
+            } else {
+                smoky_core::snapshot::SignatureInfo {
+                    status: "NotSigned".into(),
+                    signer: String::new(),
+                    trusted: false,
+                }
+            }
+        }
+        fn sha256(&self, _path: &str) -> Option<String> {
+            None
+        }
+    }
+
+    #[test]
+    fn autorun_targets_missing_and_deceptive() {
+        use smoky_core::snapshot::{AutorunEntry, ServiceInfo};
+        let mut s = snap();
+        s.env.program_files = r"C:\Program Files".into();
+        let run = |name: &str, value: &str| AutorunEntry {
+            key: r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run".into(),
+            name: name.into(),
+            value: value.into(),
+        };
+        s.autoruns = vec![
+            run(
+                "Updater",
+                r#""C:\Users\u\AppData\Roaming\upd\upd.exe" --bg"#,
+            ),
+            run("OldApp", r"C:\Program Files\OldApp\old.exe /tray"),
+            run("Doc", r"C:\Users\u\Downloads\invoice.pdf.exe"),
+            run("Env", r"%LOCALAPPDATA%\x\y.exe"),
+            run("Present", r"C:\Users\u\AppData\Local\ok\ok.exe"),
+        ];
+        s.services = vec![ServiceInfo {
+            name: "GoneSvc".into(),
+            path_name: r"C:\ProgramData\gone\svc.exe -k".into(),
+            ..Default::default()
+        }];
+        s.tasks = vec![ScheduledTask {
+            name: "GoneTask".into(),
+            actions: r"%windir%\System32\gone.exe".into(),
+            ..Default::default()
+        }];
+        let files = MissingFiles(&[
+            r"C:\Users\u\AppData\Roaming\upd\upd.exe",
+            r"C:\Program Files\OldApp\old.exe",
+            r"C:\ProgramData\gone\svc.exe",
+            r"C:\Windows\System32\gone.exe",
+        ]);
+        let f = autorun_targets(&s, &Rules::builtin(), &files);
+        assert_eq!(f.len(), 3, "{f:#?}");
+        assert_eq!(f[0].severity, Severity::Warn);
+        assert!(f[0].message.contains("deceptive file names (1)"));
+        assert_eq!(f[1].severity, Severity::Warn);
+        assert!(
+            f[1].message.contains("user-writable folders (2)"),
+            "{}",
+            f[1].message
+        );
+        assert!(f[1].mitre.contains(&"T1574".to_string()));
+        assert_eq!(f[2].severity, Severity::Info);
+        assert!(
+            f[2].message.contains("missing files (2)"),
+            "{}",
+            f[2].message
+        );
+    }
+
+    #[test]
+    fn autorun_targets_quiet_when_all_present() {
+        let mut s = snap();
+        s.autoruns = vec![smoky_core::snapshot::AutorunEntry {
+            key: "HKCU\\Run".into(),
+            name: "x".into(),
+            value: r"C:\Users\u\AppData\Local\x.exe".into(),
+        }];
+        assert!(autorun_targets(&s, &Rules::builtin(), &MissingFiles(&[])).is_empty());
     }
 
     fn snap() -> SystemSnapshot {
