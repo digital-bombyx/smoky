@@ -64,6 +64,23 @@ pub fn quarantine_dir() -> PathBuf {
     data_dir().join("quarantine")
 }
 
+/// ClamAV из комплекта: программы — в `clamav\` рядом с exe (в Program
+/// Files их подменит только администратор), база и конфиги — в
+/// `clamav\` каталога данных. `SMOKY_CLAMAV_DIR` указывает папку с
+/// программами (для сборки разработчика).
+pub fn clamav() -> smoky_scanner::clamd::ClamPaths {
+    let engine = std::env::var_os("SMOKY_CLAMAV_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| exe_dir().join("clamav"));
+    let work = data_dir().join("clamav");
+    smoky_scanner::clamd::ClamPaths {
+        engine,
+        db: work.join("db"),
+        work,
+    }
+}
+
 /// Свой файл правил триажа: `rules.toml` в каталоге данных.
 ///
 /// Процесс с правами администратора берёт правила только рядом с exe в

@@ -25,8 +25,8 @@ uuid.workspace = true
 # TLS: на Windows — системный SChannel с хранилищем сертификатов и
 # системным прокси (без сборки C-библиотек), на остальных ОС — rustls
 [target.'cfg(windows)'.dependencies]
-ureq = { workspace = true, features = ["native-tls-no-default", "gzip", "win-system-proxy"] }
+ureq = { workspace = true, features = ["native-tls-no-default", "gzip", "win-system-proxy", "socks-proxy"] }
 windows.workspace = true
 
 [target.'cfg(not(windows))'.dependencies]
-ureq = { workspace = true, features = ["rustls", "platform-verifier", "gzip"] }
+ureq = { workspace = true, features = ["rustls", "platform-verifier", "gzip", "socks-proxy"] }

@@ -105,7 +105,9 @@ The result is `scans\IR_Scan_<date_time>\scan.json` in the [data folder](#-where
 - **Severity** follows the rule's score (`score` ≥ 80 is ALERT, lower is WARN). A valid signature lowers WARN to INFO (hack-tool and packer rules often fire on legitimate signed software); ALERT is lowered only for Microsoft-signed files, so malware signed with a stolen certificate still goes to quarantine. Revoked certificates don't count, and ClamAV ALERTs are never lowered.
 - **Quarantine:** with `--quarantine` files with an ALERT are moved to `quarantine\` in altered form (they can't be run by accident). `smoky-cli quarantine list | restore <id> | delete <id>`.
 
-- **ClamAV as a second engine (optional):** if [ClamAV](https://www.clamav.net) is installed, smoky also runs `clamscan` over the same files after YARA and merges its detections (PUA and heuristics are WARN, the rest ALERT). Turn it on in Settings, or per scan with `smoky-cli scan --clamav` (`--no-clamav` to skip). smoky looks for it in PATH and `Program Files\ClamAV`, or takes the path you give. ClamAV is called as a separate program: its library is GPLv2-only and can't be linked into GPL-3.0 code. Its database is updated by its own `freshclam`.
+- **ClamAV as a second engine (optional):** the installer and the portable build ship [ClamAV](https://www.clamav.net) (`clamd` and `freshclam`) in the `clamav\` folder. Its signature database (~110 MB) isn't shipped: download it with the button in Settings → ClamAV or `smoky-cli update-clamav`, and update it the same way. After YARA smoky starts `clamd` on 127.0.0.1, streams the same files to it and merges its detections (PUA and heuristics are WARN, the rest ALERT); `clamd` loads the database once per scan and stops when the scan ends. Turn it on in Settings, or per scan with `smoky-cli scan --clamav` (`--no-clamav` to skip). If you prefer your own ClamAV, give the path to its `clamscan.exe`; without the built-in one smoky also looks in PATH and `Program Files\ClamAV`. ClamAV always runs as a separate program: its library is GPLv2-only and can't be linked into GPL-3.0 code.
+
+- **Proxy:** Settings → Network. Used for YARA Forge, the ClamAV database and hash lookups: `http://`, `https://`, `socks4://` or `socks5://host:port`. Empty means the Windows system proxy.
 
 Files are scanned in parallel on all cores; files over 100 MB are skipped (`--max-size-mb`). The result is `scans\File_Scan_<date_time>\scan.json`.
 
@@ -166,7 +168,8 @@ flowchart LR
     DATA[("Data folder<br/>scans, baseline.json, fim.json,<br/>signatures, quarantine, settings.json")]
     FORGE(["YARA Forge<br/>GitHub releases"])
     REP(["MalwareBazaar / VirusTotal<br/>opt-in, hash only"])
-    CLAM(["clamscan<br/>optional second engine"])
+    CLAM(["ClamAV: clamd + freshclam<br/>bundled, optional second engine"])
+    MIRR(["ClamAV mirrors<br/>database.clamav.net"])
 
     EXP -- "--scan paths" --> UI
     UI -- "runas" --> UAC
@@ -184,13 +187,14 @@ flowchart LR
     APP <--> DATA
     SCN -- "update-rules" --> FORGE
     SCN -. "SHA-256" .-> REP
-    SCN -. "file list" .-> CLAM
+    SCN -. "files over INSTREAM,<br/>127.0.0.1" .-> CLAM
+    CLAM -. "freshclam" .-> MIRR
 ```
 
 - **smoky-core:** shared types: findings, severity, the report.
 - **smoky-collectors:** reads the system through the Windows API, WMI and the registry. Collects facts, doesn't judge.
 - **smoky-analysis:** turns facts into findings: heuristics, MITRE rules from `rules/default.toml`, the diff against the previous run, file integrity.
-- **smoky-scanner:** YARA-X, the encoded signature database and its updates, quarantine, memory scan, hash reputation, ClamAV.
+- **smoky-scanner:** YARA-X, the encoded signature database and its updates, quarantine, memory scan, hash reputation, ClamAV (`clamd` for scans, `freshclam` for its database). All downloads go through the proxy from Settings, if one is set.
 - **smoky-app:** glues it together for all front ends: triage and scan pipelines, progress, the data folder, settings, the MCP server.
 
 The UI and the CLI are thin: all the logic is in the crates, so both behave the same.
@@ -244,9 +248,12 @@ GitHub Actions builds two artifacts on every push, on the [Actions](https://gith
 - `smoky-setup`: the installer. Installs for all users into `Program Files\smoky` (needs administrator rights once) and adds the Explorer menu item. Only an administrator can change files there, so a program without rights can't swap the exe that triage runs with elevated rights. Uninstalling keeps reports, the signature database and quarantine.
 - `smoky-portable`: `smoky.exe` (the app) and `smoky-cli.exe` (command line) in one folder, data is kept next to them.
 
+Both include ClamAV in `clamav\`; its database is downloaded on request (see above).
+
 ```powershell
 .\smoky-cli.exe triage                         # check the system
 .\smoky-cli.exe update-rules                   # download the YARA Forge database (core)
+.\smoky-cli.exe update-clamav                  # download or update the ClamAV database
 .\smoky-cli.exe scan C:\Users\me\Downloads      # scan a folder
 .\smoky-cli.exe scan D:\file.exe --quarantine  # and isolate what's found
 ```
@@ -288,7 +295,7 @@ Analysis doesn't depend on Windows, so tests also run on Linux (`cargo test --wo
 | `crates/smoky-core` | Types: finding, report, rules, system snapshot; entropy |
 | `crates/smoky-collectors` | Windows data collection: processes, network, registry, tasks, signatures, DNS, logs |
 | `crates/smoky-analysis` | Snapshot analysis: process scoring, persistence checks, MITRE ATT&CK |
-| `crates/smoky-scanner` | File scanner: YARA-X, signature databases, quarantine |
+| `crates/smoky-scanner` | File scanner: YARA-X, signature databases, quarantine, ClamAV through clamd |
 | `crates/smoky-app` | Shared logic of the CLI and the app: triage, scan, reports, data paths |
 | `apps/smoky-cli` | Command line |
 | `apps/smoky-ui` | Desktop app: Tauri 2 + React |
@@ -315,6 +322,7 @@ Detection rules live in [`rules/default.toml`](rules/default.toml) and are built
 5. ~~YARA over process memory, hash reputation (MalwareBazaar / VirusTotal), stale database reminder~~ — done.
 6. ~~File integrity monitoring (like Wazuh FIM), ClamAV as a second engine~~ — done.
 7. ~~MCP server: ask Claude about the results~~ — done.
+8. ~~ClamAV in the box (clamd + freshclam), proxy for downloads~~ — done.
 
 Next: the first release v0.1.0 with a signed installer.
 
@@ -324,10 +332,14 @@ Next: the first release v0.1.0 with a signed installer.
 - **[LOLBAS](https://lolbas-project.github.io/)** — the list of system binaries abused by attackers.
 - **[YARA-X](https://github.com/VirusTotal/yara-x)** (VirusTotal, BSD-3-Clause) — the signature engine of the file scanner.
 - **[YARA Forge](https://github.com/YARAHQ/yara-forge)** (YARAHQ) — curated YARA rule packages; they are downloaded by `update-rules` and are not part of the repository, every rule keeps its author's license.
-- **[ClamAV](https://www.clamav.net)** (Cisco Talos, GPL-2.0) — the optional second engine; smoky calls an installed `clamscan`, it doesn't ship or link ClamAV.
+- **[ClamAV](https://www.clamav.net)** (Cisco Talos, GPL-2.0) — the optional second engine. The installer and the portable build ship its unmodified `clamd` and `freshclam` next to smoky; smoky runs them as separate programs and doesn't link libclamav (see `NOTICE`).
 - **[MalwareBazaar](https://bazaar.abuse.ch)** (abuse.ch) and **[VirusTotal](https://www.virustotal.com)** — hash reputation with the user's own keys.
 - **[Wazuh](https://wazuh.com)** — the idea of file integrity monitoring between runs.
 - Crates **[sysinfo](https://github.com/GuillaumeGomez/sysinfo)**, **[netstat2](https://github.com/ohadravid/netstat2-rs)**, **[winreg](https://github.com/gentoo90/winreg-rs)**, **[wmi](https://github.com/ohadravid/wmi-rs)** and **[windows-rs](https://github.com/microsoft/windows-rs)** — Windows data collection.
+
+## 🤝 Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for building, checks and guidelines, [SECURITY.md](SECURITY.md) for reporting vulnerabilities privately, and [CHANGELOG.md](CHANGELOG.md) for what changed between versions.
 
 ## ⚖️ License
 

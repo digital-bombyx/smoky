@@ -332,7 +332,48 @@ pub fn clamav_from_settings(s: &settings::Settings) -> Option<smoky_scanner::cla
     if !s.clamav.enabled {
         return None;
     }
-    smoky_scanner::clamav::detect(Some(&s.clamav.path))
+    clamav_status(&s.clamav.path)
+}
+
+/// Какой ClamAV будет проверять файлы. Свой путь в настройках — тот
+/// `clamscan`; иначе ClamAV из комплекта smoky; нет комплекта (сборка
+/// разработчика) — установленный в Program Files или PATH.
+pub fn clamav_status(custom: &str) -> Option<smoky_scanner::clamav::ClamInfo> {
+    if !custom.trim().is_empty() {
+        return smoky_scanner::clamav::detect(Some(custom));
+    }
+    let p = paths::clamav();
+    if p.engine_present() {
+        let has_db = smoky_scanner::clamd::db_ready(&p.db);
+        return Some(smoky_scanner::clamav::ClamInfo {
+            path: p.engine.display().to_string(),
+            version: smoky_scanner::clamd::version(&p).unwrap_or_else(|| "ClamAV".into()),
+            bundled: true,
+            has_db,
+        });
+    }
+    smoky_scanner::clamav::detect(None)
+}
+
+/// Скачать или обновить базу ClamAV из комплекта (через прокси из
+/// настроек). `log` — строки вывода `freshclam`.
+pub fn update_clamav(
+    cancel: Option<&std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    log: &mut dyn FnMut(&str),
+) -> std::result::Result<smoky_scanner::clamd::Updated, String> {
+    let s = settings::Settings::load();
+    let p = paths::clamav();
+    if !p.engine_present() {
+        return Err("@no_bundled_clamav".into());
+    }
+    smoky_scanner::clamd::update(&p, &s.network.proxy, cancel, log)
+}
+
+/// Сколько файлов ClamAV проверяет одновременно.
+fn clamd_threads() -> usize {
+    std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .clamp(2, 8)
 }
 
 /// Итог проверки файлов.
@@ -363,6 +404,38 @@ pub fn load_db(db_dir: Option<&Path>) -> Result<SignatureDb> {
     Ok(SignatureDb::load(&dir)?)
 }
 
+/// Проверить список файлов ClamAV из комплекта: запустить `clamd`,
+/// дождаться загрузки базы, отдать ему файлы и остановить.
+fn scan_with_clamd(
+    list: &[PathBuf],
+    opts: &ScanFilesOptions,
+    progress: ScanProgress<'_>,
+) -> std::result::Result<Vec<smoky_scanner::clamav::ClamHit>, String> {
+    let p = paths::clamav();
+    let threads = clamd_threads();
+    let cancel = opts.scan.cancel.as_ref();
+    let clamd =
+        match smoky_scanner::clamd::Clamd::start(&p, opts.scan.max_file_size, threads, cancel) {
+            Ok(c) => c,
+            // Отмена во время загрузки базы — не ошибка ClamAV
+            Err(_) if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) => {
+                return Ok(Vec::new())
+            }
+            Err(e) => return Err(e),
+        };
+    let out = smoky_scanner::clamd::scan(
+        &clamd,
+        list,
+        opts.scan.max_file_size,
+        threads,
+        cancel,
+        &|d, t, f| progress("ClamAV", d, t, f),
+    )?;
+    // Файлы, которые clamd не смог проверить, — не находки; их немного
+    // (заблокированы, исчезли), в отчёт не выносим
+    Ok(out.hits)
+}
+
 /// Проверить файлы и папки. `progress(проверено, всего, файл)`.
 pub fn scan_files(
     targets: &[PathBuf],
@@ -387,13 +460,20 @@ pub fn scan_files(
     let mut extra = Vec::new();
     if let Some(clam) = opts.clamav.as_ref().filter(|_| !summary.cancelled) {
         progress("ClamAV", 0, list.len(), Path::new(""));
-        match smoky_scanner::clamav::scan(
-            Path::new(&clam.path),
-            &list,
-            opts.scan.max_file_size,
-            opts.scan.cancel.as_ref(),
-            &|d, t, f| progress("ClamAV", d, t, f),
-        ) {
+        let result = if clam.bundled && !clam.has_db {
+            Err("the ClamAV database is not downloaded yet: Settings → ClamAV → Download database (or smoky-cli update-clamav)".to_string())
+        } else if clam.bundled {
+            scan_with_clamd(&list, opts, progress)
+        } else {
+            smoky_scanner::clamav::scan(
+                Path::new(&clam.path),
+                &list,
+                opts.scan.max_file_size,
+                opts.scan.cancel.as_ref(),
+                &|d, t, f| progress("ClamAV", d, t, f),
+            )
+        };
+        match result {
             Ok(hits) => {
                 let n = hits.len();
                 smoky_scanner::clamav::merge(&mut summary, hits, &files);

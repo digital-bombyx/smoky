@@ -25,6 +25,18 @@ pub struct Settings {
     /// не уходят в карантин.
     #[serde(default)]
     pub trusted: Vec<Trusted>,
+    /// Сеть: прокси для загрузок.
+    #[serde(default)]
+    pub network: NetworkSettings,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct NetworkSettings {
+    /// Прокси для всех загрузок smoky (база YARA Forge, база ClamAV,
+    /// проверка хэшей): `http://127.0.0.1:10808`, `socks5://…`. Пусто —
+    /// системный прокси Windows.
+    #[serde(default)]
+    pub proxy: String,
 }
 
 /// Исключение. `key` — `sha256:<хэш>` для файла или `finding:<отпечаток>`
@@ -79,8 +91,16 @@ impl Settings {
             .collect()
     }
 
+    /// Прочитать настройки и применить сетевые (прокси для загрузок).
     pub fn load() -> Self {
-        Self::load_from(&file())
+        let s = Self::load_from(&file());
+        s.apply();
+        s
+    }
+
+    /// Применить настройки, которые действуют на весь процесс: прокси.
+    pub fn apply(&self) {
+        smoky_scanner::update::set_proxy(&self.network.proxy);
     }
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
@@ -96,7 +116,9 @@ impl Settings {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
-        self.save_to(&file())
+        self.save_to(&file())?;
+        self.apply();
+        Ok(())
     }
 }
 

@@ -23,6 +23,8 @@ pub struct State {
     update_busy: AtomicBool,
     scan_cancel: Mutex<Option<Arc<AtomicBool>>>,
     triage_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    clamav_busy: AtomicBool,
+    clamav_cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 type Res<T> = Result<T, String>;
@@ -447,6 +449,7 @@ pub struct SettingsView {
     auto_lookup: bool,
     clamav: smoky_app::settings::ClamSettings,
     trusted: Vec<smoky_app::settings::Trusted>,
+    network: smoky_app::settings::NetworkSettings,
 }
 
 fn settings_view(s: &smoky_app::settings::Settings) -> SettingsView {
@@ -458,6 +461,7 @@ fn settings_view(s: &smoky_app::settings::Settings) -> SettingsView {
         auto_lookup: s.auto_lookup,
         clamav: s.clamav.clone(),
         trusted: s.trusted.clone(),
+        network: s.network.clone(),
     }
 }
 
@@ -475,9 +479,13 @@ pub struct SettingsPatch {
     auto_lookup: Option<bool>,
     clamav: Option<smoky_app::settings::ClamSettings>,
     trusted: Option<Vec<smoky_app::settings::Trusted>>,
+    proxy: Option<String>,
 }
 
 fn apply_patch(s: &mut smoky_app::settings::Settings, p: SettingsPatch) {
+    if let Some(v) = p.proxy {
+        s.network.proxy = v.trim().to_string();
+    }
     if let Some(k) = p.malwarebazaar {
         s.reputation.malwarebazaar = k.trim().to_string();
     }
@@ -497,6 +505,10 @@ fn apply_patch(s: &mut smoky_app::settings::Settings, p: SettingsPatch) {
 
 #[tauri::command]
 pub fn settings_set(patch: SettingsPatch) -> Res<SettingsView> {
+    // Неверный прокси не сохраняем: иначе загрузки молча шли бы мимо него
+    if let Some(p) = &patch.proxy {
+        smoky_scanner::update::check_proxy(p).map_err(|e| format!("@bad_proxy|{e}"))?;
+    }
     let mut s = smoky_app::settings::Settings::load();
     apply_patch(&mut s, patch);
     s.save().map_err(|e| e.to_string())?;
@@ -554,10 +566,41 @@ pub async fn lookup_hashes(hashes: Vec<String>) -> Res<Vec<smoky_scanner::reputa
     blocking(move || Ok(smoky_scanner::reputation::lookup(&keys, &hashes))).await
 }
 
-/// Найти ClamAV по пути из настроек (или в стандартных местах).
+/// Какой ClamAV будет проверять файлы: свой по пути из настроек или из
+/// комплекта smoky (пустой путь).
 #[tauri::command]
 pub async fn clamav_status(path: String) -> Res<Option<smoky_scanner::clamav::ClamInfo>> {
-    blocking(move || Ok(smoky_scanner::clamav::detect(Some(&path)))).await
+    blocking(move || Ok(smoky_app::clamav_status(&path))).await
+}
+
+/// Скачать или обновить базу ClamAV из комплекта. Вывод `freshclam` —
+/// событиями `clamav-log`. Возвращает новое состояние ClamAV.
+#[tauri::command]
+pub async fn clamav_update(
+    app: AppHandle,
+    state: tauri::State<'_, State>,
+) -> Res<Option<smoky_scanner::clamav::ClamInfo>> {
+    let _busy = Busy::take(&state.clamav_busy, "clamav")?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    *state.clamav_cancel.lock().map_err(|e| e.to_string())? = Some(cancel.clone());
+    let result = blocking(move || {
+        smoky_app::update_clamav(Some(&cancel), &mut |line| {
+            let _ = app.emit("clamav-log", line);
+        })?;
+        Ok(smoky_app::clamav_status(""))
+    })
+    .await;
+    *state.clamav_cancel.lock().map_err(|e| e.to_string())? = None;
+    result
+}
+
+#[tauri::command]
+pub fn cancel_clamav_update(state: tauri::State<'_, State>) {
+    if let Ok(guard) = state.clamav_cancel.lock() {
+        if let Some(c) = guard.as_ref() {
+            c.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 /// Флаг запуска MCP-сервера: `smoky.exe --mcp`.

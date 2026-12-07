@@ -105,7 +105,9 @@
 - **Уровень** — по оценке правила (`score` ≥ 80 — ALERT, ниже — WARN). Валидная подпись понижает WARN до INFO (правила на хакерские утилиты и упаковщики часто срабатывают на легитимный подписанный софт); ALERT понижается только у файлов с подписью Microsoft, так что вредонос с украденным сертификатом всё равно уходит в карантин. Отозванные сертификаты не считаются, а ALERT от ClamAV не понижается никогда.
 - **Карантин:** с `--quarantine` файлы с ALERT переносятся в `quarantine\` в изменённом виде (их нельзя случайно запустить). `smoky-cli quarantine list | restore <id> | delete <id>`.
 
-- **ClamAV как второй движок (по желанию):** если установлен [ClamAV](https://www.clamav.net), smoky после YARA прогоняет те же файлы через `clamscan` и добавляет его находки (PUA и эвристики — WARN, остальное — ALERT). Включается в «Настройках» или для одной проверки: `smoky-cli scan --clamav` (`--no-clamav` — пропустить). smoky ищет его в PATH и `Program Files\ClamAV` или берёт указанный путь. ClamAV вызывается отдельной программой: его библиотека под GPLv2-only и не линкуется с кодом под GPL-3.0. Базу ClamAV обновляет его собственный `freshclam`.
+- **ClamAV как второй движок (по желанию):** в установщике и портативной сборке есть [ClamAV](https://www.clamav.net) (`clamd` и `freshclam`) в папке `clamav\`. Базы сигнатур (~110 МБ) в комплекте нет: её скачивает кнопка в «Настройках» → ClamAV или `smoky-cli update-clamav`, так же она и обновляется. После YARA smoky запускает `clamd` на 127.0.0.1, передаёт ему те же файлы и добавляет его находки (PUA и эвристики — WARN, остальное — ALERT); `clamd` загружает базу один раз за проверку и завершается вместе с ней. Включается в «Настройках» или для одной проверки: `smoky-cli scan --clamav` (`--no-clamav` — пропустить). Если удобнее свой ClamAV, укажите путь к его `clamscan.exe`; без встроенного smoky ищет его ещё в PATH и `Program Files\ClamAV`. ClamAV всегда работает отдельной программой: его библиотека под GPLv2-only и не линкуется с кодом под GPL-3.0.
+
+- **Прокси:** «Настройки» → «Сеть». Используется для YARA Forge, базы ClamAV и проверки хэшей: `http://`, `https://`, `socks4://` или `socks5://хост:порт`. Пусто — системный прокси Windows.
 
 Файлы проверяются параллельно по числу ядер, больше 100 МБ пропускаются (`--max-size-mb`). Результат — `scans\File_Scan_<дата_время>\scan.json`.
 
@@ -166,7 +168,8 @@ flowchart LR
     DATA[("Папка данных<br/>scans, baseline.json, fim.json,<br/>signatures, quarantine, settings.json")]
     FORGE(["YARA Forge<br/>релизы на GitHub"])
     REP(["MalwareBazaar / VirusTotal<br/>по желанию, только хэш"])
-    CLAM(["clamscan<br/>второй движок по желанию"])
+    CLAM(["ClamAV: clamd + freshclam<br/>в комплекте, второй движок по желанию"])
+    MIRR(["Зеркала ClamAV<br/>database.clamav.net"])
 
     EXP -- "--scan пути" --> UI
     UI -- "runas" --> UAC
@@ -184,13 +187,14 @@ flowchart LR
     APP <--> DATA
     SCN -- "update-rules" --> FORGE
     SCN -. "SHA-256" .-> REP
-    SCN -. "список файлов" .-> CLAM
+    SCN -. "файлы через INSTREAM,<br/>127.0.0.1" .-> CLAM
+    CLAM -. "freshclam" .-> MIRR
 ```
 
 - **smoky-core** — общие типы: находки, уровни, отчёт.
 - **smoky-collectors** — читает систему через Windows API, WMI и реестр. Собирает факты, не оценивает их.
 - **smoky-analysis** — превращает факты в находки: эвристики, правила MITRE из `rules/default.toml`, сравнение с прошлым запуском, целостность файлов.
-- **smoky-scanner** — YARA-X, закодированная база сигнатур и её обновление, карантин, проверка памяти, репутация по хэшу, ClamAV.
+- **smoky-scanner** — YARA-X, закодированная база сигнатур и её обновление, карантин, проверка памяти, репутация по хэшу, ClamAV (`clamd` для проверки, `freshclam` для его базы). Все загрузки идут через прокси из настроек, если он задан.
 - **smoky-app** — связывает всё для всех точек входа: конвейеры триажа и проверки, прогресс, папка данных, настройки, MCP-сервер.
 
 Интерфейс и CLI тонкие: вся логика в крейтах, поэтому ведут они себя одинаково.
@@ -244,9 +248,12 @@ GitHub Actions при каждом пуше собирает два артефа
 - `smoky-setup` — установщик. Ставит для всех пользователей в `Program Files\smoky` (один раз нужны права администратора) и добавляет пункт в меню проводника. Менять файлы там может только администратор, поэтому программа без прав не подменит exe, который триаж запускает с правами. При удалении отчёты, база сигнатур и карантин остаются.
 - `smoky-portable` — `smoky.exe` (приложение) и `smoky-cli.exe` (командная строка) в одной папке, данные хранятся рядом.
 
+В обоих есть ClamAV в `clamav\`; его база скачивается по запросу (см. выше).
+
 ```powershell
 .\smoky-cli.exe triage                         # проверить систему
 .\smoky-cli.exe update-rules                   # скачать базу YARA Forge (core)
+.\smoky-cli.exe update-clamav                  # скачать или обновить базу ClamAV
 .\smoky-cli.exe scan C:\Users\me\Downloads      # проверить папку
 .\smoky-cli.exe scan D:\file.exe --quarantine  # и изолировать найденное
 ```
@@ -288,7 +295,7 @@ pwsh -File .\scripts\build-portable.ps1
 | `crates/smoky-core` | Типы: находка, отчёт, правила, снимок системы; энтропия |
 | `crates/smoky-collectors` | Сбор данных Windows: процессы, сеть, реестр, задачи, подписи, DNS |
 | `crates/smoky-analysis` | Анализ снимка: скоринг процессов, проверки закрепления, MITRE ATT&CK |
-| `crates/smoky-scanner` | Сканер файлов: YARA-X, база сигнатур, карантин |
+| `crates/smoky-scanner` | Сканер файлов: YARA-X, база сигнатур, карантин, ClamAV через clamd |
 | `crates/smoky-app` | Общая логика CLI и приложения: триаж, проверка, отчёты, пути к данным |
 | `apps/smoky-cli` | Командная строка |
 | `apps/smoky-ui` | Приложение: Tauri 2 + React |
@@ -315,6 +322,7 @@ pwsh -File .\scripts\build-portable.ps1
 5. ~~YARA по памяти процессов, репутация по хэшу (MalwareBazaar / VirusTotal), напоминание об устаревшей базе~~ — готово.
 6. ~~Контроль целостности файлов (как FIM в Wazuh), ClamAV как второй движок~~ — готово.
 7. ~~MCP-сервер: спросить Claude о результатах~~ — готово.
+8. ~~ClamAV в комплекте (clamd + freshclam), прокси для загрузок~~ — готово.
 
 Дальше: первый релиз v0.1.0 с подписанным установщиком.
 
@@ -324,10 +332,14 @@ pwsh -File .\scripts\build-portable.ps1
 - **[LOLBAS](https://lolbas-project.github.io/)** — список системных программ, которыми злоупотребляют атакующие.
 - **[YARA-X](https://github.com/VirusTotal/yara-x)** (VirusTotal, BSD-3-Clause) — движок сигнатур сканера.
 - **[YARA Forge](https://github.com/YARAHQ/yara-forge)** (YARAHQ) — отобранные пакеты правил YARA; скачиваются командой `update-rules` и не входят в репозиторий, у каждого правила своя лицензия автора.
-- **[ClamAV](https://www.clamav.net)** (Cisco Talos, GPL-2.0) — второй движок по желанию; smoky вызывает установленный `clamscan`, сам ClamAV не входит в поставку и не линкуется.
+- **[ClamAV](https://www.clamav.net)** (Cisco Talos, GPL-2.0) — второй движок по желанию. Установщик и портативная сборка кладут рядом со smoky его неизменённые `clamd` и `freshclam`; smoky запускает их отдельными программами и не линкует libclamav (см. `NOTICE`).
 - **[MalwareBazaar](https://bazaar.abuse.ch)** (abuse.ch) и **[VirusTotal](https://www.virustotal.com)** — репутация хэшей по ключам пользователя.
 - **[Wazuh](https://wazuh.com)** — идея контроля целостности файлов между запусками.
 - Крейты **[sysinfo](https://github.com/GuillaumeGomez/sysinfo)**, **[netstat2](https://github.com/ohadravid/netstat2-rs)**, **[winreg](https://github.com/gentoo90/winreg-rs)**, **[wmi](https://github.com/ohadravid/wmi-rs)** и **[windows-rs](https://github.com/microsoft/windows-rs)** — сбор данных Windows.
+
+## 🤝 Участие
+
+Сборка, проверки и правила для участников — в [CONTRIBUTING.md](CONTRIBUTING.md), как сообщить об уязвимости без огласки — в [SECURITY.md](SECURITY.md), что менялось между версиями — в [CHANGELOG.md](CHANGELOG.md). Эти файлы на английском.
 
 ## ⚖️ Лицензия
 

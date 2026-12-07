@@ -5,6 +5,7 @@
 //! [`smoky_analysis::FileInspector`], поэтому тесты идут на любой ОС.
 
 pub mod clamav;
+pub mod clamd;
 pub mod memory;
 pub mod quarantine;
 pub mod reputation;

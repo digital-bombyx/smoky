@@ -1,9 +1,9 @@
-// Настройки: язык и меню проводника, онлайн-проверка хэшей, ClamAV,
+// Настройки: язык и меню проводника, онлайн-проверка хэшей, ClamAV, сеть,
 // ИИ-ассистент, доверенное. Всё сохраняется сразу.
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Eye, EyeOff, Loader2, Trash2 } from "lucide-react";
-import { api, errorText, type ClamInfo, type KeyService, type McpStatus, type ShellStatus } from "../api";
+import { api, errorText, on, type ClamInfo, type KeyService, type McpStatus, type ShellStatus } from "../api";
 import { ConfirmDialog, ErrorLine, LinkButton, SavedMark, verdictView } from "../components";
 import { formatDay, plural, useI18n, type Lang } from "../i18n";
 import { useStore } from "../store";
@@ -34,6 +34,9 @@ export function Settings() {
         </Section>
         <Section id="clamav" title={t("settings.clamav")}>
           <ClamavSettings />
+        </Section>
+        <Section id="network" title={t("settings.network")}>
+          <NetworkSettings />
         </Section>
         <Section id="ai" title={t("settings.ai")}>
           <McpSettings />
@@ -331,6 +334,7 @@ function ClamavSettings() {
   const ver = found ? parseClamVersion(found.version) : null;
   const ageDays = ver?.date ? Math.floor((Date.now() - ver.date.getTime()) / 86400000) : null;
   const disabled = !found && !settings.clamav.enabled;
+  const noDb = !!found?.bundled && !found.has_db;
 
   return (
     <div className="stack">
@@ -359,19 +363,31 @@ function ClamavSettings() {
           </span>
         ) : found && ver ? (
           <>
-            <span style={{ color: "var(--clean)" }}>{t("settings.clamFound", { version: ver.engine })}</span>
-            {ver.db && (
+            <span style={{ color: noDb ? "var(--warn)" : "var(--clean)" }}>
+              {t(found.bundled ? "settings.clamBuiltIn" : "settings.clamFound", { version: ver.engine })}
+            </span>
+            {noDb ? (
               <span className="muted">
                 {" · "}
-                {t("settings.clamDb", { db: ver.db, date: ver.date ? formatDay(ver.date.toISOString(), lang) : "—" })}
+                {t("settings.clamNoDb")}
               </span>
+            ) : (
+              ver.db && (
+                <span className="muted">
+                  {" · "}
+                  {t("settings.clamDb", { db: ver.db, date: ver.date ? formatDay(ver.date.toISOString(), lang) : "—" })}
+                </span>
+              )
             )}
             {ageDays != null && ageDays >= 3 && (
               <div style={{ color: "var(--warn)" }}>
-                {t("settings.clamDbOld", { n: ageDays, days: plural(ageDays, "day", lang) })}
+                {t(found.bundled ? "settings.clamDbOldBuiltIn" : "settings.clamDbOld", {
+                  n: ageDays,
+                  days: plural(ageDays, "day", lang),
+                })}
               </div>
             )}
-            <div className="muted mono">{found.path}</div>
+            {!found.bundled && <div className="muted mono">{found.path}</div>}
           </>
         ) : (
           <span className="muted">
@@ -379,6 +395,7 @@ function ClamavSettings() {
           </span>
         )}
       </div>
+      {found?.bundled && path.trim() === "" && <ClamDbUpdate hasDb={found.has_db} onDone={setFound} />}
       <div className="field">
         <label htmlFor="clam-path">{t("settings.clamPath")}</label>
         <form
@@ -419,6 +436,107 @@ function ClamavSettings() {
   );
 }
 
+/** Загрузка и обновление базы встроенного ClamAV через freshclam. */
+function ClamDbUpdate({ hasDb, onDone }: { hasDb: boolean; onDone: (f: ClamInfo | null) => void }) {
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [line, setLine] = useState("");
+  const [note, setNote] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const run = async () => {
+    setBusy(true);
+    setErr(null);
+    setNote(null);
+    setLine("");
+    const un = await on.clamavLog(setLine);
+    try {
+      onDone(await api.clamavUpdate());
+      setNote(t("settings.clamDbUpdated"));
+    } catch (e) {
+      const m = errorText(e);
+      if (m !== "cancelled") setErr(m);
+    } finally {
+      un();
+      setBusy(false);
+      setLine("");
+    }
+  };
+  return (
+    <div className="stack" style={{ gap: 4 }}>
+      <div className="row" style={{ gap: 8 }}>
+        <button className="btn sm" onClick={run} disabled={busy}>
+          {busy && <Loader2 size={14} className="spin" />}
+          {t(hasDb ? "settings.clamDbUpdate" : "settings.clamDbDownload")}
+        </button>
+        {busy && (
+          <button className="btn sm ghost" onClick={() => api.cancelClamavUpdate()}>
+            {t("settings.keyCancel")}
+          </button>
+        )}
+      </div>
+      <div className="muted small mono" aria-live="polite" style={{ minHeight: "1.2em", overflowWrap: "anywhere" }}>
+        {busy ? line : note && <span style={{ color: "var(--clean)" }}>{note}</span>}
+      </div>
+      <ErrorLine text={err} />
+    </div>
+  );
+}
+
+/** Прокси для всех загрузок: правила YARA, база ClamAV, проверка хэшей. */
+function NetworkSettings() {
+  const { t } = useI18n();
+  const { settings, saveSettings } = useStore();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [saved, setSaved] = useState(0);
+  useEffect(() => {
+    if (settings && draft === null) setDraft(settings.network.proxy);
+  }, [settings, draft]);
+  if (!settings || draft === null) return <div className="muted small">{t("common.loading")}</div>;
+  const save = async () => {
+    setErr(null);
+    try {
+      await saveSettings({ proxy: draft.trim() });
+      setDraft(draft.trim());
+      setSaved(Date.now());
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  };
+  return (
+    <div className="field">
+      <label htmlFor="proxy">{t("settings.proxy")}</label>
+      <form
+        className="row"
+        style={{ gap: 8 }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <input
+          id="proxy"
+          className="input grow-input"
+          value={draft}
+          placeholder="socks5://127.0.0.1:1080"
+          onChange={(e) => setDraft(e.target.value)}
+          aria-describedby="proxy-hint"
+          spellCheck={false}
+          autoComplete="off"
+        />
+        <button className="btn sm" type="submit" disabled={draft.trim() === settings.network.proxy}>
+          {t("settings.save")}
+        </button>
+        <SavedMark show={saved} />
+      </form>
+      <div className="muted small" id="proxy-hint">
+        {t("settings.proxyHint")}
+      </div>
+      <ErrorLine text={err} />
+    </div>
+  );
+}
+
 /** Подключение smoky к Claude Desktop / Claude Code по MCP. */
 function McpSettings() {
   const { t } = useI18n();
@@ -439,7 +557,7 @@ function McpSettings() {
       setErr(null);
       if (on) await api.mcpConnect();
       else await api.mcpDisconnect();
-      setNote(on ? t("settings.aiRestart") : null);
+      setNote(t(on ? "settings.aiRestart" : "settings.aiOffRestart"));
       await refresh();
     } catch (e) {
       setErr(errorText(e));

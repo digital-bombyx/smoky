@@ -35,6 +35,55 @@ pub enum UpdateError {
     Db(#[from] signatures::DbError),
 }
 
+/// Прокси из настроек для всех загрузок smoky: `http://хост:порт`,
+/// `socks5://хост:порт` … Пусто — системный прокси Windows (или
+/// `HTTPS_PROXY`/`ALL_PROXY`).
+static PROXY: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
+/// Задать прокси для загрузок (пусто — без своего прокси).
+pub fn set_proxy(url: &str) {
+    if let Ok(mut p) = PROXY.write() {
+        *p = url.trim().to_string();
+    }
+}
+
+/// Прокси, заданный в настройках; пусто — не задан.
+pub fn proxy() -> String {
+    PROXY.read().map(|p| p.clone()).unwrap_or_default()
+}
+
+/// Проверить строку прокси: схема http, https, socks4, socks4a, socks5
+/// или socks5h, хост и порт.
+pub fn check_proxy(url: &str) -> Result<(), String> {
+    let url = url.trim();
+    if url.is_empty() {
+        return Ok(());
+    }
+    let (scheme, rest) = url
+        .split_once("://")
+        .ok_or_else(|| format!("{url}: expected scheme://host:port"))?;
+    if !matches!(
+        scheme.to_ascii_lowercase().as_str(),
+        "http" | "https" | "socks4" | "socks4a" | "socks5" | "socks5h"
+    ) {
+        return Err(format!("{url}: unsupported proxy scheme {scheme}"));
+    }
+    let hostport = rest
+        .rsplit('@')
+        .next()
+        .unwrap_or(rest)
+        .trim_end_matches('/');
+    let (host, port) = hostport
+        .rsplit_once(':')
+        .ok_or_else(|| format!("{url}: no port"))?;
+    if host.is_empty() || port.parse::<u16>().map_or(true, |p| p == 0) {
+        return Err(format!("{url}: bad host or port"));
+    }
+    ureq::Proxy::new(url)
+        .map(|_| ())
+        .map_err(|e| format!("{url}: {e}"))
+}
+
 /// Корневые сертификаты берём из системы (на Windows — хранилище
 /// сертификатов через SChannel): так загрузка работает и за корпоративным
 /// прокси с собственным сертификатом.
@@ -45,7 +94,7 @@ pub(crate) fn agent() -> ureq::Agent {
     } else {
         TlsProvider::Rustls
     };
-    ureq::Agent::config_builder()
+    let mut cfg = ureq::Agent::config_builder()
         .tls_config(
             TlsConfig::builder()
                 .provider(provider)
@@ -53,9 +102,16 @@ pub(crate) fn agent() -> ureq::Agent {
                 .build(),
         )
         .timeout_global(Some(std::time::Duration::from_secs(120)))
-        .user_agent(concat!("smoky/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .into()
+        .user_agent(concat!("smoky/", env!("CARGO_PKG_VERSION")));
+    // Свой прокси из настроек важнее системного; неверная строка —
+    // остаётся системный (проверяется при сохранении настроек)
+    let proxy = proxy();
+    if !proxy.is_empty() {
+        if let Ok(p) = ureq::Proxy::new(&proxy) {
+            cfg = cfg.proxy(Some(p));
+        }
+    }
+    cfg.build().into()
 }
 
 /// Версия пакета — дата сборки из шапки `.yar` (`Creation Date: 2026-11-29`
