@@ -5,6 +5,7 @@
 //! снаружи через [`FileInspector`]. Поэтому тесты идут на любой ОС.
 
 pub mod baseline;
+pub mod browser;
 pub mod checks;
 pub mod defense;
 pub mod fim;
@@ -46,5 +47,6 @@ pub fn analyze(
     findings.extend(defense::defender(snapshot, rules, files));
     findings.extend(defense::events(snapshot));
     findings.extend(defense::config(snapshot, rules));
+    findings.extend(browser::extensions(snapshot));
     findings
 }

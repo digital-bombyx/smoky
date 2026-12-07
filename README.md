@@ -63,6 +63,7 @@ It doesn't sit in the background: run it when you want to check the system or a 
 - Autostart targets: programs with deceptive names (`invoice.pdf.exe`, right-to-left override) and entries pointing to missing files. A missing file in a user-writable folder is WARN: anything can plant a program there and Windows will start it (T1574).
 - Scripts in Startup folders, PowerShell profiles, HKCU COM objects with a DLL in Temp/Downloads.
 - WMI event subscriptions and BITS jobs downloading from anything but update servers.
+- Browser extensions in every profile of Chrome, Edge, Brave, Vivaldi, Yandex Browser and Firefox. Loaded unpacked or installed outside the store with dangerous permissions (cookies, scripts or request interception on all sites; debugger, proxy, native messaging) is WARN, an unsigned Firefox add-on too, and so is a policy that force-installs an extension from a non-store address. Store extensions are only listed.
 - DGA domains and rare TLDs in the DNS cache, named pipes of known C2 frameworks, recent LOLBin runs from Prefetch.
 
 ### 🛡️ System protection

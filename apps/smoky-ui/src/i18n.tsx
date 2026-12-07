@@ -770,6 +770,7 @@ const steps: Record<string, string> = {
   "Collecting security events (last 24h)": "Читаю журнал безопасности за сутки",
   "Checking defense configuration (Defender/Firewall/RDP/Admins)":
     "Проверяю настройки защиты (Defender, брандмауэр, RDP, администраторы)",
+  "Checking browser extensions": "Проверяю расширения браузеров",
   "Checking file integrity": "Проверяю целостность системных файлов",
   "Scanning process memory with YARA": "Проверяю память процессов сигнатурами",
 };
@@ -810,6 +811,18 @@ const mitre: Record<string, [string, string]> = {
   "T1568.002": ["Domain Generation Algorithms", "Генерация доменов (DGA)"],
   T1573: ["Encrypted Channel", "Шифрованный канал"],
   T1620: ["Reflective Code Loading", "Рефлективная загрузка кода"],
+  "T1003.001": ["LSASS Memory", "Память LSASS"],
+  "T1027.002": ["Software Packing", "Упаковка программ"],
+  "T1027.007": ["Dynamic API Resolution", "Динамическое получение адресов API"],
+  "T1036.002": ["Right-to-Left Override", "Смена направления текста (RLO)"],
+  "T1036.007": ["Double File Extension", "Двойное расширение файла"],
+  "T1055.012": ["Process Hollowing", "Подмена содержимого процесса (hollowing)"],
+  "T1056.001": ["Keylogging", "Перехват клавиатуры"],
+  "T1176.001": ["Browser Extensions", "Расширения браузера"],
+  "T1484.001": ["Group Policy Modification", "Изменение групповой политики"],
+  T1486: ["Data Encrypted for Impact", "Шифрование данных (вымогатели)"],
+  T1574: ["Hijack Execution Flow", "Перехват потока выполнения"],
+  T1622: ["Debugger Evasion", "Обход отладчика"],
 };
 
 type Params = Record<string, string | number>;
