@@ -494,11 +494,18 @@ export function DetectionItem({ d, quarantineId }: { d: Detection; quarantineId?
       <div className="body">
         <ReputationLine sha256={d.sha256} />
         {d.matches.map((m) => (
-          <div key={`${m.namespace}:${m.rule}`} className="small" style={{ marginBottom: 4 }}>
+          <div key={`${m.namespace}:${m.rule}:${m.location ?? ""}`} className="small" style={{ marginBottom: 4 }}>
             <span className="pill tag" title={t("scan.score")} aria-label={`${t("scan.score")}: ${m.score}`}>
               {m.score}
             </span>{" "}
-            {m.namespace === "ClamAV" && <span className="pill tag">ClamAV</span>} <b>{m.rule}</b>
+            {m.namespace === "ClamAV" && <span className="pill tag">ClamAV</span>}
+            {m.namespace === "smoky-heuristics" && <span className="pill tag">{t("scan.heuristic")}</span>} <b>{m.rule}</b>
+            {m.location && (
+              <span>
+                {" "}
+                {t("scan.inArchive")} <code>{m.location}</code>
+              </span>
+            )}
             {m.description && <span className="muted"> — {m.description}</span>}
           </div>
         ))}

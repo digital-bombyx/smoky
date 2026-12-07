@@ -12,8 +12,10 @@ use std::sync::Arc;
 use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 
-/// Совпадение правила YARA.
-#[derive(Debug, Clone, Serialize)]
+use crate::archive::{self, ArchiveLimits};
+
+/// Совпадение правила YARA (или встроенной эвристики smoky).
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct RuleMatch {
     pub rule: String,
     pub namespace: String,
@@ -23,6 +25,10 @@ pub struct RuleMatch {
     pub score: i64,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub reference: String,
+    /// Где внутри архива сработало (`папка/файл.exe`, вложенные через
+    /// `!`); пусто — сам файл.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub location: String,
 }
 
 /// Файл, на котором сработали сигнатуры.
@@ -73,6 +79,10 @@ pub struct ScanOptions {
     pub threads: usize,
     /// Флаг отмены: выставили — потоки доделывают текущий файл и выходят.
     pub cancel: Option<Arc<AtomicBool>>,
+    /// Проверять содержимое ZIP-архивов; `None` — не заглядывать внутрь.
+    pub archives: Option<ArchiveLimits>,
+    /// Статический анализ PE и проверка обманчивых имён файлов.
+    pub heuristics: bool,
 }
 
 impl Default for ScanOptions {
@@ -82,6 +92,8 @@ impl Default for ScanOptions {
             timeout: Duration::from_secs(30),
             threads: 0,
             cancel: None,
+            archives: Some(ArchiveLimits::default()),
+            heuristics: true,
         }
     }
 }
@@ -152,7 +164,7 @@ pub(crate) fn meta_rule(rule: &yara_x::Rule<'_, '_>) -> RuleMatch {
         description: String::new(),
         author: String::new(),
         score: DEFAULT_SCORE,
-        reference: String::new(),
+        ..Default::default()
     };
     for (key, value) in rule.metadata() {
         match (key, value) {
@@ -254,6 +266,39 @@ enum Outcome {
     Clean(u64),
     Hit(Detection),
     Skip(SkippedFile),
+    /// Файл проверен, но часть содержимого архива — нет.
+    Partial(SkippedFile),
+}
+
+/// Встроенные правила эвристик (имена файлов, PE). Как и
+/// `TRUSTED_SIGNERS`, берутся из встроенного набора.
+static HEURISTIC_RULES: std::sync::LazyLock<smoky_core::Rules> =
+    std::sync::LazyLock::new(smoky_core::Rules::builtin);
+
+/// Совпадение для обманчивого имени файла (RLO, двойное расширение).
+pub fn name_match(name: &str, location: &str) -> Option<RuleMatch> {
+    let d = smoky_core::filename::deceptive(name, &HEURISTIC_RULES.files)?;
+    let rlo = d.mitre == "T1036.002";
+    Some(RuleMatch {
+        rule: if rlo {
+            "SMOKY_RLO_File_Name"
+        } else {
+            "SMOKY_Double_Extension"
+        }
+        .into(),
+        namespace: "smoky-heuristics".into(),
+        description: d.reason,
+        author: "smoky".into(),
+        // RLO в имени не бывает случайно; двойное расширение — почти
+        // всегда приманка. Обе ниже ALERT: в карантин по имени не уходим
+        score: if rlo { 75 } else { 60 },
+        reference: format!("MITRE ATT&CK {}", d.mitre),
+        location: location.into(),
+    })
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 
 fn scan_one(
@@ -261,12 +306,15 @@ fn scan_one(
     path: &Path,
     opts: &ScanOptions,
     files: &(dyn FileInspector + Sync),
-) -> Outcome {
+) -> (Outcome, Vec<SkippedFile>) {
     let skip = |reason: String| {
-        Outcome::Skip(SkippedFile {
-            path: path.display().to_string(),
-            reason,
-        })
+        (
+            Outcome::Skip(SkippedFile {
+                path: path.display().to_string(),
+                reason,
+            }),
+            Vec::new(),
+        )
     };
     let size = match std::fs::metadata(path) {
         Ok(m) => m.len(),
@@ -275,32 +323,125 @@ fn scan_one(
     if size > opts.max_file_size {
         return skip(format!("больше {} МБ", opts.max_file_size / (1024 * 1024)));
     }
-    let matches: Vec<RuleMatch> = match scanner.scan_file(path) {
-        Ok(r) => r.matching_rules().map(|r| meta_rule(&r)).collect(),
+    let mut magic = [0u8; 4];
+    let magic_len = std::fs::File::open(path)
+        .and_then(|mut f| f.read(&mut magic))
+        .unwrap_or(0);
+    let magic = &magic[..magic_len];
+    let is_pe = opts.heuristics && magic.starts_with(b"MZ");
+    let is_zip = opts.archives.is_some() && magic == archive::ZIP_MAGIC;
+
+    // PE читаем в память один раз: и для YARA, и для разбора заголовков
+    let mut pe_data = None;
+    let scanned = if is_pe {
+        match std::fs::read(path) {
+            Ok(d) => {
+                let r = scanner.scan(&d).map(|r| {
+                    r.matching_rules()
+                        .map(|r| meta_rule(&r))
+                        .collect::<Vec<_>>()
+                });
+                pe_data = Some(d);
+                r
+            }
+            Err(e) => return skip(e.to_string()),
+        }
+    } else {
+        scanner
+            .scan_file(path)
+            .map(|r| r.matching_rules().map(|r| meta_rule(&r)).collect())
+    };
+    let mut matches: Vec<RuleMatch> = match scanned {
+        Ok(m) => m,
         Err(yara_x::ScanError::Timeout) => return skip("таймаут сканирования".into()),
         Err(e) => return skip(e.to_string()),
     };
+    let p = path.display().to_string();
+    if opts.heuristics {
+        matches.extend(name_match(file_name(&p), ""));
+        if let Some(d) = &pe_data {
+            matches.extend(crate::pe::heuristic_match(d, &HEURISTIC_RULES.pe));
+        }
+    }
+    drop(pe_data);
+
+    let mut partial = Vec::new();
+    if let (true, Some(limits)) = (is_zip, &opts.archives) {
+        let limits = ArchiveLimits {
+            max_entry_size: limits.max_entry_size.min(opts.max_file_size),
+            ..limits.clone()
+        };
+        let mut inner = Vec::new();
+        let mut timeouts = 0usize;
+        let walked = std::fs::File::open(path)
+            .map_err(|e| e.to_string())
+            .and_then(|f| {
+                archive::walk(std::io::BufReader::new(f), &limits, &mut |e| {
+                    match scanner.scan(&e.data) {
+                        Ok(r) => inner.extend(r.matching_rules().map(|r| RuleMatch {
+                            location: e.name.clone(),
+                            ..meta_rule(&r)
+                        })),
+                        Err(yara_x::ScanError::Timeout) => timeouts += 1,
+                        Err(_) => {}
+                    }
+                    if opts.heuristics {
+                        inner.extend(name_match(file_name(&e.name), &e.name));
+                    }
+                })
+            });
+        match walked {
+            Ok(skips) => partial.extend(skips.into_iter().map(|s| SkippedFile {
+                path: if s.name.is_empty() {
+                    p.clone()
+                } else {
+                    format!("{p}!{}", s.name)
+                },
+                reason: format!("in archive: {}", s.reason),
+            })),
+            // Не ZIP, хоть и начинается как он (самораспаковщик и т.п.) —
+            // сам файл уже проверен
+            Err(e) => partial.push(SkippedFile {
+                path: p.clone(),
+                reason: format!("archive contents not checked: {e}"),
+            }),
+        }
+        if timeouts > 0 {
+            partial.push(SkippedFile {
+                path: p.clone(),
+                reason: format!("in archive: {timeouts} entr(ies) timed out"),
+            });
+        }
+        matches.extend(inner);
+    }
+
     if matches.is_empty() {
-        return Outcome::Clean(size);
+        return (Outcome::Clean(size), partial);
     }
     let (sha256, hash_error) = match sha256_file(path) {
         Ok(h) => (h, None),
         Err(e) => (String::new(), Some(e.to_string())),
     };
-    let p = path.display().to_string();
     let signature = files.signature(&p);
     let signature = (signature.status != "NotSigned").then_some(signature);
-    let mut matches = matches;
-    matches.sort_by(|a, b| b.score.cmp(&a.score).then(a.rule.cmp(&b.rule)));
-    Outcome::Hit(Detection {
-        path: p,
-        size,
-        sha256,
-        hash_error,
-        severity: detection_severity(&matches, signature.as_ref()),
-        matches,
-        signature,
-    })
+    matches.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then(a.location.cmp(&b.location))
+            .then(a.rule.cmp(&b.rule))
+    });
+    (
+        Outcome::Hit(Detection {
+            path: p,
+            size,
+            sha256,
+            hash_error,
+            severity: detection_severity(&matches, signature.as_ref()),
+            matches,
+            signature,
+        }),
+        partial,
+    )
 }
 
 /// Проверить файлы и папки.
@@ -361,11 +502,12 @@ pub fn scan_list(
                     }
                     let next = rx.lock().ok().and_then(|r| r.recv().ok());
                     let Some(path) = next else { break };
-                    let outcome = scan_one(&mut scanner, &path, opts, files);
+                    let (outcome, partial) = scan_one(&mut scanner, &path, opts, files);
                     let n = done.fetch_add(1, Ordering::Relaxed) + 1;
                     progress(n, total, &path);
                     if let Ok(mut r) = results.lock() {
                         r.push(outcome);
+                        r.extend(partial.into_iter().map(Outcome::Partial));
                     }
                 }
             });
@@ -384,7 +526,7 @@ pub fn scan_list(
                 summary.bytes_scanned += d.size;
                 summary.detections.push(d);
             }
-            Outcome::Skip(s) => summary.skipped.push(s),
+            Outcome::Skip(s) | Outcome::Partial(s) => summary.skipped.push(s),
         }
     }
     summary
@@ -401,6 +543,11 @@ pub fn findings(summary: &ScanSummary) -> Vec<Finding> {
         .iter()
         .map(|d| {
             let top = &d.matches[0];
+            let inside = if top.location.is_empty() {
+                String::new()
+            } else {
+                format!(" in {}", top.location)
+            };
             let more = match d.matches.len() {
                 1 => String::new(),
                 n => format!(" (+{} more)", n - 1),
@@ -412,7 +559,7 @@ pub fn findings(summary: &ScanSummary) -> Vec<Finding> {
             Finding::new(
                 "File Scan",
                 d.severity,
-                format!("{} — {}{more}{signed}", d.path, top.rule),
+                format!("{} — {}{inside}{more}{signed}", d.path, top.rule),
             )
             .with_data(d)
         })
@@ -559,5 +706,135 @@ mod tests {
         assert_eq!(severity(70, Some(&other)), Severity::Info);
         // ALERT ClamAV не понижается даже подписью Microsoft
         assert_eq!(severity_with(90, Some(&ms), true), Severity::Alert);
+    }
+
+    fn heur_dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("smoky-heur-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn deceptive_names_are_reported() {
+        let d = heur_dir("names");
+        std::fs::write(d.join("invoice.pdf.exe"), "just text").unwrap();
+        std::fs::write(d.join("photo\u{202E}gpj.scr"), "just text").unwrap();
+        std::fs::write(d.join("setup.1.2.exe"), "just text").unwrap();
+        let s = scan(
+            &[d],
+            &rules(),
+            &ScanOptions::default(),
+            &Files(false),
+            &|_, _, _| {},
+        );
+        assert_eq!(s.detections.len(), 2);
+        // Одинаковый уровень — порядок по пути
+        let rlo = &s.detections[1];
+        assert_eq!(rlo.matches[0].rule, "SMOKY_RLO_File_Name");
+        assert_eq!(rlo.severity, Severity::Warn);
+        let dbl = &s.detections[0];
+        assert_eq!(dbl.matches[0].rule, "SMOKY_Double_Extension");
+        assert!(dbl.matches[0].reference.contains("T1036.007"));
+        assert_eq!(dbl.severity, Severity::Warn);
+    }
+
+    #[test]
+    fn pe_heuristics_warn_but_never_alert() {
+        let d = heur_dir("pe");
+        std::fs::write(d.join("tool.exe"), crate::pe::tests::packed_injector()).unwrap();
+        let s = scan(
+            std::slice::from_ref(&d),
+            &rules(),
+            &ScanOptions::default(),
+            &Files(false),
+            &|_, _, _| {},
+        );
+        assert_eq!(s.detections.len(), 1);
+        let det = &s.detections[0];
+        assert_eq!(det.matches[0].rule, "SMOKY_PE_Heuristics");
+        assert_eq!(det.severity, Severity::Warn);
+        // Подписанный файл с теми же признаками — INFO
+        let s = scan(
+            std::slice::from_ref(&d),
+            &rules(),
+            &ScanOptions::default(),
+            &Files(true),
+            &|_, _, _| {},
+        );
+        assert_eq!(s.detections[0].severity, Severity::Info);
+        // Эвристики можно выключить
+        let off = ScanOptions {
+            heuristics: false,
+            ..Default::default()
+        };
+        let s = scan(&[d], &rules(), &off, &Files(false), &|_, _, _| {});
+        assert!(s.detections.is_empty());
+    }
+
+    #[test]
+    fn archive_contents_are_scanned() {
+        use crate::archive::tests::make_zip;
+        let d = heur_dir("zip");
+        let inner = make_zip(&[("payload.bin", b"xx EVIL-PAYLOAD xx")]);
+        let outer = make_zip(&[
+            ("docs/readme.txt", b"hello"),
+            ("docs/invoice.pdf.exe", b"text"),
+            ("nested.zip", &inner),
+        ]);
+        std::fs::write(d.join("mail.zip"), &outer).unwrap();
+        let s = scan(
+            std::slice::from_ref(&d),
+            &rules(),
+            &ScanOptions::default(),
+            &Files(false),
+            &|_, _, _| {},
+        );
+        assert_eq!(s.files_scanned, 1);
+        assert_eq!(s.detections.len(), 1, "{:?}", s.detections);
+        let det = &s.detections[0];
+        assert!(det.path.ends_with("mail.zip"));
+        assert_eq!(det.severity, Severity::Alert);
+        // Хэш — самого архива: карантин сверяет его с файлом на диске
+        assert_eq!(det.sha256, sha256_file(&d.join("mail.zip")).unwrap());
+        assert_eq!(det.matches[0].rule, "Evil_High");
+        assert_eq!(det.matches[0].location, "nested.zip!payload.bin");
+        assert!(det
+            .matches
+            .iter()
+            .any(|m| m.rule == "SMOKY_Double_Extension" && m.location == "docs/invoice.pdf.exe"));
+        let f = findings(&s);
+        assert!(
+            f[0].message.contains("in nested.zip!payload.bin"),
+            "{}",
+            f[0].message
+        );
+
+        // Без проверки архивов совпадений внутри нет
+        let off = ScanOptions {
+            archives: None,
+            ..Default::default()
+        };
+        let s = scan(&[d], &rules(), &off, &Files(false), &|_, _, _| {});
+        assert!(s.detections.is_empty());
+    }
+
+    #[test]
+    fn archive_bomb_is_reported_as_skipped() {
+        use crate::archive::tests::make_zip;
+        let d = heur_dir("bomb");
+        let zeros = vec![0u8; 8 * 1024 * 1024];
+        std::fs::write(d.join("bomb.zip"), make_zip(&[("zeros.bin", &zeros)])).unwrap();
+        let s = scan(
+            &[d],
+            &rules(),
+            &ScanOptions::default(),
+            &Files(false),
+            &|_, _, _| {},
+        );
+        assert_eq!(s.files_scanned, 1);
+        assert!(s.detections.is_empty());
+        assert!(s.skipped[0].path.ends_with("bomb.zip!zeros.bin"));
+        assert!(s.skipped[0].reason.contains("zip bomb"));
     }
 }

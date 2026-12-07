@@ -98,6 +98,8 @@ export interface Detection {
     author: string;
     score: number;
     reference?: string;
+    /** Где внутри архива сработало; нет — сам файл. */
+    location?: string;
   }[];
   signature?: { status: string; signer: string; trusted: boolean };
 }

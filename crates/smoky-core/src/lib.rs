@@ -6,6 +6,7 @@
 //! анализ — в `smoky-analysis`.
 
 pub mod entropy;
+pub mod filename;
 pub mod finding;
 pub mod rules;
 pub mod snapshot;

@@ -60,6 +60,7 @@ It doesn't sit in the background: run it when you want to check the system or a 
 
 - Non-standard scheduled tasks and services. Tasks running signed programs are separated from unsigned ones.
 - Run/RunOnce, Winlogon Shell/Userinit, IFEO hijacks (telling a Task Manager replacement and telemetry tweaks apart from a real hijack).
+- Autostart targets: programs with deceptive names (`invoice.pdf.exe`, right-to-left override) and entries pointing to missing files. A missing file in a user-writable folder is WARN: anything can plant a program there and Windows will start it (T1574).
 - Scripts in Startup folders, PowerShell profiles, HKCU COM objects with a DLL in Temp/Downloads.
 - WMI event subscriptions and BITS jobs downloading from anything but update servers.
 - DGA domains and rare TLDs in the DNS cache, named pipes of known C2 frameworks, recent LOLBin runs from Prefetch.
@@ -88,7 +89,7 @@ Like Wazuh FIM: every triage hashes (SHA-256) a list of critical files and compa
 False-positive suppression:
 
 - a process group's score is the maximum over its instances, not the sum;
-- a signed process with no strong indicators is lowered to INFO;
+- a signed process with no strong indicators is lowered to INFO. Strong ones are an encoded command, downloading and running a script, or a system utility pulling code from a URL or network share (`certutil -urlcache http://…`, `regsvr32 /i:http://…`, `rundll32 \\host\share\x.dll`): a Microsoft signature doesn't excuse those;
 - shells started by a trusted signed application (for example, Claude Code) are INFO too;
 - minor heuristic hits are folded into one INFO entry.
 
@@ -102,6 +103,10 @@ The result is `scans\IR_Scan_<date_time>\scan.json` in the [data folder](#-where
 - **Stored encoded.** YARA rules are full of malware strings by design, so other antiviruses (Defender included) used to flag the database itself. The YARA Forge package and the compiled cache are kept XOR-encoded on disk and decoded only in memory. A database from older versions is converted automatically.
 - **Your own rules:** any `.yar` in `signatures\custom\` is picked up automatically.
 - **Built-in EICAR rule** works even without a database, handy to check the scanner is alive.
+- **Built-in heuristics** work without a database too:
+  - *PE analysis:* packers and protectors by section name, writable+executable sections, entry point outside code, high-entropy code and overlay, a tiny import table, and dangerous import combinations (injection, hollowing, keylogger, LSASS dump, ransomware shape). The import categories live in `[pe]` of `rules/default.toml`. One sign alone (UPX, an installer overlay) is not reported; only a combination is, and it is never above WARN, so heuristics never quarantine a file. A valid signature lowers it to INFO.
+  - *Deceptive names:* double extension (`invoice.pdf.exe`, T1036.007) and right-to-left override characters (T1036.002).
+- **Inside archives:** ZIP files (and formats built on ZIP: .docx, .jar…) are checked in memory, nested archives too. Depth, entry count, entry size and total unpacked size are limited; encrypted entries, likely zip bombs and anything over the limits are listed as skipped, not silently treated as clean. The detection points to the archive and names the entry inside.
 - **Severity** follows the rule's score (`score` ≥ 80 is ALERT, lower is WARN). A valid signature lowers WARN to INFO (hack-tool and packer rules often fire on legitimate signed software); ALERT is lowered only for Microsoft-signed files, so malware signed with a stolen certificate still goes to quarantine. Revoked certificates don't count, and ClamAV ALERTs are never lowered.
 - **Quarantine:** with `--quarantine` files with an ALERT are moved to `quarantine\` in altered form (they can't be run by accident). `smoky-cli quarantine list | restore <id> | delete <id>`.
 

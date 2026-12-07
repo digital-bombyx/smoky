@@ -39,6 +39,16 @@ impl FileInspector for WinFiles {
     fn sha256(&self, path: &str) -> Option<String> {
         sha256_file(path)
     }
+
+    /// Без проверки подписи: цели всех служб и задач проверять через
+    /// WinVerifyTrust было бы долго. Ошибку доступа считаем «есть»:
+    /// пропавшим файл называем только при явном NotFound.
+    fn exists(&self, path: &str) -> bool {
+        match std::fs::symlink_metadata(path) {
+            Ok(_) => true,
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        }
+    }
 }
 
 /// SHA-256 файла в верхнем регистре hex (как Get-FileHash).
