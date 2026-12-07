@@ -19,9 +19,6 @@ It doesn't sit in the background: run it when you want to check the system or a 
 
 </div>
 
-> [!NOTE]
-> **Early development, no releases yet.** The app, the command line, the installer and the portable build work; builds are on the [Actions](https://github.com/digital-bombyx/smoky/actions) page. smoky is an on-demand scanner and incident triage tool. It doesn't replace a real-time antivirus ([see the comparison](#%EF%B8%8F-smoky-and-microsoft-defender)).
-
 ## 📸 Screenshots
 
 <table>
