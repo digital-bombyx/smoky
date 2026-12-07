@@ -50,6 +50,16 @@ Rust dependencies (sysinfo, netstat2, winreg, windows-rs, serde, regex, clap
 and others) are used under their own licenses (MIT, Apache-2.0 and similar),
 all compatible with GPL-3.0.
 
+The installer and the portable build ship ClamAV (Copyright (C) Cisco
+Systems, Inc.) in the clamav\ folder: unmodified official Windows binaries of
+clamd, freshclam and their libraries, licensed under the GNU General Public
+License version 2 (see clamav\COPYING.txt and clamav\COPYING\). Its source
+code: https://github.com/Cisco-Talos/clamav (the exact release is named in
+clamav\SOURCE.txt). smoky runs these programs as separate processes and does
+not link to libclamav; ClamAV is distributed alongside smoky, not as part of
+it, and keeps its own license. The ClamAV signature database is not shipped:
+freshclam downloads it from the ClamAV mirrors on the user's request.
+
 Ideas without copied code (credited as a courtesy): Loki-RS by Florian Roth
 and contributors (GPL-3.0), https://github.com/Neo23x0/Loki-RS; Raspirus
 (GPL-3.0), https://github.com/Raspirus/raspirus; ClamUI by Linx Systems (MIT),

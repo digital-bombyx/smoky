@@ -11,6 +11,9 @@ npm run build
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Pop-Location
 
+# ClamAV из комплекта (clamd, freshclam): target\clamav\
+& (Join-Path $PSScriptRoot 'fetch-clamav.ps1')
+
 cargo build --release -p smoky-cli
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 # Без tauri/custom-protocol Tauri собирает dev-вариант: окно грузит devUrl
@@ -24,7 +27,8 @@ if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
 New-Item -ItemType Directory -Path $dist | Out-Null
 
 Copy-Item target\release\smoky.exe, target\release\smoky-cli.exe $dist
-Copy-Item README.md, README.ru.md, LICENSE, NOTICE $dist
+Copy-Item target\clamav (Join-Path $dist 'clamav') -Recurse
+Copy-Item README.md, README.ru.md, CHANGELOG.md, LICENSE, NOTICE $dist
 # Пример правил: переименуйте в rules.toml, чтобы smoky взял его вместо встроенных
 Copy-Item rules\default.toml (Join-Path $dist 'rules.example.toml')
 # Метка портативного режима: данные и результаты хранятся рядом с exe

@@ -26,6 +26,8 @@ fn main() {
         _ => {}
     }
     let startup = shell::scan_paths(&args);
+    // Прокси из настроек — для всех загрузок с самого начала
+    smoky_app::settings::Settings::load();
     tauri::Builder::default()
         // Второй запуск (например, из меню проводника) отдаёт пути уже
         // открытому окну и завершается
@@ -62,6 +64,8 @@ fn main() {
             commands::settings_check_key,
             commands::lookup_hashes,
             commands::clamav_status,
+            commands::clamav_update,
+            commands::cancel_clamav_update,
             commands::mcp_status,
             commands::mcp_connect,
             commands::mcp_disconnect,

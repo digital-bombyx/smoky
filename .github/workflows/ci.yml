@@ -49,10 +49,13 @@ jobs:
           path: dist/smoky-portable/
           if-no-files-found: error
       # Установщик NSIS: tauri build собирает тот же smoky.exe (из кэша
-      # предыдущего шага) и упаковывает его с хуками из windows/hooks.nsh
+      # предыдущего шага) и упаковывает его с хуками из windows/hooks.nsh.
+      # tauri.clamav.json добавляет ClamAV из target\clamav\ (его скачал
+      # build-portable.ps1) в папку clamav\ установки. Отдельным файлом —
+      # чтобы обычная сборка разработчика не требовала ClamAV.
       - name: Установщик
         working-directory: apps/smoky-ui
-        run: npx tauri build --ci
+        run: npx tauri build --ci --config src-tauri/tauri.clamav.json
       - uses: actions/upload-artifact@v4
         with:
           name: smoky-setup-${{ github.sha }}

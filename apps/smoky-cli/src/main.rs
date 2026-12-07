@@ -67,8 +67,8 @@ enum Command {
         /// settings.json каталога данных или в приложении, «О программе»)
         #[arg(long)]
         lookup: bool,
-        /// Проверить ещё и ClamAV (clamscan), даже если он выключен в
-        /// настройках
+        /// Проверить ещё и ClamAV (из комплекта smoky или свой clamscan),
+        /// даже если он выключен в настройках
         #[arg(long, conflicts_with = "no_clamav")]
         clamav: bool,
         /// Не использовать ClamAV, даже если он включён в настройках
@@ -87,6 +87,9 @@ enum Command {
         #[arg(long)]
         db_dir: Option<PathBuf>,
     },
+    /// Скачать или обновить базу ClamAV из комплекта smoky (freshclam,
+    /// около 110 МБ в первый раз; прокси — из настроек)
+    UpdateClamav,
     /// Карантин: список, восстановление, удаление
     Quarantine {
         #[command(subcommand)]
@@ -387,6 +390,38 @@ fn update_rules(out: &Out, package: &str, db_dir: Option<PathBuf>) -> Result<(),
     Ok(())
 }
 
+fn update_clamav(out: &Out) -> Result<(), String> {
+    let p = smoky_app::paths::clamav();
+    println!("ClamAV: {} → {}", p.engine.display(), p.db.display());
+    let r = smoky_app::update_clamav(None, &mut |line| {
+        println!("{}", out.paint("36", line));
+    })
+    .map_err(|e| {
+        if e == "@no_bundled_clamav" {
+            format!(
+                "ClamAV не найден рядом с smoky ({}): эта сборка без ClamAV",
+                p.engine.display()
+            )
+        } else {
+            e
+        }
+    })?;
+    let what = match r {
+        smoky_scanner::clamd::Updated::Downloaded => "база ClamAV обновлена",
+        smoky_scanner::clamd::Updated::UpToDate => "база ClamAV уже свежая",
+    };
+    let parts = smoky_scanner::clamd::db_parts(&p.db)
+        .iter()
+        .map(|d| format!("{} {}", d.name, d.version))
+        .collect::<Vec<_>>()
+        .join(", ");
+    println!(
+        "{}",
+        out.paint("1;32", &format!("Готово: {what} ({parts})"))
+    );
+    Ok(())
+}
+
 fn quarantine_cmd(action: QuarantineAction, dir: Option<PathBuf>) -> Result<(), String> {
     let q = smoky_scanner::Quarantine::new(dir.unwrap_or_else(smoky_app::paths::quarantine_dir));
     match action {
@@ -422,6 +457,8 @@ fn main() -> ExitCode {
     let out = Out {
         color: !cli.no_color && std::io::stdout().is_terminal(),
     };
+    // Прокси из настроек — для всех загрузок
+    smoky_app::settings::Settings::load();
     match cli.command {
         Command::Triage {
             out_dir,
@@ -454,7 +491,7 @@ fn main() -> ExitCode {
                     "{}",
                     out.paint(
                         "33",
-                        "ClamAV не найден: установите его (https://www.clamav.net) или укажите путь к clamscan.exe в settings.json"
+                        "ClamAV не найден: в этой сборке его нет — установите ClamAV (https://www.clamav.net) или укажите путь к clamscan.exe в settings.json"
                     )
                 );
             }
@@ -479,6 +516,13 @@ fn main() -> ExitCode {
             }
         }
         Command::UpdateRules { package, db_dir } => match update_rules(&out, &package, db_dir) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{}", out.paint("31", &format!("Ошибка: {e}")));
+                ExitCode::from(3)
+            }
+        },
+        Command::UpdateClamav => match update_clamav(&out) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("{}", out.paint("31", &format!("Ошибка: {e}")));

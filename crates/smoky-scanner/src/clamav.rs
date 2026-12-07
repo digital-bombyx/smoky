@@ -1,10 +1,11 @@
-//! ClamAV как второй движок: запуск `clamscan` (или `clamdscan`)
-//! отдельной программой.
+//! ClamAV как второй движок: установленный пользователем `clamscan`,
+//! запускаемый отдельной программой.
 //!
 //! libclamav распространяется по GPLv2-only и несовместима с GPL-3.0 при
-//! линковке, поэтому smoky её не встраивает, а вызывает установленный
-//! ClamAV и разбирает его вывод. Базу ClamAV обновляет его собственный
-//! `freshclam`.
+//! линковке, поэтому smoky её не встраивает, а вызывает программы ClamAV и
+//! разбирает их вывод. Основной путь — ClamAV из комплекта smoky через
+//! `clamd` (см. [`crate::clamd`]); этот модуль — запасной, для своего
+//! ClamAV, указанного в настройках.
 
 use crate::scan::{detection_severity, Detection, RuleMatch, ScanSummary};
 use serde::Serialize;
@@ -19,9 +20,15 @@ use std::time::Duration;
 /// Найденный ClamAV.
 #[derive(Debug, Clone, Serialize)]
 pub struct ClamInfo {
+    /// `clamscan.exe` своего ClamAV или папка встроенного.
     pub path: String,
     /// Строка `clamscan --version`: версия движка, базы и её дата.
     pub version: String,
+    /// ClamAV из комплекта smoky (проверка через `clamd`).
+    pub bundled: bool,
+    /// База на месте. У своего ClamAV её ведёт его `freshclam`, считаем
+    /// что есть.
+    pub has_db: bool,
 }
 
 /// Срабатывание сигнатуры ClamAV.
@@ -98,6 +105,8 @@ pub fn detect(custom: Option<&str>) -> Option<ClamInfo> {
             version.starts_with("ClamAV").then(|| ClamInfo {
                 path: p.display().to_string(),
                 version,
+                bundled: false,
+                has_db: true,
             })
         })
 }

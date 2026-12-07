@@ -132,6 +132,9 @@ export const api = {
   settingsCheckKey: (service: KeyService) => invoke<Verdict>("settings_check_key", { service }),
   lookupHashes: (hashes: string[]) => invoke<Reputation[]>("lookup_hashes", { hashes }),
   clamavStatus: (path: string) => invoke<ClamInfo | null>("clamav_status", { path }),
+  /** Скачать или обновить базу встроенного ClamAV (freshclam). */
+  clamavUpdate: () => invoke<ClamInfo | null>("clamav_update"),
+  cancelClamavUpdate: () => invoke<void>("cancel_clamav_update"),
   mcpStatus: () => invoke<McpStatus>("mcp_status"),
   mcpConnect: () => invoke<void>("mcp_connect"),
   mcpDisconnect: () => invoke<void>("mcp_disconnect"),
@@ -166,6 +169,8 @@ export interface Settings {
   reputation: Record<KeyService, KeyStatus>;
   auto_lookup: boolean;
   clamav: { enabled: boolean; path: string };
+  /** Прокси для загрузок: "" — системный прокси Windows. */
+  network: { proxy: string };
   trusted: Trusted[];
 }
 
@@ -175,6 +180,7 @@ export interface SettingsPatch {
   virustotal?: string;
   auto_lookup?: boolean;
   clamav?: Settings["clamav"];
+  proxy?: string;
   trusted?: Trusted[];
 }
 
@@ -189,6 +195,10 @@ export interface McpStatus {
 export interface ClamInfo {
   path: string;
   version: string;
+  /** ClamAV из комплекта smoky (clamd + freshclam), а не установленный отдельно. */
+  bundled: boolean;
+  /** База сигнатур скачана. */
+  has_db: boolean;
 }
 
 export type Verdict =
@@ -282,6 +292,9 @@ export const on = {
     listen<ScanProgress>("scan-progress", (e) => f(e.payload)),
   updateLog: (f: (line: string) => void): Promise<UnlistenFn> =>
     listen<string>("update-log", (e) => f(e.payload)),
+  /** Строки freshclam при загрузке базы ClamAV. */
+  clamavLog: (f: (line: string) => void): Promise<UnlistenFn> =>
+    listen<string>("clamav-log", (e) => f(e.payload)),
   /** Пути из меню проводника, пришедшие в уже открытое окно. */
   openPaths: (f: (paths: string[]) => void): Promise<UnlistenFn> =>
     listen<string[]>("open-paths", (e) => f(e.payload)),
