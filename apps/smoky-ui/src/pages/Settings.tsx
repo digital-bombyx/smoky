@@ -425,20 +425,21 @@ function McpSettings() {
   const [st, setSt] = useState<McpStatus | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState(false);
+  // Какой клиент подключаем: включение — только после подтверждения
+  const [confirm, setConfirm] = useState<"desktop" | "code" | null>(null);
   const refresh = () => api.mcpStatus().then(setSt).catch((e) => setErr(errorText(e)));
   useEffect(() => {
     refresh();
   }, []);
   if (!st)
     return err ? <ErrorLine text={err} /> : <div className="muted small">{t("common.loading")}</div>;
-  const toggle = async (on: boolean) => {
-    setConfirm(false);
+  const toggle = async (target: "desktop" | "code", on: boolean) => {
+    setConfirm(null);
     try {
       setErr(null);
-      if (on) await api.mcpConnect();
-      else await api.mcpDisconnect();
-      setNote(on ? t("settings.aiRestart") : null);
+      if (target === "desktop") await (on ? api.mcpConnect() : api.mcpDisconnect());
+      else await (on ? api.mcpCodeConnect() : api.mcpCodeDisconnect());
+      setNote(on ? t(target === "desktop" ? "settings.aiRestart" : "settings.aiCodeRestart") : null);
       await refresh();
     } catch (e) {
       setErr(errorText(e));
@@ -460,8 +461,7 @@ function McpSettings() {
           <input
             type="checkbox"
             checked={st.connected}
-            // Включение — только после подтверждения
-            onChange={(e) => (e.target.checked ? setConfirm(true) : toggle(false))}
+            onChange={(e) => (e.target.checked ? setConfirm("desktop") : toggle("desktop", false))}
           />
           {t("settings.aiDesktop")}
         </label>
@@ -469,6 +469,16 @@ function McpSettings() {
         <div className="small muted">
           {t("settings.aiNoDesktop")} <LinkButton href="https://claude.ai/download">claude.ai/download</LinkButton>
         </div>
+      )}
+      {st.claude_code && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={st.code_connected}
+            onChange={(e) => (e.target.checked ? setConfirm("code") : toggle("code", false))}
+          />
+          {t("settings.aiCode")}
+        </label>
       )}
       <div className="row" style={{ gap: 8 }}>
         <code className="small mono muted cmd" title={st.claude_code_command}>
@@ -485,8 +495,8 @@ function McpSettings() {
         <ConfirmDialog
           title={t("settings.aiConfirmTitle")}
           confirm={t("settings.aiConfirm")}
-          onConfirm={() => toggle(true)}
-          onCancel={() => setConfirm(false)}
+          onConfirm={() => toggle(confirm, true)}
+          onCancel={() => setConfirm(null)}
         >
           <p>{t("settings.aiConfirmText")}</p>
           <p className="muted small">{t("settings.aiHint")}</p>

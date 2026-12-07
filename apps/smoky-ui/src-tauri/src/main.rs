@@ -65,6 +65,8 @@ fn main() {
             commands::mcp_status,
             commands::mcp_connect,
             commands::mcp_disconnect,
+            commands::mcp_code_connect,
+            commands::mcp_code_disconnect,
             commands::shell_status,
             commands::shell_register,
             commands::shell_unregister,

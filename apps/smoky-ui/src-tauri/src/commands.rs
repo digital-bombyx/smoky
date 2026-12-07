@@ -569,7 +569,11 @@ pub struct McpStatus {
     claude_desktop: bool,
     /// smoky прописан в конфиге и указывает на этот exe.
     connected: bool,
-    /// Команда для Claude Code.
+    /// Claude Code уже запускался (есть `~/.claude.json`).
+    claude_code: bool,
+    /// smoky прописан в `~/.claude.json` и указывает на этот exe.
+    code_connected: bool,
+    /// Команда для Claude Code (если удобнее подключить вручную).
     claude_code_command: String,
 }
 
@@ -588,13 +592,40 @@ fn desktop_configs() -> Vec<PathBuf> {
 pub fn mcp_status() -> Res<McpStatus> {
     let exe = this_exe()?;
     let configs = desktop_configs();
+    let code = smoky_app::mcp::claude_code::config_path();
     Ok(McpStatus {
         claude_desktop: !configs.is_empty(),
         connected: configs
             .iter()
             .any(|c| smoky_app::mcp::claude_desktop::is_registered(c, &exe)),
-        claude_code_command: format!("claude mcp add smoky -- \"{}\" {MCP_FLAG}", exe.display()),
+        claude_code: code.is_some(),
+        code_connected: code
+            .as_deref()
+            .is_some_and(|c| smoky_app::mcp::claude_code::is_registered(c, &exe)),
+        // -s user: без него сервер виден только в папке, где выполнили команду
+        claude_code_command: format!(
+            "claude mcp add -s user smoky -- \"{}\" {MCP_FLAG}",
+            exe.display()
+        ),
     })
+}
+
+/// Прописать smoky в Claude Code (`~/.claude.json`, область user).
+#[tauri::command]
+pub fn mcp_code_connect() -> Res<()> {
+    let exe = this_exe()?;
+    let Some(c) = smoky_app::mcp::claude_code::config_path() else {
+        return Err("@no_claude_code".into());
+    };
+    smoky_app::mcp::claude_code::register(&c, &exe, &[MCP_FLAG])
+}
+
+#[tauri::command]
+pub fn mcp_code_disconnect() -> Res<()> {
+    match smoky_app::mcp::claude_code::config_path() {
+        Some(c) => smoky_app::mcp::claude_code::unregister(&c),
+        None => Ok(()),
+    }
 }
 
 /// Прописать smoky в Claude Desktop. Подхватится после перезапуска Claude.
