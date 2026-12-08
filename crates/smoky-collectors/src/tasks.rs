@@ -70,7 +70,7 @@ pub fn parse(name: &str, path: &str, xml: &str) -> Option<ScheduledTask> {
         name: name.to_string(),
         path: path.to_string(),
         actions: all(&COMMAND),
-        arguments: all(&ARGUMENTS),
+        arguments: smoky_core::redact::command_line(&all(&ARGUMENTS)),
         triggers,
     })
 }

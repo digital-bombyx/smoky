@@ -916,6 +916,7 @@ mod tests {
             key: r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run".into(),
             name: name.into(),
             value: value.into(),
+            modified: None,
         };
         s.autoruns = vec![
             run(
@@ -969,6 +970,7 @@ mod tests {
             key: "HKCU\\Run".into(),
             name: "x".into(),
             value: r"C:\Users\u\AppData\Local\x.exe".into(),
+            modified: None,
         }];
         assert!(autorun_targets(&s, &Rules::builtin(), &MissingFiles(&[])).is_empty());
     }

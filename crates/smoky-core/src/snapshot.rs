@@ -52,9 +52,15 @@ pub struct Connection {
 /// Запись автозапуска из Run/RunOnce.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AutorunEntry {
+    /// Ключ: `HKLM\…`, `HKCU\…` (проверяемый пользователь) или
+    /// `HKU\S-1-5-21-…\…` (другой пользователь, вошедший в систему).
     pub key: String,
     pub name: String,
     pub value: String,
+    /// Когда ключ последний раз менялся (у реестра время есть только у
+    /// ключа, не у значения).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<DateTime<Local>>,
 }
 
 /// Включённая задача планировщика (не из \Microsoft\Windows\).

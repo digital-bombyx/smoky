@@ -42,7 +42,7 @@ pub fn collect() -> (Vec<ProcessInfo>, u32, Option<u32>) {
                 .exe()
                 .map(|e| e.display().to_string())
                 .filter(|e| !e.is_empty()),
-            cmdline: join_cmdline(p.cmd()),
+            cmdline: smoky_core::redact::command_line(&join_cmdline(p.cmd())),
             owner: p
                 .user_id()
                 .and_then(|uid| users.get_user_by_id(uid))

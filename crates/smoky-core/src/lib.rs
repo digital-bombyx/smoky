@@ -9,6 +9,7 @@ pub mod entropy;
 pub mod filename;
 pub mod finding;
 pub mod ioc;
+pub mod redact;
 pub mod rules;
 pub mod snapshot;
 

@@ -299,6 +299,7 @@ mod tests {
             key: "HKCU\\Run".into(),
             name: "evil".into(),
             value: "C:\\evil.exe".into(),
+            modified: None,
         });
         let f = diff(Some(&old), &Baseline::from_snapshot(&s));
         assert_eq!(f.severity, Severity::Warn);
