@@ -44,11 +44,14 @@ pub struct IocSet {
     pub ips: HashMap<String, IocInfo>,
     /// Домен в нижнем регистре, без точки в конце → сведения.
     pub domains: HashMap<String, IocInfo>,
+    /// SHA-256 драйвера в нижнем регистре → сведения (LOLDrivers).
+    #[serde(default)]
+    pub drivers: HashMap<String, IocInfo>,
 }
 
 impl IocSet {
     pub fn is_empty(&self) -> bool {
-        self.ips.is_empty() && self.domains.is_empty()
+        self.ips.is_empty() && self.domains.is_empty() && self.drivers.is_empty()
     }
 
     /// Индикатор для IP (IPv4 или IPv6, как в таблице соединений).

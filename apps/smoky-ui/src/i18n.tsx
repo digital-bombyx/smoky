@@ -808,6 +808,7 @@ const steps: Record<string, string> = {
   "Checking defense configuration (Defender/Firewall/RDP/Admins)":
     "Проверяю настройки защиты (Defender, брандмауэр, RDP, администраторы)",
   "Checking browser extensions": "Проверяю расширения браузеров",
+  "Checking loaded drivers": "Проверяю загруженные драйверы",
   "Checking file integrity": "Проверяю целостность системных файлов",
   "Scanning process memory with YARA": "Проверяю память процессов сигнатурами",
 };
@@ -858,6 +859,12 @@ const mitre: Record<string, [string, string]> = {
   "T1176.001": ["Browser Extensions", "Расширения браузера"],
   "T1484.001": ["Group Policy Modification", "Изменение групповой политики"],
   T1486: ["Data Encrypted for Impact", "Шифрование данных (вымогатели)"],
+  T1068: ["Exploitation for Privilege Escalation", "Эксплуатация уязвимости для повышения привилегий"],
+  T1105: ["Ingress Tool Transfer", "Загрузка инструментов извне"],
+  T1140: ["Deobfuscate/Decode Files or Information", "Декодирование скрытых данных"],
+  T1490: ["Inhibit System Recovery", "Блокировка восстановления системы"],
+  "T1070.004": ["File Deletion", "Удаление файлов (следов)"],
+  "T1564.003": ["Hidden Window", "Скрытое окно"],
   T1574: ["Hijack Execution Flow", "Перехват потока выполнения"],
   T1622: ["Debugger Evasion", "Обход отладчика"],
 };

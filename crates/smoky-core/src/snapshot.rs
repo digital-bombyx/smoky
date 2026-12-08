@@ -362,6 +362,16 @@ pub struct BrowserExtensions {
     pub policies: Vec<ExtensionPolicy>,
 }
 
+/// Загруженный драйвер ядра.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DriverInfo {
+    pub name: String,
+    pub path: String,
+    /// SHA-256 файла; пусто — файл не прочитать.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sha256: String,
+}
+
 /// Всё, что собрали коллекторы за один проход.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SystemSnapshot {
@@ -390,6 +400,9 @@ pub struct SystemSnapshot {
     /// Расширения браузеров всех профилей.
     #[serde(default)]
     pub browser_extensions: BrowserExtensions,
+    /// Загруженные драйверы ядра.
+    #[serde(default)]
+    pub drivers: Vec<DriverInfo>,
 }
 
 #[cfg(test)]

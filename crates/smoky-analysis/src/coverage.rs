@@ -105,6 +105,17 @@ pub fn sources(s: &SystemSnapshot) -> Vec<Source> {
             ),
             (Some(_), Some(_)) => src("Microsoft Defender", Checked, ""),
         },
+        if s.drivers.is_empty() {
+            src("Loaded drivers", Failed, "the driver list is empty")
+        } else if s.drivers.iter().any(|d| d.sha256.is_empty()) {
+            src(
+                "Loaded drivers",
+                Partial,
+                "some driver files could not be read for hashing",
+            )
+        } else {
+            src("Loaded drivers", Checked, "")
+        },
         need_admin(
             "Browser extensions",
             "only profiles this user can read; other users' profiles need administrator rights",
@@ -157,6 +168,10 @@ mod tests {
         s.tasks.push(Default::default());
         s.services.push(Default::default());
         s.defense.defender = Some(DefenderStatus::default());
+        s.drivers.push(smoky_core::snapshot::DriverInfo {
+            sha256: "a".repeat(64),
+            ..Default::default()
+        });
         s
     }
 
@@ -186,7 +201,7 @@ mod tests {
         });
         s.defense.exclusions = Some(Default::default());
         let f = report(&s);
-        assert!(f.message.starts_with("Checked 13 of 13"), "{}", f.message);
+        assert!(f.message.starts_with("Checked 14 of 14"), "{}", f.message);
         let mut s = snap(true);
         s.services.clear();
         assert!(report(&s).message.contains("failed"));
