@@ -24,6 +24,10 @@
 
   --gradient: linear-gradient(135deg, #e0103a 0%, #b0179c 55%, #7b2fd6 100%);
   --radius: 12px;
+  /* Мягкий свет по краям блоков: цвет рамки прежний (--border), к нему —
+     светлая кромка сверху, тонкое внутреннее свечение и ореол снаружи. */
+  --edge-glow: inset 0 1px 0 rgba(255, 122, 154, 0.14), inset 0 0 16px rgba(224, 16, 58, 0.06),
+    0 0 0 1px rgba(224, 16, 58, 0.05), 0 0 22px rgba(224, 16, 58, 0.1);
   --titlebar: 36px;
 
   color-scheme: dark;
@@ -259,6 +263,7 @@ code,
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 18px;
+  box-shadow: var(--edge-glow);
 }
 .card h3 {
   margin: 0 0 6px;
@@ -426,17 +431,11 @@ button.link:hover {
   font-weight: 600;
   border: 1px solid transparent;
 }
-.pill.ALERT::before,
-.pill.WARN::before,
-.pill.INFO::before,
-.pill.clean::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
+.pill .pill-icon {
   flex-shrink: 0;
-  background: currentColor;
-  box-shadow: 0 0 6px currentColor;
+  margin-left: -2px;
+  /* Тот же мягкий ореол, что был у точки */
+  filter: drop-shadow(0 0 3px currentColor);
 }
 .pill.ALERT {
   color: var(--alert);
@@ -566,6 +565,7 @@ select:focus-visible {
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--panel);
+  box-shadow: var(--edge-glow);
   margin-bottom: 8px;
   overflow: hidden;
 }
@@ -665,6 +665,7 @@ pre.data {
 .list {
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  box-shadow: var(--edge-glow);
   overflow: hidden;
 }
 .list .item {
