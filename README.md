@@ -6,7 +6,7 @@
 
 **Open-source antivirus for Windows**
 
-It doesn't sit in the background: run it when you want to check the system or a particular file. It scans files with YARA signatures, hunts for signs of compromise in processes, network, autoruns, scheduled tasks, services and event logs, checks security settings, maps findings to MITRE ATT&CK and stays quiet on signed software. Always-on protection is left to the built-in Defender.
+It doesn't sit in the background: run it when you want to check the system or a particular file. It scans files with YARA signatures, hunts for signs of compromise in processes, memory, network, autoruns, scheduled tasks, services, drivers, browsers, USB drives and event logs, checks security settings, maps findings to MITRE ATT&CK and stays quiet on signed software. Always-on protection is left to the built-in Defender.
 
 [Русский](README.ru.md) · **English**
 
@@ -266,14 +266,14 @@ Both include ClamAV in `clamav\`; its database is downloaded on request (see abo
 ```powershell
 .\smoky-cli.exe triage                         # check the system
 .\smoky-cli.exe update-rules                   # download the YARA Forge database (core)
-.\smoky-cli.exe update-ioc                     # download abuse.ch C2 lists (ThreatFox, Feodo Tracker)
+.\smoky-cli.exe update-ioc                     # download C2 lists (ThreatFox, Feodo Tracker) and LOLDrivers
 .\smoky-cli.exe update-clamav                  # download or update the ClamAV database
 .\smoky-cli.exe scan C:\Users\me\Downloads      # scan a folder
 .\smoky-cli.exe scan D:\file.exe --quarantine  # and isolate what's found
 ```
 
 > [!IMPORTANT]
-> Run triage as administrator: without it some processes, services, tasks, the DNS cache and the security log aren't visible.
+> Run triage as administrator: without it some processes, services, tasks, the DNS cache, the security log, other users' autoruns and Defender exclusions aren't visible.
 
 ### 📁 Where data lives
 
@@ -306,9 +306,9 @@ Analysis doesn't depend on Windows, so tests also run on Linux (`cargo test --wo
 
 | Crate | What it does |
 |---|---|
-| `crates/smoky-core` | Types: finding, report, rules, system snapshot; entropy |
-| `crates/smoky-collectors` | Windows data collection: processes, network, registry, tasks, signatures, DNS, logs |
-| `crates/smoky-analysis` | Snapshot analysis: process scoring, persistence checks, MITRE ATT&CK |
+| `crates/smoky-core` | Types: finding, report, rules, system snapshot; entropy, `.lnk` and Mark of the Web parsing, secret masking |
+| `crates/smoky-collectors` | Windows data collection: processes, network, registry, tasks, signatures, DNS, logs, drivers, browsers, USB drives |
+| `crates/smoky-analysis` | Snapshot analysis: process scoring, persistence checks, threat intel, coverage, MITRE ATT&CK |
 | `crates/smoky-scanner` | File scanner: YARA-X, signature databases, quarantine, ClamAV through clamd |
 | `crates/smoky-app` | Shared logic of the CLI and the app: triage, scan, reports, data paths |
 | `apps/smoky-cli` | Command line |
