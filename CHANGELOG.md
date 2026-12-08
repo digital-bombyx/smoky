@@ -4,44 +4,76 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
-### Added
+## [0.1.0] — 2026-12-08
 
-- ClamAV ships with smoky. The installer and the portable build include unmodified `clamd` and `freshclam` (ClamAV 1.5.5) in `clamav\`. The signature database (~110 MB) isn't shipped: you download it from Settings → ClamAV or with `smoky-cli update-clamav`.
-- Files are scanned through `clamd` on 127.0.0.1. The database loads once per scan instead of once per `clamscan` run, and `clamd` stops when the scan ends. Your own `clamscan.exe` still works when you give its path.
-- Proxy setting (Settings → Network) for YARA Forge, the ClamAV database and hash lookups: `http`, `https`, `socks4` and `socks5`. When it's empty, the Windows system proxy is used.
+The first release.
+
+### System triage
+
+`smoky-cli triage` and the System check page. Ported from the IRScout incident-response script and extended.
+
+- Processes, network connections and persistence: Run keys (for every signed-in user, with the time the key last changed), services, scheduled tasks, WMI, BITS, IFEO including Application Verifier DLLs and SilentProcessExit monitoring.
+- DNS cache, Prefetch, event logs, RDP, local admins, firewall.
+- Defender state: exclusions, tamper protection, real-time protection, signature age.
+- MITRE ATT&CK rules defined as data in `rules/default.toml`, with technique names shown in the app.
+- Autorun targets that no longer exist on disk; a missing target in a folder the user can write to is a warning (T1574).
+- Browser extensions in every profile of Chrome, Edge, Brave, Vivaldi, Yandex Browser and Firefox, plus force-install policies. Extensions from outside the store with risky permissions, unsigned Firefox add-ons and policy installs from third-party URLs are flagged (T1176).
+- Loaded kernel drivers checked against LOLDrivers (bring-your-own-vulnerable-driver).
+- Infostealer behaviour: another process holding browser passwords or cookies open, found through Restart Manager.
+- Shortcuts (`.lnk`) are parsed per MS-SHLLINK. A shortcut in autostart that runs an interpreter in a minimised window is a warning. Run keys and Startup folders pointing to a file downloaded from the internet (Mark of the Web) are a warning that shows the download URL.
+- Removable drives: `autorun.inf` with a command, shortcut worms in the root, hidden folders. A shortcut that runs a proxy binary on a file from a hidden folder is an alert.
+- Offline abuse.ch indicators (ThreatFox and Feodo Tracker), downloaded with `smoky-cli update-ioc`. A connection to a listed address and port is an alert, another port or a listed domain in the DNS cache is a warning.
+- Secrets in command lines are masked in reports.
+- A coverage report shows which sources were checked fully, partly or not at all.
+- A diff against the previous run (`baseline.json`) and file integrity monitoring of system binaries, drivers and `hosts` (`fim.json`).
+- YARA scanning of the executable memory of running processes.
+- The check can be cancelled, and it ends with a verdict and what to do next.
+
+### File scanner
+
+- YARA-X with the YARA Forge packages (core, extended, full) and your own `.yar` rules. The rules are stored encoded on disk, the app reminds you when they are stale, and updates are verified by SHA-256, refuse to roll back to an older package and skip the download when the installed version is current.
+- Heuristics:
+  - static PE analysis (packer sections, W+X, entry point outside code, code and overlay entropy without a signature, tiny or suspicious import sets); a finding needs several signs, stays at warning level, and a valid signature lowers it to info;
+  - scripts: PowerShell, JScript, VBScript and cmd, including UTF-16 files;
+  - double extensions and RLO characters in file names;
+  - LOLBins with a URL or network share, which a signature does not lower;
+  - shortcuts, including those inside archives.
+- ZIP contents are checked in memory within limits on depth, entries, size and compression ratio. Whatever wasn't checked is listed as skipped, and a finding names the archive and the entry inside it.
+- A found file shows where it was downloaded from (Zone.Identifier).
+- Clean files are cached between scans and aren't read again while the file, the rules and the settings stay the same. `--no-cache` turns this off.
+- Quarantine stores files in altered form, with restore (also to another path) and delete.
+- Trusted files: mark a false positive and it stays out of reports and quarantine.
+- Optional hash reputation through MalwareBazaar and VirusTotal, using your own keys. On Windows the keys are encrypted with DPAPI and the window only sees the last four characters.
+
+### ClamAV
+
+- ClamAV ships with smoky. The installer and the portable build include unmodified `clamd` and `freshclam` (ClamAV 1.5.5, SHA-256 pinned) in `clamav\`. The signature database (~110 MB) isn't shipped: you download it from Settings → ClamAV or with `smoky-cli update-clamav`.
+- Files are scanned through `clamd` on 127.0.0.1, so the database loads once per scan. `clamd` stops when the scan ends. Your own `clamscan.exe` still works when you give its path.
+- A built-in ClamAV signature engine in Rust ("Fast mode" in Settings, or `smoky-cli scan --clamav-builtin`). It reads the freshclam database (file and PE-section hashes, `.ndb` byte patterns, `.fp`/`.sfp`/`.ign2` allow lists) and scans in the same pass as YARA, archives included. It falls back to `clamd` if the database doesn't load. Its design follows Ringeris; the code is new.
+
+### Desktop app
+
+- Tauri 2 + React, in English and Russian.
+- Overview, System check, File scan, Quarantine, Reports, Settings and About pages.
+- The window runs without administrator rights; triage elevates through UAC.
+- Interrupted scans no longer look clean, already quarantined files are marked, restore asks for confirmation, and findings explain what they are and what to do.
+- Settings save automatically. Reports can be searched, filtered and deleted. Numbers, sizes and dates follow the locale.
+- Keyboard access: real buttons, ARIA states, visible focus, progress bars.
+- Severity badges carry icons (alert, warning, info, quarantined), so they read without colour.
+- Proxy setting (Settings → Network) for YARA Forge, ClamAV, abuse.ch and hash lookups: `http`, `https`, `socks4` and `socks5`. When it's empty, the Windows system proxy is used.
+
+### Integration and packaging
+
+- Explorer menu "Scan with smoky" on files, folders and drives.
+- NSIS installer for all users in `Program Files\smoky`, and a portable build that keeps its data next to the exe.
+- MCP server (`smoky.exe --mcp`). Claude Desktop and Claude Code get read-only access to reports, quarantine and file scans. One checkbox in Settings connects both.
 - `CONTRIBUTING.md`, `SECURITY.md` and this changelog.
 
-### Changed
+### Security
 
-- The YARA update on the Overview page is now labelled "YARA rules (YARA Forge)", so it isn't confused with the ClamAV database.
-- Turning off "Connect to Claude" explains that Claude sessions already open keep smoky's MCP server running until they close.
+- Hardened elevated mode: state and rules live next to the exe, the named pipe checks the client PID, reports carry a SHA-256, installs are per-machine.
+- Quarantine works through a single file handle and expands 8.3 short names before checking the final path.
+- Rule updates are integrity-checked, MCP responses are size-limited, and state files are written atomically.
 
-## [0.1.0] — not released yet
-
-The first version, built up to the planned v0.1.0 release.
-
-### Added
-
-- **System triage** (`smoky-cli triage` and the app), ported from the IRScout incident-response script:
-  - processes, network connections and persistence: Run keys, services, scheduled tasks, WMI, BITS;
-  - DNS cache, Prefetch, event logs, RDP, local admins, firewall;
-  - Defender state: exclusions, tamper protection, real-time protection, signature age;
-  - MITRE ATT&CK rules defined as data in `rules/default.toml`;
-  - a diff against the previous run (`baseline.json`) and file integrity monitoring of system binaries, drivers and `hosts` (`fim.json`);
-  - YARA scanning of the executable memory of running processes.
-- **File scanner:**
-  - YARA-X with the YARA Forge packages (core, extended, full) and your own `.yar` rules;
-  - the signature database is stored encoded on disk, and the app reminds you when it is stale;
-  - quarantine stores files in altered form, with restore and delete;
-  - optional hash reputation through MalwareBazaar and VirusTotal, using your own keys; keys are encrypted with DPAPI.
-- **Desktop app** on Tauri 2 + React:
-  - Overview, System check, File scan, Quarantine, Reports and Settings pages;
-  - English and Russian;
-  - the window runs without administrator rights, and triage elevates through UAC.
-- **Explorer menu** "Scan with smoky" on files, folders and drives.
-- **NSIS installer** for all users in `Program Files\smoky`, and a **portable build** that keeps its data next to the exe.
-- **MCP server** (`smoky.exe --mcp`). Claude Desktop and Claude Code get read-only access to reports, quarantine and file scans. One checkbox in Settings connects both.
-- ClamAV as an optional second engine through an installed `clamscan`.
-
-[Unreleased]: https://github.com/digital-bombyx/smoky/commits/main
-[0.1.0]: https://github.com/digital-bombyx/smoky/commits/main
+[Unreleased]: https://github.com/digital-bombyx/smoky/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/digital-bombyx/smoky/releases/tag/v0.1.0
