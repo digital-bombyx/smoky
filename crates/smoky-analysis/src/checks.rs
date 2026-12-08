@@ -769,6 +769,100 @@ pub fn ifeo(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
     out
 }
 
+/// Цель ярлыка — системная программа-посредник (LOLBin) или `cmd.exe`.
+pub fn runs_lolbin(target: &str, rules: &Rules) -> bool {
+    let base = target
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or_default()
+        .trim_matches('"')
+        .to_lowercase();
+    !base.is_empty()
+        && (base == "cmd.exe"
+            || rules
+                .processes
+                .lolbins
+                .iter()
+                .any(|b| b.eq_ignore_ascii_case(&base)))
+}
+
+/// Команда ярлыка запускает скрипт, URL, закодированную команду или
+/// программу из временной папки.
+pub fn suspicious_link(command: &str, snapshot: &SystemSnapshot, rules: &Rules) -> bool {
+    let pt = &rules.patterns;
+    let l = command.to_lowercase();
+    let lolbin = rules
+        .processes
+        .lolbins
+        .iter()
+        .chain(["cmd.exe".to_string()].iter())
+        .any(|b| l.contains(b.as_str()));
+    pt.strong_cmdline.is_match(command)
+        || pt.powershell_suspicious.is_match(command)
+        || (lolbin && pt.proxy_exec_target.is_match(command))
+        || snapshot
+            .env
+            .temp_roots
+            .iter()
+            .any(|t| !t.is_empty() && l.contains(&t.to_lowercase()))
+}
+
+/// Автозапуск (ключи Run, папки автозагрузки) запускает файл с пометкой
+/// «скачано из интернета». Установщики пометку не переносят, поэтому у
+/// установленных программ её обычно нет; есть — у скачанного и сразу
+/// поставленного в автозапуск.
+pub fn downloaded_autostart(snapshot: &SystemSnapshot) -> Vec<Finding> {
+    #[derive(Serialize)]
+    struct Item<'a> {
+        source: &'a str,
+        entry: String,
+        command: String,
+        zone: &'a smoky_core::snapshot::ZoneInfo,
+    }
+    let mut items = Vec::new();
+    for a in &snapshot.autoruns {
+        if let Some(z) = a.zone.as_ref().filter(|z| z.is_internet()) {
+            items.push(Item {
+                source: "Run key",
+                entry: format!("{}\\{}", a.key, a.name),
+                command: a.value.clone(),
+                zone: z,
+            });
+        }
+    }
+    for s in &snapshot.persistence.startup {
+        let zone = [&s.target_zone, &s.zone]
+            .into_iter()
+            .flatten()
+            .find(|z| z.is_internet());
+        if let Some(z) = zone {
+            items.push(Item {
+                source: "Startup folder",
+                entry: format!("{}\\{}", s.folder, s.name),
+                command: s
+                    .link
+                    .as_ref()
+                    .map(|l| l.command_line())
+                    .unwrap_or_default(),
+                zone: z,
+            });
+        }
+    }
+    if items.is_empty() {
+        return Vec::new();
+    }
+    vec![Finding::new(
+        "Autoruns",
+        Severity::Warn,
+        format!(
+            "Autostart runs files downloaded from the internet ({})",
+            items.len()
+        ),
+    )
+    .with_mitre(mitre(&["T1547.001", "T1204.002"]))
+    .with_data(&items)]
+}
+
 /// Папки автозагрузки, профили PowerShell, COM в HKCU.
 pub fn startup_profiles_com(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
     let p = &snapshot.persistence;
@@ -776,27 +870,15 @@ pub fn startup_profiles_com(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Fin
 
     // Ярлык в автозагрузке, который запускает интерпретатор со скриптом,
     // URL или закодированной командой, — то же, что скрипт в автозагрузке
-    let pt = &rules.patterns;
     let bad_links: Vec<_> = p
         .startup
         .iter()
         .filter(|s| s.extension == ".lnk" && !s.link_strings.is_empty())
         .filter(|s| {
-            let l = s.link_strings.to_lowercase();
-            let lolbin = rules
-                .processes
-                .lolbins
-                .iter()
-                .chain(["cmd.exe".to_string()].iter())
-                .any(|b| l.contains(b.as_str()));
-            pt.strong_cmdline.is_match(&s.link_strings)
-                || pt.powershell_suspicious.is_match(&s.link_strings)
-                || (lolbin && pt.proxy_exec_target.is_match(&s.link_strings))
-                || snapshot
-                    .env
-                    .temp_roots
-                    .iter()
-                    .any(|t| !t.is_empty() && l.contains(&t.to_lowercase()))
+            suspicious_link(&s.link_strings, snapshot, rules)
+                || s.link
+                    .as_ref()
+                    .is_some_and(|l| l.hidden_window() && runs_lolbin(&l.target, rules))
         })
         .collect();
     if !bad_links.is_empty() {
@@ -951,6 +1033,7 @@ mod tests {
             name: name.into(),
             value: value.into(),
             modified: None,
+            ..Default::default()
         };
         s.autoruns = vec![
             run(
@@ -1005,6 +1088,7 @@ mod tests {
             name: "x".into(),
             value: r"C:\Users\u\AppData\Local\x.exe".into(),
             modified: None,
+            ..Default::default()
         }];
         assert!(autorun_targets(&s, &Rules::builtin(), &MissingFiles(&[])).is_empty());
     }
@@ -1254,6 +1338,70 @@ mod tests {
     }
 
     #[test]
+    fn downloaded_autostart_files() {
+        use smoky_core::snapshot::{AutorunEntry, ZoneInfo};
+        let web = ZoneInfo {
+            zone_id: 3,
+            host_url: "https://example.com/x.exe".into(),
+            ..Default::default()
+        };
+        let mut s = snap();
+        assert!(downloaded_autostart(&s).is_empty());
+        s.autoruns = vec![
+            AutorunEntry {
+                key: "HKCU\\Run".into(),
+                name: "x".into(),
+                value: r"C:\Users\u\x.exe".into(),
+                zone: Some(web.clone()),
+                ..Default::default()
+            },
+            AutorunEntry {
+                key: "HKCU\\Run".into(),
+                name: "local".into(),
+                value: r"C:\Users\u\y.exe".into(),
+                zone: Some(ZoneInfo {
+                    zone_id: 1,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ];
+        s.persistence.startup = vec![StartupItem {
+            folder: "f".into(),
+            name: "a.lnk".into(),
+            extension: ".lnk".into(),
+            target_zone: Some(web),
+            ..Default::default()
+        }];
+        let f = downloaded_autostart(&s);
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].severity, Severity::Warn);
+        assert!(f[0].message.ends_with("(2)"));
+    }
+
+    #[test]
+    fn hidden_window_shortcut() {
+        let mut s = snap();
+        s.persistence.startup = vec![StartupItem {
+            folder: "f".into(),
+            name: "upd.lnk".into(),
+            extension: ".lnk".into(),
+            link_strings: r"C:\Windows\System32\msiexec.exe /q | ".into(),
+            link: Some(smoky_core::lnk::Shortcut {
+                target: r"C:\Windows\System32\msiexec.exe".into(),
+                arguments: "/q".into(),
+                show_command: smoky_core::lnk::SW_SHOWMINNOACTIVE,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }];
+        let f = startup_profiles_com(&s, &Rules::builtin());
+        assert!(f
+            .iter()
+            .any(|f| f.severity == Severity::Warn && f.message.contains("Startup shortcuts")));
+    }
+
+    #[test]
     fn startup_and_com() {
         let mut s = snap();
         s.persistence.startup = vec![
@@ -1263,6 +1411,7 @@ mod tests {
                 extension: ".lnk".into(),
                 last_write: None,
                 link_strings: String::new(),
+                ..Default::default()
             },
             StartupItem {
                 folder: "f".into(),
@@ -1270,6 +1419,7 @@ mod tests {
                 extension: ".lnk".into(),
                 last_write: None,
                 link_strings: r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe | -w hidden -c IEX(x)".into(),
+                ..Default::default()
             },
             StartupItem {
                 folder: "f".into(),
@@ -1277,6 +1427,7 @@ mod tests {
                 extension: ".vbs".into(),
                 last_write: None,
                 link_strings: String::new(),
+                ..Default::default()
             },
         ];
         s.persistence.com = vec![ComEntry {

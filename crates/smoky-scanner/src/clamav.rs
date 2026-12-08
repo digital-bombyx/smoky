@@ -296,7 +296,9 @@ pub fn merge(summary: &mut ScanSummary, hits: Vec<ClamHit>, files: &(dyn FileIns
             Ok(x) => (x, None),
             Err(e) => (String::new(), Some(e.to_string())),
         };
+        let zone = smoky_core::motw::read(&h.path);
         summary.detections.push(Detection {
+            zone,
             sha256,
             hash_error,
             severity: detection_severity(std::slice::from_ref(&m), signature.as_ref()),
@@ -360,6 +362,7 @@ mod tests {
             sha256: "x".into(),
             hash_error: None,
             severity: Severity::Warn,
+            zone: None,
             matches: vec![RuleMatch {
                 rule: "SUSP_Packer".into(),
                 namespace: "default".into(),

@@ -6,7 +6,7 @@
 
 **Open-source antivirus for Windows**
 
-It doesn't sit in the background: run it when you want to check the system or a particular file. It scans files with YARA signatures, hunts for signs of compromise in processes, network, autoruns, scheduled tasks, services and event logs, checks security settings, maps findings to MITRE ATT&CK and stays quiet on signed software. Always-on protection is left to the built-in Defender.
+It doesn't sit in the background: run it when you want to check the system or a particular file. It scans files with YARA signatures, hunts for signs of compromise in processes, memory, network, autoruns, scheduled tasks, services, drivers, browsers, USB drives and event logs, checks security settings, maps findings to MITRE ATT&CK and stays quiet on signed software. Always-on protection is left to the built-in Defender.
 
 [Русский](README.ru.md) · **English**
 
@@ -58,7 +58,9 @@ It doesn't sit in the background: run it when you want to check the system or a 
 - Non-standard scheduled tasks and services. Tasks running signed programs are separated from unsigned ones.
 - Run/RunOnce of every signed-in user (with administrator rights), with the time the key was last changed; Winlogon Shell/Userinit, IFEO hijacks (telling a Task Manager replacement and telemetry tweaks apart from a real hijack), Application Verifier DLLs injected through IFEO, SilentProcessExit monitors.
 - Autostart targets: programs with deceptive names (`invoice.pdf.exe`, right-to-left override) and entries pointing to missing files. A missing file in a user-writable folder is WARN: anything can plant a program there and Windows will start it (T1574).
-- Scripts in Startup folders, PowerShell profiles, HKCU COM objects with a DLL in Temp/Downloads.
+- Scripts in Startup folders, PowerShell profiles, HKCU COM objects with a DLL in Temp/Downloads. Startup shortcuts are parsed (`.lnk` format: target, arguments, window mode), so a shortcut that runs PowerShell or `cmd` in a minimized window is caught.
+- Mark of the Web: a Run entry or Startup item launching a file downloaded from the internet is WARN, with the download address. Detections in a file scan also show where the file came from.
+- USB drives: `autorun.inf` with a command is WARN; a shortcut in the drive root that starts `cmd`/`wscript`/`rundll32` or a hidden file is WARN, and with a program from a hidden folder (the USB worm pattern: documents hidden, a look-alike shortcut runs the worm) it is ALERT (T1091).
 - WMI event subscriptions and BITS jobs downloading from anything but update servers.
 - Browser extensions in every profile of Chrome, Edge, Brave, Vivaldi, Yandex Browser and Firefox. Loaded unpacked or installed outside the store with dangerous permissions (cookies, scripts or request interception on all sites; debugger, proxy, native messaging) is WARN, an unsigned Firefox add-on too, and so is a policy that force-installs an extension from a non-store address. Store extensions are only listed.
 - DGA domains and rare TLDs in the DNS cache, named pipes of known C2 frameworks, recent LOLBin runs from Prefetch.
@@ -110,6 +112,7 @@ The result is `scans\IR_Scan_<date_time>\scan.json` in the [data folder](#-where
   - *PE analysis:* packers and protectors by section name, writable+executable sections, entry point outside code, high-entropy code and overlay, a tiny import table, and dangerous import combinations (injection, hollowing, keylogger, LSASS dump, ransomware shape). The import categories live in `[pe]` of `rules/default.toml`. One sign alone (UPX, an installer overlay) is not reported; only a combination is, and it is never above WARN, so heuristics never quarantine a file. A valid signature lowers it to INFO.
   - *Deceptive names:* double extension (`invoice.pdf.exe`, T1036.007) and right-to-left override characters (T1036.002).
   - *Scripts* (`.ps1`, `.js`, `.vbs`, `.bat`, `.hta` …, inside archives too): download-and-run cradles, Base64 decoding with execution, reflective loading, AMSI and Defender tampering, shadow copy deletion, credential dumping. UTF-16 scripts are decoded, backtick/caret escaping and `'Down'+'load'` splitting are undone first. The indicators and their combinations are data in `rules/default.toml` (`[scripts]`); like PE heuristics they are WARN at most.
+  - *Shortcuts* (`.lnk`, inside archives too): the command the shortcut will run is checked with the same script indicators, plus an interpreter in a minimized window and arguments padded with spaces to hide the command in the Properties dialog.
 - **Inside archives:** ZIP files (and formats built on ZIP: .docx, .jar…) are checked in memory, nested archives too. Depth, entry count, entry size and total unpacked size are limited; encrypted entries, likely zip bombs and anything over the limits are listed as skipped, not silently treated as clean. The detection points to the archive and names the entry inside.
 - **Severity** follows the rule's score (`score` ≥ 80 is ALERT, lower is WARN). A valid signature lowers WARN to INFO (hack-tool and packer rules often fire on legitimate signed software); ALERT is lowered only for Microsoft-signed files, so malware signed with a stolen certificate still goes to quarantine. Revoked certificates don't count, and ClamAV ALERTs are never lowered.
 - **Quarantine:** with `--quarantine` files with an ALERT are moved to `quarantine\` in altered form (they can't be run by accident). `smoky-cli quarantine list | restore <id> | delete <id>`.
@@ -263,14 +266,14 @@ Both include ClamAV in `clamav\`; its database is downloaded on request (see abo
 ```powershell
 .\smoky-cli.exe triage                         # check the system
 .\smoky-cli.exe update-rules                   # download the YARA Forge database (core)
-.\smoky-cli.exe update-ioc                     # download abuse.ch C2 lists (ThreatFox, Feodo Tracker)
+.\smoky-cli.exe update-ioc                     # download C2 lists (ThreatFox, Feodo Tracker) and LOLDrivers
 .\smoky-cli.exe update-clamav                  # download or update the ClamAV database
 .\smoky-cli.exe scan C:\Users\me\Downloads      # scan a folder
 .\smoky-cli.exe scan D:\file.exe --quarantine  # and isolate what's found
 ```
 
 > [!IMPORTANT]
-> Run triage as administrator: without it some processes, services, tasks, the DNS cache and the security log aren't visible.
+> Run triage as administrator: without it some processes, services, tasks, the DNS cache, the security log, other users' autoruns and Defender exclusions aren't visible.
 
 ### 📁 Where data lives
 
@@ -303,9 +306,9 @@ Analysis doesn't depend on Windows, so tests also run on Linux (`cargo test --wo
 
 | Crate | What it does |
 |---|---|
-| `crates/smoky-core` | Types: finding, report, rules, system snapshot; entropy |
-| `crates/smoky-collectors` | Windows data collection: processes, network, registry, tasks, signatures, DNS, logs |
-| `crates/smoky-analysis` | Snapshot analysis: process scoring, persistence checks, MITRE ATT&CK |
+| `crates/smoky-core` | Types: finding, report, rules, system snapshot; entropy, `.lnk` and Mark of the Web parsing, secret masking |
+| `crates/smoky-collectors` | Windows data collection: processes, network, registry, tasks, signatures, DNS, logs, drivers, browsers, USB drives |
+| `crates/smoky-analysis` | Snapshot analysis: process scoring, persistence checks, threat intel, coverage, MITRE ATT&CK |
 | `crates/smoky-scanner` | File scanner: YARA-X, signature databases, quarantine, ClamAV through clamd |
 | `crates/smoky-app` | Shared logic of the CLI and the app: triage, scan, reports, data paths |
 | `apps/smoky-cli` | Command line |

@@ -37,6 +37,16 @@ import { formatBytes, formatDay, plural, useI18n } from "./i18n";
 import { useNav } from "./nav";
 import { useStore } from "./store";
 
+/** Хост из адреса загрузки; пусто — адреса нет или он не разбирается. */
+function urlHost(url?: string): string {
+  if (!url) return "";
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
+
 export function TitleBar() {
   const { t } = useI18n();
   const win = getCurrentWindow();
@@ -463,6 +473,15 @@ export function DetectionItem({ d, quarantineId }: { d: Detection; quarantineId?
             </button>
             {copied && <span aria-live="polite"> {t("scan.copied")}</span>} ·{" "}
             {d.signature?.trusted ? `${t("scan.signedBy")} ${d.signature.signer}` : t("scan.unsigned")}
+            {d.zone && d.zone.zone_id >= 3 && (
+              <>
+                {" · "}
+                <span title={d.zone.host_url || d.zone.referrer_url || undefined}>
+                  {t("scan.fromInternet")}
+                  {urlHost(d.zone.host_url || d.zone.referrer_url) ? ` (${urlHost(d.zone.host_url || d.zone.referrer_url)})` : ""}
+                </span>
+              </>
+            )}
           </div>
         </div>
         <div className="row" style={{ flexWrap: "nowrap" }}>

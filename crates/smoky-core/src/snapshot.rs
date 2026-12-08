@@ -5,6 +5,9 @@
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 
+pub use crate::lnk::Shortcut;
+pub use crate::motw::ZoneInfo;
+
 /// Процесс. Имя — как в Win32_Process.Name, с расширением (`svchost.exe`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProcessInfo {
@@ -50,7 +53,7 @@ pub struct Connection {
 }
 
 /// Запись автозапуска из Run/RunOnce.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AutorunEntry {
     /// Ключ: `HKLM\…`, `HKCU\…` (проверяемый пользователь) или
     /// `HKU\S-1-5-21-…\…` (другой пользователь, вошедший в систему).
@@ -61,6 +64,9 @@ pub struct AutorunEntry {
     /// ключа, не у значения).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modified: Option<DateTime<Local>>,
+    /// Пометка «скачано из интернета» у запускаемого файла.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<ZoneInfo>,
 }
 
 /// Включённая задача планировщика (не из \Microsoft\Windows\).
@@ -125,7 +131,7 @@ pub struct IfeoEntry {
 }
 
 /// Файл в папке автозагрузки.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StartupItem {
     pub folder: String,
     pub name: String,
@@ -136,6 +142,15 @@ pub struct StartupItem {
     /// разбора формата, для эвристик.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub link_strings: String,
+    /// Для `.lnk`: разобранный ярлык.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<Shortcut>,
+    /// Пометка «скачано из интернета» у самого файла.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<ZoneInfo>,
+    /// Для `.lnk`: пометка у файла, на который ведёт ярлык.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_zone: Option<ZoneInfo>,
 }
 
 /// Файл профиля PowerShell.
@@ -427,6 +442,53 @@ pub struct SystemSnapshot {
     /// Кто держит открытыми файлы паролей и cookies браузеров.
     #[serde(default)]
     pub browser_file_holders: Vec<BrowserFileHolder>,
+    /// Подключённые съёмные диски (флешки) и что лежит в их корне.
+    #[serde(default)]
+    pub removable: Vec<RemovableDrive>,
+}
+
+/// `autorun.inf` в корне съёмного диска.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutorunInf {
+    /// `open=` и `shellexecute=` из `[autorun]`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<String>,
+    /// Пункты контекстного меню `shell\…\command=` (подмена «Открыть»).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shell_commands: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+}
+
+/// Ярлык в корне съёмного диска.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DriveShortcut {
+    pub name: String,
+    /// `None` — файл не разобрался как ярлык.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<Shortcut>,
+}
+
+/// Съёмный диск: корень, метка тома и подозрительное содержимое корня.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RemovableDrive {
+    /// `E:\`
+    pub root: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autorun: Option<AutorunInf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shortcuts: Vec<DriveShortcut>,
+    /// Скрытые (или системные) папки и файлы в корне.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<String>,
+    /// Исполняемые файлы и скрипты в корне.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub executables: Vec<String>,
+    /// Корень не прочитан (нет носителя, нет доступа).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub error: String,
 }
 
 #[cfg(test)]

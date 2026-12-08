@@ -66,11 +66,14 @@ mod imp {
         let read = |k: &RegKey, label: String, out: &mut Vec<AutorunEntry>| {
             let modified = last_write(k);
             for (name, value) in k.enum_values().flatten() {
+                let value = value.to_string();
+                let zone = super::launched_file(&value).and_then(|f| smoky_core::motw::read(&f));
                 out.push(AutorunEntry {
                     key: label.clone(),
                     name,
-                    value: value.to_string(),
+                    value,
                     modified,
+                    zone,
                 });
             }
         };
@@ -436,6 +439,62 @@ pub fn link_strings(bytes: &[u8]) -> String {
     s
 }
 
+/// Программы, которые запускают переданный им файл: полезная нагрузка —
+/// первый аргумент, а не сама программа.
+const HOSTS: &[&str] = &[
+    "rundll32.exe",
+    "regsvr32.exe",
+    "wscript.exe",
+    "cscript.exe",
+    "mshta.exe",
+];
+
+/// Файл, который на самом деле запускает команда: исполняемый файл или,
+/// для `rundll32`/`wscript`/…, первый аргумент-путь. С раскрытыми
+/// переменными окружения; `None` — пути нет (URL, пустая строка).
+pub fn launched_file(cmd: &str) -> Option<String> {
+    let cmd = expand_env(cmd.trim());
+    let exe = smoky_analysis::winpath::exe_of_cmdline(&cmd);
+    let base = exe
+        .rsplit('\\')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let host = HOSTS
+        .iter()
+        .any(|h| base == *h || format!("{base}.exe") == *h);
+    let file = if host {
+        let rest = cmd.trim_start_matches('"');
+        let rest = rest.get(exe.len()..).unwrap_or_default();
+        let mut rest = rest.trim_start_matches('"').trim_start();
+        // Первый аргумент, не похожий на ключ (`//B`, `/s`, `-e`)
+        let mut arg = "";
+        while !rest.is_empty() {
+            let (tok, tail) = if let Some(q) = rest.strip_prefix('"') {
+                q.split_once('"').unwrap_or((q, ""))
+            } else {
+                rest.split_once(char::is_whitespace).unwrap_or((rest, ""))
+            };
+            rest = tail.trim_start();
+            if !tok.starts_with('/') && !tok.starts_with('-') && !tok.is_empty() {
+                arg = tok;
+                break;
+            }
+        }
+        // rundll32 a.dll,Entry
+        let arg = arg.split(',').next().unwrap_or_default();
+        if arg.is_empty() {
+            exe
+        } else {
+            arg.to_string()
+        }
+    } else {
+        exe
+    };
+    let is_path = file.get(1..3) == Some(":\\") || file.starts_with("\\\\");
+    is_path.then_some(file)
+}
+
 /// Файлы в папках автозагрузки пользователя и всех пользователей.
 pub fn startup_items() -> Vec<StartupItem> {
     let mut dirs = Vec::new();
@@ -464,19 +523,33 @@ pub fn startup_items() -> Vec<StartupItem> {
                 .extension()
                 .map(|x| format!(".{}", x.to_string_lossy().to_lowercase()))
                 .unwrap_or_default();
-            let link_strings = if extension == ".lnk" && meta.len() < 1024 * 1024 {
-                std::fs::read(e.path())
-                    .map(|b| link_strings(&b))
-                    .unwrap_or_default()
+            let path = e.path().to_string_lossy().into_owned();
+            let (link_strings, link) = if extension == ".lnk" && meta.len() < 1024 * 1024 {
+                match std::fs::read(&path) {
+                    Ok(b) => match smoky_core::lnk::parse(&b) {
+                        // Для эвристик — команда, которую выполнит ярлык,
+                        // и рабочая папка
+                        Some(l) => (format!("{} | {}", l.command_line(), l.working_dir), Some(l)),
+                        None => (link_strings(&b), None),
+                    },
+                    Err(_) => (String::new(), None),
+                }
             } else {
-                String::new()
+                (String::new(), None)
             };
+            let target_zone = link
+                .as_ref()
+                .and_then(|l| launched_file(&l.command_line()))
+                .and_then(|f| smoky_core::motw::read(&f));
             out.push(StartupItem {
                 folder: dir.clone(),
                 name,
                 extension,
                 last_write: modified(&meta),
                 link_strings,
+                link,
+                zone: smoky_core::motw::read(&path),
+                target_zone,
             });
         }
     }
@@ -544,6 +617,35 @@ mod tests {
         let t = filetime_to_local(132_223_104_000_000_000).unwrap();
         assert_eq!(t.timestamp(), 1_577_836_800);
         assert!(filetime_to_local(0).is_none());
+    }
+
+    #[test]
+    fn launched_files() {
+        assert_eq!(
+            launched_file(r#""C:\Program Files\App\app.exe" --tray"#).as_deref(),
+            Some(r"C:\Program Files\App\app.exe")
+        );
+        assert_eq!(
+            launched_file(r"C:\Windows\System32\rundll32.exe C:\Users\u\x.dll,Start").as_deref(),
+            Some(r"C:\Users\u\x.dll")
+        );
+        assert_eq!(
+            launched_file(r#"wscript.exe //B "C:\Users\u\a b.vbs""#).as_deref(),
+            Some(r"C:\Users\u\a b.vbs")
+        );
+        assert_eq!(
+            launched_file(r"wscript.exe C:\Users\u\a.vbs").as_deref(),
+            Some(r"C:\Users\u\a.vbs")
+        );
+        assert_eq!(
+            launched_file(r"mshta.exe vbscript:Close(Execute(1))").as_deref(),
+            None
+        );
+        assert_eq!(launched_file("").as_deref(), None);
+        assert_eq!(
+            launched_file(r"\\srv\share\a.exe").as_deref(),
+            Some(r"\\srv\share\a.exe")
+        );
     }
 
     #[test]

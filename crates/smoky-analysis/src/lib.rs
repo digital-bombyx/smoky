@@ -12,6 +12,7 @@ pub mod defense;
 pub mod fim;
 pub mod ioc;
 pub mod process;
+pub mod usb;
 pub mod winpath;
 
 use smoky_core::snapshot::{SignatureInfo, SystemSnapshot};
@@ -44,6 +45,8 @@ pub fn analyze(
     findings.extend(checks::winlogon(snapshot));
     findings.extend(checks::ifeo(snapshot, rules));
     findings.extend(checks::startup_profiles_com(snapshot, rules));
+    findings.extend(checks::downloaded_autostart(snapshot));
+    findings.extend(usb::removable(snapshot, rules));
     findings.extend(defense::wmi(snapshot, rules));
     findings.extend(defense::bits(snapshot, rules));
     findings.extend(defense::defender(snapshot, rules, files));
