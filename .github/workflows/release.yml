@@ -1,0 +1,74 @@
+name: Release
+
+# Собирает установщик и портативную сборку из тега и прикладывает их к
+# релизу GitHub.
+# - Сам: при публикации релиза. GitHub берёт этот файл из коммита тега,
+#   поэтому сработает для тегов, созданных после его появления в main.
+# - Вручную: Actions → Release → Run workflow, указать тег (например
+#   v0.1.0). Так собираются уже опубликованные релизы. Релиз с этим тегом
+#   должен существовать.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Тег релиза, например v0.1.0"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  windows:
+    name: Сборка и загрузка в релиз
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/smoky-ui/package-lock.json
+
+      # Тот же путь, что в CI: интерфейс, ClamAV (fetch-clamav.ps1 внутри),
+      # smoky-cli и smoky.exe → dist\smoky-portable\
+      - name: Портативная сборка
+        shell: pwsh
+        run: ./scripts/build-portable.ps1
+      - name: Установщик
+        working-directory: apps/smoky-ui
+        run: npx tauri build --ci --config src-tauri/tauri.clamav.json
+
+      - name: Упаковка
+        shell: pwsh
+        run: |
+          $ver = $env:TAG -replace '^v', ''
+          $out = New-Item -ItemType Directory -Force release-assets
+          Compress-Archive -Path dist/smoky-portable/* -DestinationPath "$out/smoky-$ver-portable-x64.zip"
+          $setup = @(Get-ChildItem target/release/bundle/nsis/*-setup.exe)
+          if ($setup.Count -ne 1) { throw "Ожидался один установщик, найдено: $($setup.Count)" }
+          Copy-Item $setup[0] "$out/smoky-$ver-setup-x64.exe"
+          Get-ChildItem $out -File | ForEach-Object {
+            "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content -Encoding ascii "$out/SHA256SUMS.txt"
+          Get-Content "$out/SHA256SUMS.txt"
+
+      # --clobber: повторный запуск заменяет файлы, а не падает
+      - name: Загрузка в релиз
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload $env:TAG (Get-ChildItem release-assets -File).FullName --clobber --repo "${{ github.repository }}"
