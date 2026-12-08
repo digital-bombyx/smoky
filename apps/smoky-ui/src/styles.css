@@ -742,6 +742,8 @@ pre.data {
   gap: 14px;
 }
 .big-result .icon {
+  /* Не сжимать: иначе при длинном тексте в узком окне круг сплющивается в овал */
+  flex: none;
   width: 46px;
   height: 46px;
   border-radius: 50%;

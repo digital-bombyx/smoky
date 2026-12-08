@@ -109,8 +109,10 @@ fn ansi_z(d: &[u8], off: usize) -> Option<String> {
 fn utf16_z(d: &[u8], off: usize) -> Option<String> {
     let rest = d.get(off..)?;
     let units: Vec<u16> = rest
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
         .take_while(|&u| u != 0)
         .collect();
     Some(clip(String::from_utf16_lossy(&units)))
@@ -258,8 +260,10 @@ pub fn parse(d: &[u8]) -> Option<Shortcut> {
         off += 2 + len;
         Some(clip(if unicode {
             let units: Vec<u16> = raw
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
                 .collect();
             String::from_utf16_lossy(&units)
         } else {

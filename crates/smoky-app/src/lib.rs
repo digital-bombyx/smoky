@@ -227,11 +227,13 @@ fn trust_findings(rules_path: &Path) -> Vec<Finding> {
             ),
         ));
     }
+    // Портативная копия — штатный режим, а не находка: только справка, чтобы
+    // не портить вердикт предупреждением о самом smoky
     if !paths::exe_dir_protected() {
         out.push(Finding::new(
             "smoky",
-            Severity::Warn,
-            "smoky runs with administrator rights from a folder any program can write to (portable copy or per-user install): its files and saved state could be tampered with — install smoky for all users",
+            Severity::Info,
+            "Portable copy: smoky runs from a folder that programs without administrator rights can change. For the strongest protection of the check itself, use the installer (Program Files)",
         ));
     }
     out
