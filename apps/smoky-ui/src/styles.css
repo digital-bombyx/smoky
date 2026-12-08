@@ -155,12 +155,8 @@ code,
   flex-direction: column;
   gap: 4px;
   padding: 18px 12px;
-  /* Правый край светится сверху и гаснет книзу до обычного бордового */
-  border-right: 1px solid transparent;
-  background:
-    linear-gradient(180deg, rgba(176, 23, 156, 0.06), transparent 40%) padding-box,
-    linear-gradient(var(--bg), var(--bg)) padding-box,
-    linear-gradient(180deg, rgba(255, 140, 175, 0.55) 0, rgba(224, 16, 58, 0.35) 140px, var(--border) 420px) border-box;
+  border-right: 1px solid var(--border);
+  background: linear-gradient(180deg, rgba(176, 23, 156, 0.06), transparent 40%), var(--bg);
 }
 .brand {
   display: flex;
