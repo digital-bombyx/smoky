@@ -32,6 +32,9 @@
   --edge-fill: radial-gradient(320px 200px at 0 0, rgba(224, 16, 58, 0.1), transparent) padding-box,
     linear-gradient(var(--panel), var(--panel)) padding-box;
   --edge-glow: -4px -4px 22px -12px rgba(255, 90, 130, 0.45), 0 8px 24px rgba(0, 0, 0, 0.35);
+  /* То же для мелких элементов (кнопки, пункт меню): светлая кромка сверху
+     слева и ореол от того же угла. */
+  --edge-glow-sm: inset 1px 1px 0 rgba(255, 170, 195, 0.16), -3px -3px 12px -7px rgba(255, 90, 130, 0.55);
   --titlebar: 36px;
 
   color-scheme: dark;
@@ -163,8 +166,13 @@ code,
   flex-direction: column;
   gap: 4px;
   padding: 18px 12px;
-  border-right: 1px solid var(--border);
-  background: linear-gradient(180deg, rgba(176, 23, 156, 0.06), transparent 40%), var(--bg);
+  /* Правый край светится сверху и гаснет книзу до обычного бордового */
+  border-right: 1px solid transparent;
+  background:
+    radial-gradient(260px 220px at 0 0, rgba(224, 16, 58, 0.07), transparent) padding-box,
+    linear-gradient(180deg, rgba(176, 23, 156, 0.06), transparent 40%) padding-box,
+    linear-gradient(var(--bg), var(--bg)) padding-box,
+    linear-gradient(180deg, rgba(255, 140, 175, 0.55) 0, rgba(224, 16, 58, 0.35) 140px, var(--border) 420px) border-box;
 }
 .brand {
   display: flex;
@@ -212,8 +220,9 @@ code,
   color: var(--text);
 }
 .nav.active {
-  background: var(--panel);
+  background: radial-gradient(160px 60px at 0 0, rgba(224, 16, 58, 0.12), transparent), var(--panel);
   color: var(--text);
+  box-shadow: var(--edge-glow-sm);
 }
 .nav.active::before {
   content: "";
@@ -319,6 +328,7 @@ code,
   background: var(--panel-hover);
   cursor: pointer;
   white-space: nowrap;
+  box-shadow: var(--edge-glow-sm);
 }
 .btn:hover:not(:disabled) {
   border-color: #9a7888;
@@ -334,13 +344,15 @@ code,
   border: 1px solid rgba(160, 110, 240, 0.7);
   background: linear-gradient(180deg, rgba(123, 47, 214, 0.28), rgba(123, 47, 214, 0.12));
   color: #eadcff;
-  box-shadow: inset 0 1px 0 rgba(201, 166, 255, 0.1);
+  box-shadow: inset 1px 1px 0 rgba(230, 210, 255, 0.28), -3px -3px 14px -7px rgba(180, 130, 255, 0.7),
+    0 0 10px rgba(123, 47, 214, 0.15);
   transition: border-color 0.15s, box-shadow 0.15s, color 0.15s;
 }
 .btn.primary:hover:not(:disabled) {
   border-color: rgba(201, 166, 255, 0.95);
   color: #fff;
-  box-shadow: inset 0 1px 0 rgba(201, 166, 255, 0.14), 0 0 14px rgba(123, 47, 214, 0.35);
+  box-shadow: inset 1px 1px 0 rgba(230, 210, 255, 0.35), -3px -3px 14px -7px rgba(180, 130, 255, 0.8),
+    0 0 14px rgba(123, 47, 214, 0.35);
 }
 .btn.ghost {
   background: transparent;

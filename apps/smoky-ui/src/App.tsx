@@ -9,6 +9,7 @@ import {
   Settings as SettingsIcon,
   ShieldAlert,
   ShieldCheck,
+  UserRound,
 } from "lucide-react";
 import logo from "./assets/logo.png";
 import { api, on } from "./api";
@@ -98,7 +99,9 @@ export function App() {
                     <ShieldCheck size={14} style={{ color: "var(--clean)" }} aria-hidden /> {t("admin.yes")}
                   </>
                 ) : (
-                  <>{info.user}</>
+                  <>
+                    <UserRound size={14} aria-hidden /> {info.user}
+                  </>
                 )}
               </div>
             )}
