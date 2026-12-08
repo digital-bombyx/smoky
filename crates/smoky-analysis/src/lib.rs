@@ -7,6 +7,7 @@
 pub mod baseline;
 pub mod browser;
 pub mod checks;
+pub mod coverage;
 pub mod defense;
 pub mod fim;
 pub mod ioc;
@@ -49,5 +50,6 @@ pub fn analyze(
     findings.extend(defense::events(snapshot));
     findings.extend(defense::config(snapshot, rules));
     findings.extend(browser::extensions(snapshot));
+    findings.push(coverage::report(snapshot));
     findings
 }

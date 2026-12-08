@@ -744,6 +744,28 @@ const categories: Record<string, { ru: string; what: [string, string]; todo?: [s
     what: ["What changed in the system since last time: new services, autostart, tasks.", "Что изменилось в системе с прошлого раза: новые службы, автозапуск, задания."],
     todo: ["Look through what is new: did you install all of it yourself?", "Просмотрите новое: всё ли это вы устанавливали сами?"],
   },
+  Coverage: {
+    ru: "Покрытие проверки",
+    what: [
+      "What the check could read and what it could not: without administrator rights some sources are only partly visible.",
+      "Что проверка смогла прочитать, а что нет: без прав администратора часть источников видна лишь частично.",
+    ],
+    todo: [
+      "For full coverage, run the system check as administrator.",
+      "Для полной проверки запустите проверку системы с правами администратора.",
+    ],
+  },
+  "Browser Extensions": {
+    ru: "Расширения браузеров",
+    what: [
+      "Extensions installed outside the store with dangerous permissions, or forced by policy from a third-party address.",
+      "Расширения, поставленные мимо магазина с опасными правами или принудительно через политику со стороннего адреса.",
+    ],
+    todo: [
+      "If you didn't install the extension, remove it in the browser and check the policy key in the registry.",
+      "Если вы не ставили это расширение, удалите его в браузере и проверьте ключ политики в реестре.",
+    ],
+  },
   "Threat Intel": {
     ru: "Индикаторы угроз",
     what: [
