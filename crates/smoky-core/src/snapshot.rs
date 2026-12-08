@@ -111,7 +111,17 @@ pub struct WinlogonInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IfeoEntry {
     pub target: String,
+    /// Отладчик; для `VerifierDlls` — список DLL, для `SilentProcessExit`
+    /// — `MonitorProcess`.
     pub debugger: String,
+    /// Откуда запись: пусто — `Debugger`, `SilentProcessExit`,
+    /// `VerifierDlls`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    /// Для `SilentProcessExit`: в IFEO выставлен `GlobalFlag` 0x200 —
+    /// монитор действительно запускается.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub active: bool,
 }
 
 /// Файл в папке автозагрузки.

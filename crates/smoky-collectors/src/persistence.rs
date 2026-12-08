@@ -164,8 +164,26 @@ mod imp {
 
     /// IFEO: `Debugger` (64- и 32-битная ветки) и `SilentProcessExit\
     /// MonitorProcess` — запуск своей программы при завершении цели.
+    /// `GlobalFlag` ключа IFEO: DWORD или строка `0x200`.
+    fn global_flag(k: &RegKey) -> u32 {
+        if let Ok(v) = k.get_value::<u32, _>("GlobalFlag") {
+            return v;
+        }
+        k.get_value::<String, _>("GlobalFlag")
+            .ok()
+            .and_then(|s| {
+                let s = s.trim();
+                match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+                    Some(h) => u32::from_str_radix(h, 16).ok(),
+                    None => s.parse().ok(),
+                }
+            })
+            .unwrap_or(0)
+    }
+
     pub fn ifeo() -> Vec<IfeoEntry> {
         let mut out = Vec::new();
+        let mut silent_exit_on: Vec<String> = Vec::new();
         for root in [
             r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options",
             r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows NT\CurrentVersion\Image File Execution Options",
@@ -176,7 +194,30 @@ mod imp {
                     continue;
                 };
                 if let Ok(debugger) = k.get_value::<String, _>("Debugger") {
-                    out.push(IfeoEntry { target, debugger });
+                    out.push(IfeoEntry {
+                        target: target.clone(),
+                        debugger,
+                        kind: String::new(),
+                        active: true,
+                    });
+                }
+                // Application Verifier: GlobalFlag 0x100 + VerifierDlls —
+                // DLL грузится в каждый запуск процесса (T1546.012)
+                let flags = global_flag(&k);
+                if flags & 0x100 != 0 {
+                    if let Ok(dlls) = k.get_value::<String, _>("VerifierDlls") {
+                        if !dlls.trim().is_empty() {
+                            out.push(IfeoEntry {
+                                target: target.clone(),
+                                debugger: dlls,
+                                kind: "VerifierDlls".into(),
+                                active: true,
+                            });
+                        }
+                    }
+                }
+                if flags & 0x200 != 0 {
+                    silent_exit_on.push(target.to_lowercase());
                 }
             }
         }
@@ -189,9 +230,12 @@ mod imp {
                 };
                 if let Ok(monitor) = k.get_value::<String, _>("MonitorProcess") {
                     if !monitor.trim().is_empty() {
+                        let active = silent_exit_on.contains(&target.to_lowercase());
                         out.push(IfeoEntry {
                             target,
                             debugger: monitor,
+                            kind: "SilentProcessExit".into(),
+                            active,
                         });
                     }
                 }
