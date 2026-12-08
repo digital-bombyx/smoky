@@ -68,6 +68,8 @@ struct RawRules {
     /// Нет в своём `rules.toml` — берём из встроенных правил.
     #[serde(default)]
     pe: Option<RawPe>,
+    #[serde(default)]
+    scripts: Option<RawScripts>,
 }
 
 /// Обманчивые имена файлов: двойное расширение и RLO.
@@ -89,6 +91,63 @@ struct RawPe {
     packer_sections: Vec<(String, String)>,
     #[serde(default)]
     capabilities: Vec<PeCapability>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawScripts {
+    report_score: u32,
+    max_score: u32,
+    extensions: Vec<String>,
+    #[serde(default)]
+    indicators: Vec<RawScriptIndicator>,
+    #[serde(default)]
+    combos: Vec<ScriptCombo>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawScriptIndicator {
+    id: String,
+    reason: String,
+    mitre: String,
+    score: u32,
+    pattern: String,
+}
+
+/// Признак скрипта: регулярное выражение по нормализованному тексту
+/// (нижний регистр, без экранирования `` ` `` и `^`, со склеенными
+/// строками `'a'+'b'`).
+#[derive(Debug, Clone)]
+pub struct ScriptIndicator {
+    pub id: String,
+    pub reason: String,
+    pub mitre: String,
+    pub score: u32,
+    pub pattern: Regex,
+}
+
+/// Сочетание признаков: срабатывает, если есть все `all` и хотя бы один
+/// из `any` (если список не пуст).
+#[derive(Debug, Clone, Deserialize)]
+pub struct ScriptCombo {
+    pub id: String,
+    pub reason: String,
+    pub mitre: String,
+    pub score: u32,
+    #[serde(default)]
+    pub all: Vec<String>,
+    #[serde(default)]
+    pub any: Vec<String>,
+}
+
+/// Эвристики скриптов (PowerShell, JScript, VBScript, cmd).
+#[derive(Debug, Clone, Default)]
+pub struct ScriptRules {
+    pub report_score: u32,
+    pub max_score: u32,
+    /// Расширения без точки, в нижнем регистре.
+    pub extensions: Vec<String>,
+    pub indicators: Vec<ScriptIndicator>,
+    pub combos: Vec<ScriptCombo>,
 }
 
 /// Возможность программы по таблице импорта (инъекция, кейлоггер…).
@@ -300,6 +359,7 @@ pub struct Rules {
     pub fim: FimRules,
     pub files: FileNameRules,
     pub pe: PeRules,
+    pub scripts: ScriptRules,
 }
 
 fn re(pattern: &str) -> Result<Regex, RulesError> {
@@ -453,6 +513,35 @@ impl Rules {
                 },
                 None => PeRules::default(),
             },
+            scripts: match raw
+                .scripts
+                .or_else(|| builtin_part::<OnlyScripts>().map(|o| o.scripts))
+            {
+                Some(s) => ScriptRules {
+                    report_score: s.report_score,
+                    max_score: s.max_score.min(79),
+                    extensions: s
+                        .extensions
+                        .into_iter()
+                        .map(|e| e.trim_start_matches('.').to_lowercase())
+                        .collect(),
+                    indicators: s
+                        .indicators
+                        .into_iter()
+                        .map(|i| {
+                            Ok(ScriptIndicator {
+                                pattern: re(&i.pattern)?,
+                                id: i.id,
+                                reason: i.reason,
+                                mitre: i.mitre,
+                                score: i.score,
+                            })
+                        })
+                        .collect::<Result<_, RulesError>>()?,
+                    combos: s.combos,
+                },
+                None => ScriptRules::default(),
+            },
         })
     }
 
@@ -470,6 +559,11 @@ struct OnlyFiles {
 #[derive(Deserialize)]
 struct OnlyPe {
     pe: RawPe,
+}
+
+#[derive(Deserialize)]
+struct OnlyScripts {
+    scripts: RawScripts,
 }
 
 #[derive(Deserialize)]

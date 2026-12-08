@@ -351,11 +351,13 @@ fn scan_one(
     let magic = &magic[..magic_len];
     let is_pe = opts.heuristics && magic.starts_with(b"MZ");
     let is_zip = opts.archives.is_some() && magic == archive::ZIP_MAGIC;
+    let is_script = opts.heuristics
+        && crate::script::is_script(&path.to_string_lossy(), &HEURISTIC_RULES.scripts);
 
     // PE (и любой файл, если включён движок ClamAV) читаем в память один
     // раз: и для YARA, и для разбора заголовков и сигнатур ClamAV
     let mut pe_data = None;
-    let scanned = if is_pe || opts.clam.is_some() {
+    let scanned = if is_pe || is_script || opts.clam.is_some() {
         match std::fs::read(path) {
             Ok(d) => {
                 let r = scanner.scan(&d).map(|r| {
@@ -387,6 +389,13 @@ fn scan_one(
         if let Some(d) = pe_data.as_ref().filter(|_| is_pe) {
             matches.extend(crate::pe::heuristic_match(d, &HEURISTIC_RULES.pe));
         }
+        if let Some(d) = pe_data.as_ref().filter(|_| is_script) {
+            matches.extend(crate::script::heuristic_match(
+                d,
+                &HEURISTIC_RULES.scripts,
+                "",
+            ));
+        }
     }
     drop(pe_data);
 
@@ -415,6 +424,13 @@ fn scan_one(
                     }
                     if opts.heuristics {
                         inner.extend(name_match(file_name(&e.name), &e.name));
+                        if crate::script::is_script(&e.name, &HEURISTIC_RULES.scripts) {
+                            inner.extend(crate::script::heuristic_match(
+                                &e.data,
+                                &HEURISTIC_RULES.scripts,
+                                &e.name,
+                            ));
+                        }
                     }
                 })
             });

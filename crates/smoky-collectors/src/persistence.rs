@@ -97,7 +97,10 @@ mod imp {
                 // Свой куст бывает виден и как HKCU, и как HKU\<SID>
                 theirs.retain(|e| {
                     !out.iter().any(|o| {
-                        o.key == *key && o.name == e.name && o.value == e.value && o.modified == e.modified
+                        o.key == *key
+                            && o.name == e.name
+                            && o.value == e.value
+                            && o.modified == e.modified
                     })
                 });
                 out.extend(theirs);
@@ -288,8 +291,12 @@ pub fn expand_env(s: &str) -> String {
 
 /// SID обычной учётной записи (`S-1-5-21-…-RID`), без `_Classes`.
 pub fn is_user_sid(s: &str) -> bool {
-    s.strip_prefix("S-1-5-21-")
-        .is_some_and(|rest| !rest.is_empty() && rest.split('-').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())))
+    s.strip_prefix("S-1-5-21-").is_some_and(|rest| {
+        !rest.is_empty()
+            && rest
+                .split('-')
+                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    })
 }
 
 /// FILETIME (сотни наносекунд с 1601 года) → местное время.

@@ -314,6 +314,144 @@ groups = [
     ["OutputDebugStringA", "OutputDebugStringW"],
 ]
 
+[scripts]
+# Эвристики скриптов при проверке файлов (в том числе внутри архивов).
+# Текст сначала декодируется (UTF-16 с BOM и без, UTF-8) и нормализуется:
+# нижний регистр, без экранирования ` (PowerShell) и ^ (cmd), строки
+# 'a'+'b' и "a" & "b" склеены. Оценка, как у PE: сильнейший признак плюс
+# половина остальных, не выше max_score (<80): эвристика не бывает ALERT.
+report_score = 50
+max_score = 75
+extensions = ["ps1", "psm1", "psd1", "js", "jse", "vbs", "vbe", "wsf", "wsh", "hta", "bat", "cmd"]
+
+[[scripts.indicators]]
+id = "download"
+reason = "Downloads data from the internet"
+mitre = "T1105"
+score = 15
+pattern = 'downloadstring|downloadfile|downloaddata|invoke-webrequest|\biwr\s|invoke-restmethod|\birm\s|start-bitstransfer|net\.webclient|msxml2\.(?:server)?xmlhttp|winhttp\.winhttprequest|bitsadmin\b.*/transfer|certutil\b.*-urlcache|\bcurl(?:\.exe)?\s.*https?://'
+
+[[scripts.indicators]]
+id = "exec_memory"
+reason = "Runs code built at run time (Invoke-Expression, eval)"
+mitre = "T1059"
+score = 20
+pattern = '\biex\b|invoke-expression|\[scriptblock\]::create|\bexecuteglobal\b|\bexecute\s*\('
+
+[[scripts.indicators]]
+id = "encoded"
+reason = "Decodes Base64 or embedded encoded data"
+mitre = "T1140"
+score = 15
+pattern = 'frombase64string|\s-e(?:nc|ncodedcommand)?\s+[a-z0-9+/=]{40,}|certutil\b.*-decode|base64\s+-d'
+
+[[scripts.indicators]]
+id = "reflection"
+reason = "Loads code into memory (reflection, Win32 API)"
+mitre = "T1620"
+score = 30
+pattern = 'reflection\.assembly\]::load|\[system\.reflection\.assembly\]::load|getdelegateforfunctionpointer|virtualalloc|createthread|add-type\b.*dllimport|\[runtime\.interopservices\.marshal\]::copy'
+
+[[scripts.indicators]]
+id = "amsi_bypass"
+reason = "Tampers with AMSI (antivirus script scanning)"
+mitre = "T1562.001"
+score = 45
+pattern = 'amsiutils|amsiinitfailed|amsiscanbuffer|amsicontext'
+
+[[scripts.indicators]]
+id = "defender_tamper"
+reason = "Disables Microsoft Defender or adds exclusions"
+mitre = "T1562.001"
+score = 40
+pattern = 'set-mppreference\b.*-disable|add-mppreference\b.*-exclusion|disableantispyware|disablerealtimemonitoring'
+
+[[scripts.indicators]]
+id = "inhibit_recovery"
+reason = "Deletes shadow copies or disables recovery"
+mitre = "T1490"
+score = 50
+pattern = 'vssadmin\b.*delete\s+shadows|shadowcopy\b.*delete|wbadmin\b.*delete|bcdedit\b.*recoveryenabled\s+no'
+
+[[scripts.indicators]]
+id = "credentials"
+reason = "Mentions credential dumping (Mimikatz, LSASS, SAM)"
+mitre = "T1003"
+score = 35
+pattern = 'mimikatz|sekurlsa|invoke-mimikatz|comsvcs(?:\.dll)?\W+minidump|\bntds\.dit\b|reg(?:\.exe)?\s+save\s+hklm\\sam'
+
+[[scripts.indicators]]
+id = "hidden"
+reason = "Starts hidden windows"
+mitre = "T1564.003"
+score = 10
+pattern = '\s-w(?:indowstyle)?\s+h(?:idden)?\b|\.run\s*\(?[^\n]*,\s*0\s*,\s*(?:true|false)\s*\)?'
+
+[[scripts.indicators]]
+id = "char_obfuscation"
+reason = "Builds strings from character codes (obfuscation)"
+mitre = "T1027"
+score = 15
+pattern = '(?:\[char\]\s*\d+\s*[+,]\s*){8,}|(?:chrw?\s*\(\s*\d+\s*\)\s*[&+]\s*){8,}|(?:string\.fromcharcode\s*\((?:\s*\d+\s*,){8,})'
+
+[[scripts.indicators]]
+id = "js_eval_decoded"
+reason = "Runs decoded or character-built code (eval of atob/unescape/fromCharCode)"
+mitre = "T1027"
+score = 35
+pattern = '\beval\s*\(\s*(?:window\.)?(?:atob|unescape|decodeuricomponent|string\.fromcharcode)\s*\('
+
+[[scripts.indicators]]
+id = "persistence"
+reason = "Sets up autostart (Run key, scheduled task, Startup folder)"
+mitre = "T1547.001"
+score = 15
+pattern = 'currentversion\\run\b|schtasks(?:\.exe)?\s+/create|register-scheduledtask|new-scheduledtasktrigger|\\start menu\\programs\\startup'
+
+[[scripts.indicators]]
+id = "launch"
+reason = "Starts programs"
+mitre = "T1059"
+score = 5
+pattern = 'start-process|wscript\.shell|shell\.application|shellexecute|\bcmd(?:\.exe)?\s+/c\b'
+
+[[scripts.indicators]]
+id = "self_delete"
+reason = "Deletes itself after running"
+mitre = "T1070.004"
+score = 15
+pattern = 'remove-item\b[^\n]*\$myinvocation|del\s+(?:/[a-z]\s+)*"?%~f0|deletefile\s*\(?\s*wscript\.scriptfullname'
+
+[[scripts.combos]]
+id = "download_exec"
+reason = "Downloads and runs code in memory"
+mitre = "T1059.001"
+score = 35
+all = ["download", "exec_memory"]
+
+[[scripts.combos]]
+id = "decode_exec"
+reason = "Decodes and runs hidden code"
+mitre = "T1027"
+score = 30
+all = ["encoded"]
+any = ["exec_memory", "reflection"]
+
+[[scripts.combos]]
+id = "download_reflection"
+reason = "Downloads and loads code into memory"
+mitre = "T1620"
+score = 35
+all = ["reflection"]
+any = ["download", "encoded"]
+
+[[scripts.combos]]
+id = "download_launch"
+reason = "Downloads and starts a program"
+mitre = "T1105"
+score = 20
+all = ["download", "launch"]
+
 [fim]
 # Контроль целостности: эти файлы хэшируются при каждом триаже, изменения
 # показываются в следующем отчёте. Новая версия с доверенной подписью

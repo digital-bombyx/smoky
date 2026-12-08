@@ -41,8 +41,10 @@ static AUTH_HEADER: LazyLock<Regex> = LazyLock::new(|| {
 
 /// `ConvertTo-SecureString 'x' -AsPlainText`.
 static SECURE_STRING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)(?P<pre>convertto-securestring\s+(?:-string\s+)?)(?P<val>"[^"]*"|'[^']*'|\S+)"#)
-        .expect("valid regex")
+    Regex::new(
+        r#"(?i)(?P<pre>convertto-securestring\s+(?:-string\s+)?)(?P<val>"[^"]*"|'[^']*'|\S+)"#,
+    )
+    .expect("valid regex")
 });
 
 /// Узнаваемые форматы ключей: AWS, GitHub, Slack, JWT.
@@ -69,14 +71,20 @@ pub fn command_line(s: &str) -> String {
     let s = FLAG.replace_all(s, |c: &Captures| {
         let val = &c["val"];
         // `-pass` без значения перед следующим ключом — не секрет
-        if val.starts_with('-') || val.starts_with('/') && val.len() > 1 && !c["sep"].contains(['=', ':']) {
+        if val.starts_with('-')
+            || val.starts_with('/') && val.len() > 1 && !c["sep"].contains(['=', ':'])
+        {
             return c[0].to_string();
         }
         format!("{}{}{}", &c["pre"], &c["sep"], masked(val))
     });
-    let s = URL_USERINFO.replace_all(&s, |c: &Captures| format!("{}{MASK}{}", &c["pre"], &c["post"]));
+    let s = URL_USERINFO.replace_all(&s, |c: &Captures| {
+        format!("{}{MASK}{}", &c["pre"], &c["post"])
+    });
     let s = AUTH_HEADER.replace_all(&s, |c: &Captures| format!("{}{MASK}", &c["pre"]));
-    let s = SECURE_STRING.replace_all(&s, |c: &Captures| format!("{}{}", &c["pre"], masked(&c["val"])));
+    let s = SECURE_STRING.replace_all(&s, |c: &Captures| {
+        format!("{}{}", &c["pre"], masked(&c["val"]))
+    });
     KNOWN_TOKENS.replace_all(&s, MASK).into_owned()
 }
 
@@ -89,11 +97,23 @@ mod tests {
         let cases = [
             ("app.exe --password=Hunter2 -v", "app.exe --password=*** -v"),
             ("app.exe -Password 'p a s' -x", "app.exe -Password '***' -x"),
-            ("mysql -u root --pass \"s3cr3t\"", "mysql -u root --pass \"***\""),
+            (
+                "mysql -u root --pass \"s3cr3t\"",
+                "mysql -u root --pass \"***\"",
+            ),
             ("tool /token:abc123 /q", "tool /token:*** /q"),
-            ("curl https://x.test/a?api_key=ZZZ&b=1", "curl https://x.test/a?api_key=***&b=1"),
-            ("git clone https://bob:ghs_pw@github.com/x", "git clone https://bob:***@github.com/x"),
-            ("curl -H \"Authorization: Bearer abcdefghij123\"", "curl -H \"Authorization: Bearer ***\""),
+            (
+                "curl https://x.test/a?api_key=ZZZ&b=1",
+                "curl https://x.test/a?api_key=***&b=1",
+            ),
+            (
+                "git clone https://bob:ghs_pw@github.com/x",
+                "git clone https://bob:***@github.com/x",
+            ),
+            (
+                "curl -H \"Authorization: Bearer abcdefghij123\"",
+                "curl -H \"Authorization: Bearer ***\"",
+            ),
             (
                 "powershell $p = ConvertTo-SecureString 'Pa$$' -AsPlainText -Force",
                 "powershell $p = ConvertTo-SecureString '***' -AsPlainText -Force",
