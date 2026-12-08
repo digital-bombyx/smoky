@@ -93,6 +93,126 @@ pub fn collect_in(users_root: &Path) -> Vec<BrowserExtension> {
     out
 }
 
+/// Файлы браузеров с паролями, ключами и cookies: `(браузер, путь)`.
+pub fn credential_files_in(users_root: &Path) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    let Ok(users) = std::fs::read_dir(users_root) else {
+        return out;
+    };
+    let mut users: Vec<PathBuf> = users.flatten().map(|e| e.path()).collect();
+    users.sort();
+    let mut push = |browser: &str, p: PathBuf| {
+        if p.is_file() {
+            out.push((browser.to_string(), p));
+        }
+    };
+    for home in users.into_iter().filter(|p| p.is_dir()) {
+        if SKIP_USERS.contains(&file_name(&home).to_lowercase().as_str()) {
+            continue;
+        }
+        for (browser, rel) in CHROMIUM {
+            let data = join_win(&home, rel);
+            push(browser, data.join("Local State"));
+            for profile in chromium_profiles(&data) {
+                for f in ["Login Data", "Web Data", "Cookies", r"Network\Cookies"] {
+                    push(browser, join_win(&profile, f));
+                }
+            }
+        }
+        if let Ok(profiles) = std::fs::read_dir(join_win(&home, FIREFOX_PROFILES)) {
+            let mut profiles: Vec<PathBuf> = profiles.flatten().map(|e| e.path()).collect();
+            profiles.sort();
+            for profile in profiles {
+                for f in ["logins.json", "key4.db", "cookies.sqlite"] {
+                    push("Firefox", profile.join(f));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Какие процессы держат открытыми файлы паролей и cookies браузеров
+/// (Restart Manager: без прав администратора видны процессы своего
+/// пользователя). Идея — Vigil, реализация своя.
+pub fn credential_holders() -> Vec<smoky_core::snapshot::BrowserFileHolder> {
+    let Some(root) = users_root() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (browser, path) in credential_files_in(&root) {
+        let file = path.display().to_string();
+        for (pid, app) in holders(&file) {
+            out.push(smoky_core::snapshot::BrowserFileHolder {
+                browser: browser.clone(),
+                file: file.clone(),
+                pid,
+                app,
+            });
+        }
+    }
+    out
+}
+
+#[cfg(windows)]
+fn holders(file: &str) -> Vec<(u32, String)> {
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
+    use windows::Win32::System::RestartManager::{
+        RmEndSession, RmGetList, RmRegisterResources, RmStartSession, CCH_RM_SESSION_KEY,
+        RM_PROCESS_INFO,
+    };
+    let mut session = 0u32;
+    let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
+    if unsafe { RmStartSession(&mut session, None, PWSTR(key.as_mut_ptr())) } != ERROR_SUCCESS {
+        return Vec::new();
+    }
+    let wide: Vec<u16> = file.encode_utf16().chain(std::iter::once(0)).collect();
+    let files = [PCWSTR(wide.as_ptr())];
+    let mut out = Vec::new();
+    if unsafe { RmRegisterResources(session, Some(&files), None, None) } == ERROR_SUCCESS {
+        let mut infos = vec![RM_PROCESS_INFO::default(); 16];
+        for _ in 0..3 {
+            let mut needed = 0u32;
+            let mut count = infos.len() as u32;
+            let mut reasons = 0u32;
+            let r = unsafe {
+                RmGetList(
+                    session,
+                    &mut needed,
+                    &mut count,
+                    Some(infos.as_mut_ptr()),
+                    &mut reasons,
+                )
+            };
+            if r == ERROR_MORE_DATA {
+                infos.resize(needed as usize + 4, RM_PROCESS_INFO::default());
+                continue;
+            }
+            if r == ERROR_SUCCESS {
+                for i in &infos[..count as usize] {
+                    let name = &i.strAppName;
+                    let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+                    out.push((
+                        i.Process.dwProcessId,
+                        String::from_utf16_lossy(&name[..len]),
+                    ));
+                }
+            }
+            break;
+        }
+    }
+    unsafe {
+        let _ = RmEndSession(session);
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn holders(_file: &str) -> Vec<(u32, String)> {
+    Vec::new()
+}
+
 /// Путь с обратными слешами: на Windows — как есть, в тестах на Linux —
 /// по компонентам.
 fn join_win(base: &Path, rel: &str) -> PathBuf {
@@ -567,6 +687,42 @@ mod tests {
         assert_eq!(all[1].signed, Some(false));
         assert_eq!(all[1].browser, "Firefox");
         assert_eq!(all[1].profile, "abc.default");
+    }
+
+    #[test]
+    fn credential_files() {
+        let root = tmp("creds");
+        let prof = chrome_profile(&root);
+        write(&prof.join("Login Data"), "x");
+        write(&join_win(&prof, r"Network\Cookies"), "x");
+        write(
+            &join_win(
+                &root,
+                r"alice\AppData\Local\Google\Chrome\User Data\Local State",
+            ),
+            "{}",
+        );
+        let ff = join_win(
+            &root,
+            r"bob\AppData\Roaming\Mozilla\Firefox\Profiles\x.default",
+        );
+        write(&ff.join("logins.json"), "{}");
+        write(&ff.join("key4.db"), "x");
+        let files = credential_files_in(&root);
+        let names: Vec<String> = files
+            .iter()
+            .map(|(b, p)| format!("{b}:{}", file_name(p)))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "Chrome:Local State",
+                "Chrome:Login Data",
+                "Chrome:Cookies",
+                "Firefox:logins.json",
+                "Firefox:key4.db"
+            ]
+        );
     }
 
     #[test]

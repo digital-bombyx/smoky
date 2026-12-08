@@ -362,6 +362,17 @@ pub struct BrowserExtensions {
     pub policies: Vec<ExtensionPolicy>,
 }
 
+/// Чужой процесс держит открытым файл с паролями или cookies браузера.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BrowserFileHolder {
+    pub browser: String,
+    pub file: String,
+    pub pid: u32,
+    /// Имя приложения от Restart Manager (если процесса нет в снимке).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub app: String,
+}
+
 /// Загруженный драйвер ядра.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DriverInfo {
@@ -403,6 +414,9 @@ pub struct SystemSnapshot {
     /// Загруженные драйверы ядра.
     #[serde(default)]
     pub drivers: Vec<DriverInfo>,
+    /// Кто держит открытыми файлы паролей и cookies браузеров.
+    #[serde(default)]
+    pub browser_file_holders: Vec<BrowserFileHolder>,
 }
 
 #[cfg(test)]

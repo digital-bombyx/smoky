@@ -50,6 +50,7 @@ pub fn analyze(
     findings.extend(defense::events(snapshot));
     findings.extend(defense::config(snapshot, rules));
     findings.extend(browser::extensions(snapshot));
+    findings.extend(browser::credential_access(snapshot));
     findings.push(coverage::report(snapshot));
     findings
 }

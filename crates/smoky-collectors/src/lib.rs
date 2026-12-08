@@ -87,6 +87,7 @@ pub fn collect_cancellable(
     let browser_extensions = browsers::collect();
     progress(15, STEPS, "Checking loaded drivers")?;
     let drivers = drivers::collect(&env.system_root);
+    let browser_file_holders = browsers::credential_holders();
 
     Some(SystemSnapshot {
         collected_at: Some(chrono::Local::now()),
@@ -109,6 +110,7 @@ pub fn collect_cancellable(
         defense,
         browser_extensions,
         drivers,
+        browser_file_holders,
     })
 }
 

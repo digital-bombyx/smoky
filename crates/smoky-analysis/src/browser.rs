@@ -181,8 +181,108 @@ fn policy_from_store(p: &ExtensionPolicy) -> bool {
         || u.starts_with("https://addons.mozilla.org/")
 }
 
+/// Процессы самих браузеров и их встроенных компонентов: им файлы
+/// профиля открывать можно.
+const BROWSER_PROCESSES: &[&str] = &[
+    "chrome.exe",
+    "msedge.exe",
+    "brave.exe",
+    "vivaldi.exe",
+    "browser.exe",
+    "firefox.exe",
+    "msedgewebview2.exe",
+    "plugin-container.exe",
+];
+
+#[derive(Serialize)]
+struct Holder<'a> {
+    browser: &'a str,
+    file: &'a str,
+    pid: u32,
+    process: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exe: Option<&'a str>,
+}
+
+/// Посторонний процесс держит открытыми пароли или cookies браузера:
+/// так работают инфостилеры (T1555.003, T1539). Снимок разовый: стилер,
+/// который уже отработал, так не поймать.
+pub fn credential_access(snapshot: &SystemSnapshot) -> Vec<Finding> {
+    let mut hits = Vec::new();
+    for h in &snapshot.browser_file_holders {
+        if h.pid == snapshot.self_pid {
+            continue;
+        }
+        let proc_ = snapshot.processes.iter().find(|p| p.pid == h.pid);
+        let name = proc_
+            .map(|p| p.name.clone())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| h.app.clone());
+        let lower = name.to_lowercase();
+        if BROWSER_PROCESSES.iter().any(|b| lower == *b) {
+            continue;
+        }
+        // Restart Manager даёт «Google Chrome» вместо имени файла
+        if proc_.is_none() && lower.contains(&h.browser.to_lowercase()) {
+            continue;
+        }
+        hits.push(Holder {
+            browser: &h.browser,
+            file: &h.file,
+            pid: h.pid,
+            process: name,
+            exe: proc_.and_then(|p| p.exe.as_deref()),
+        });
+    }
+    if hits.is_empty() {
+        return Vec::new();
+    }
+    let mut who: Vec<&str> = hits.iter().map(|h| h.process.as_str()).collect();
+    who.sort_unstable();
+    who.dedup();
+    vec![Finding::new(
+        "Browser Credentials",
+        Severity::Warn,
+        format!(
+            "A non-browser process has the browser's password or cookie files open: {} — infostealers read them; backup and sync tools may too",
+            who.join(", ")
+        ),
+    )
+    .with_mitre(vec!["T1555.003".into(), "T1539".into()])
+    .with_data(&hits)]
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn foreign_process_holding_browser_files() {
+        use smoky_core::snapshot::{BrowserFileHolder, ProcessInfo, SystemSnapshot};
+        let mut s = SystemSnapshot {
+            self_pid: 1,
+            ..Default::default()
+        };
+        let p = |pid, name: &str| ProcessInfo {
+            pid,
+            name: name.into(),
+            exe: Some(format!(r"C:\x\{name}")),
+            ..Default::default()
+        };
+        s.processes = vec![p(10, "chrome.exe"), p(11, "upd.exe")];
+        let h = |pid, app: &str| BrowserFileHolder {
+            browser: "Chrome".into(),
+            file: r"C:\Users\a\...\Login Data".into(),
+            pid,
+            app: app.into(),
+        };
+        s.browser_file_holders = vec![h(10, ""), h(1, "smoky"), h(99, "Google Chrome")];
+        assert!(super::credential_access(&s).is_empty());
+        s.browser_file_holders.push(h(11, ""));
+        let f = super::credential_access(&s);
+        assert_eq!(f.len(), 1);
+        assert!(f[0].message.contains("upd.exe"));
+        assert_eq!(f[0].severity, smoky_core::Severity::Warn);
+    }
+
     use super::*;
     use smoky_core::snapshot::BrowserExtensions;
 
