@@ -300,6 +300,7 @@ mod tests {
             name: "evil".into(),
             value: "C:\\evil.exe".into(),
             modified: None,
+            ..Default::default()
         });
         let f = diff(Some(&old), &Baseline::from_snapshot(&s));
         assert_eq!(f.severity, Severity::Warn);

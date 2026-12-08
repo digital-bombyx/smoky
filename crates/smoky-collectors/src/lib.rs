@@ -17,6 +17,7 @@ pub mod memory;
 pub mod network;
 pub mod persistence;
 pub mod process;
+pub mod removable;
 pub mod system;
 pub mod tasks;
 
@@ -38,7 +39,7 @@ pub fn collect_cancellable(
     progress: Progress<'_>,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<SystemSnapshot> {
-    const STEPS: usize = 15;
+    const STEPS: usize = 16;
     #[cfg(windows)]
     com_init();
     let env = system::env_paths();
@@ -88,6 +89,8 @@ pub fn collect_cancellable(
     progress(15, STEPS, "Checking loaded drivers")?;
     let drivers = drivers::collect(&env.system_root);
     let browser_file_holders = browsers::credential_holders();
+    progress(16, STEPS, "Checking removable drives")?;
+    let removable = removable::collect();
 
     Some(SystemSnapshot {
         collected_at: Some(chrono::Local::now()),
@@ -111,6 +114,7 @@ pub fn collect_cancellable(
         browser_extensions,
         drivers,
         browser_file_holders,
+        removable,
     })
 }
 

@@ -45,6 +45,9 @@ pub struct Detection {
     pub matches: Vec<RuleMatch>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signature: Option<SignatureInfo>,
+    /// Пометка «скачано из интернета»: откуда файл получен.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<smoky_core::motw::ZoneInfo>,
 }
 
 impl Detection {
@@ -314,6 +317,10 @@ pub fn name_match(name: &str, location: &str) -> Option<RuleMatch> {
     })
 }
 
+fn is_shortcut(name: &str) -> bool {
+    name.len() > 4 && name[name.len() - 4..].eq_ignore_ascii_case(".lnk")
+}
+
 fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
@@ -353,11 +360,12 @@ fn scan_one(
     let is_zip = opts.archives.is_some() && magic == archive::ZIP_MAGIC;
     let is_script = opts.heuristics
         && crate::script::is_script(&path.to_string_lossy(), &HEURISTIC_RULES.scripts);
+    let is_lnk = opts.heuristics && is_shortcut(&path.to_string_lossy());
 
     // PE (и любой файл, если включён движок ClamAV) читаем в память один
     // раз: и для YARA, и для разбора заголовков и сигнатур ClamAV
     let mut pe_data = None;
-    let scanned = if is_pe || is_script || opts.clam.is_some() {
+    let scanned = if is_pe || is_script || is_lnk || opts.clam.is_some() {
         match std::fs::read(path) {
             Ok(d) => {
                 let r = scanner.scan(&d).map(|r| {
@@ -396,6 +404,13 @@ fn scan_one(
                 "",
             ));
         }
+        if let Some(d) = pe_data.as_ref().filter(|_| is_lnk) {
+            matches.extend(crate::script::shortcut_match(
+                d,
+                &HEURISTIC_RULES.scripts,
+                "",
+            ));
+        }
     }
     drop(pe_data);
 
@@ -426,6 +441,13 @@ fn scan_one(
                         inner.extend(name_match(file_name(&e.name), &e.name));
                         if crate::script::is_script(&e.name, &HEURISTIC_RULES.scripts) {
                             inner.extend(crate::script::heuristic_match(
+                                &e.data,
+                                &HEURISTIC_RULES.scripts,
+                                &e.name,
+                            ));
+                        }
+                        if is_shortcut(&e.name) {
+                            inner.extend(crate::script::shortcut_match(
                                 &e.data,
                                 &HEURISTIC_RULES.scripts,
                                 &e.name,
@@ -480,8 +502,10 @@ fn scan_one(
             .then(a.location.cmp(&b.location))
             .then(a.rule.cmp(&b.rule))
     });
+    let zone = smoky_core::motw::read(&p);
     (
         Outcome::Hit(Detection {
+            zone,
             path: p,
             size,
             sha256,

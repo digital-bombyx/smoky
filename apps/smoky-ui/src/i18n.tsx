@@ -124,6 +124,7 @@ const en = {
   "scan.openQuarantine": "Open quarantine",
   "scan.signedBy": "Signed by",
   "scan.unsigned": "Not signed",
+  "scan.fromInternet": "Downloaded from the internet",
   "scan.openFolder": "Show in folder",
   "scan.copyHash": "Copy SHA-256",
   "scan.copied": "Copied",
@@ -415,6 +416,7 @@ const ru: Record<Key, string> = {
   "scan.openQuarantine": "Открыть карантин",
   "scan.signedBy": "Подписан",
   "scan.unsigned": "Не подписан",
+  "scan.fromInternet": "Скачан из интернета",
   "scan.openFolder": "Показать в папке",
   "scan.copyHash": "Скопировать SHA-256",
   "scan.copied": "Скопировано",
@@ -766,6 +768,17 @@ const categories: Record<string, { ru: string; what: [string, string]; todo?: [s
       "Если вы не ставили это расширение, удалите его в браузере и проверьте ключ политики в реестре.",
     ],
   },
+  "Removable Drives": {
+    ru: "Съёмные диски",
+    what: [
+      "Shortcuts and autorun.inf in the root of a USB drive that launch programs: this is how USB worms spread.",
+      "Ярлыки и autorun.inf в корне флешки, которые запускают программы: так распространяются черви через USB.",
+    ],
+    todo: [
+      "Don't open files on this drive by double-clicking shortcuts. Scan the drive, show hidden files and move your documents out of the hidden folder.",
+      "Не открывайте ярлыки на этой флешке. Проверьте её сканером, включите показ скрытых файлов и перенесите документы из скрытой папки.",
+    ],
+  },
   "Browser Credentials": {
     ru: "Пароли и cookies браузеров",
     what: [
@@ -820,6 +833,7 @@ const steps: Record<string, string> = {
     "Проверяю настройки защиты (Defender, брандмауэр, RDP, администраторы)",
   "Checking browser extensions": "Проверяю расширения браузеров",
   "Checking loaded drivers": "Проверяю загруженные драйверы",
+  "Checking removable drives": "Проверяю съёмные диски",
   "Checking file integrity": "Проверяю целостность системных файлов",
   "Scanning process memory with YARA": "Проверяю память процессов сигнатурами",
 };
@@ -831,6 +845,7 @@ const mitre: Record<string, [string, string]> = {
   "T1021.001": ["Remote Desktop Protocol", "Удалённый рабочий стол"],
   T1027: ["Obfuscated Files or Information", "Обфускация"],
   T1036: ["Masquerading", "Маскировка"],
+  T1091: ["Replication Through Removable Media", "Распространение через съёмные носители"],
   T1037: ["Boot or Logon Initialization Scripts", "Сценарии загрузки и входа"],
   "T1053.005": ["Scheduled Task", "Задание планировщика"],
   T1055: ["Process Injection", "Внедрение в процесс"],
@@ -877,6 +892,8 @@ const mitre: Record<string, [string, string]> = {
   T1140: ["Deobfuscate/Decode Files or Information", "Декодирование скрытых данных"],
   T1490: ["Inhibit System Recovery", "Блокировка восстановления системы"],
   "T1070.004": ["File Deletion", "Удаление файлов (следов)"],
+  "T1204.002": ["Malicious File", "Запуск вредоносного файла пользователем"],
+  "T1564.001": ["Hidden Files and Directories", "Скрытые файлы и папки"],
   "T1564.003": ["Hidden Window", "Скрытое окно"],
   T1574: ["Hijack Execution Flow", "Перехват потока выполнения"],
   T1622: ["Debugger Evasion", "Обход отладчика"],

@@ -102,6 +102,8 @@ export interface Detection {
     location?: string;
   }[];
   signature?: { status: string; signer: string; trusted: boolean };
+  /** Пометка «скачано из интернета» (Zone.Identifier). */
+  zone?: { zone_id: number; host_url?: string; referrer_url?: string };
 }
 
 export interface TriageProgress {
