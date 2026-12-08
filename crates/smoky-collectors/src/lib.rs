@@ -9,6 +9,7 @@ pub mod artifacts;
 pub mod browsers;
 pub mod defense;
 pub mod dns;
+pub mod drivers;
 pub mod events;
 pub mod files;
 pub mod fim;
@@ -37,7 +38,7 @@ pub fn collect_cancellable(
     progress: Progress<'_>,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<SystemSnapshot> {
-    const STEPS: usize = 14;
+    const STEPS: usize = 15;
     #[cfg(windows)]
     com_init();
     let env = system::env_paths();
@@ -84,6 +85,9 @@ pub fn collect_cancellable(
     let defense = defense::defense_config();
     progress(14, STEPS, "Checking browser extensions")?;
     let browser_extensions = browsers::collect();
+    progress(15, STEPS, "Checking loaded drivers")?;
+    let drivers = drivers::collect(&env.system_root);
+    let browser_file_holders = browsers::credential_holders();
 
     Some(SystemSnapshot {
         collected_at: Some(chrono::Local::now()),
@@ -105,6 +109,8 @@ pub fn collect_cancellable(
         events,
         defense,
         browser_extensions,
+        drivers,
+        browser_file_holders,
     })
 }
 

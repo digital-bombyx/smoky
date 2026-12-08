@@ -613,6 +613,7 @@ pub fn ifeo(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
         .persistence
         .ifeo
         .iter()
+        .filter(|e| e.kind != "VerifierDlls")
         .filter(|e| {
             // Whitelist — точное имя файла отладчика, и путь (если указан)
             // в защищённом каталоге: `C:\Temp\vsjitdebugger.exe` не проходит.
@@ -729,7 +730,40 @@ pub fn ifeo(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
             .with_data(&tweak),
         );
     }
-    if all.is_empty() {
+    // Application Verifier: своя DLL в каждом запуске процесса. У
+    // разработчиков бывает (vfbasics.dll и т.п. из Windows SDK), поэтому
+    // WARN; на инструменте безопасности или системном процессе — ALERT
+    let verifier: Vec<&IfeoEntry> = snapshot
+        .persistence
+        .ifeo
+        .iter()
+        .filter(|e| e.kind == "VerifierDlls")
+        .collect();
+    if !verifier.is_empty() {
+        let critical = verifier.iter().any(|e| {
+            let t = e.target.to_lowercase();
+            ps.ifeo_security_targets.contains(&t)
+                || rules.processes.system.contains(t.trim_end_matches(".exe"))
+                || rules.processes.system.contains(&t)
+        });
+        out.push(
+            Finding::new(
+                CAT,
+                if critical { Severity::Alert } else { Severity::Warn },
+                format!(
+                    "Application Verifier DLL injected via IFEO into {} — loads on every start of the process",
+                    verifier
+                        .iter()
+                        .map(|e| e.target.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            )
+            .with_mitre(mitre(&["T1546.012", "T1574"]))
+            .with_data(&verifier),
+        );
+    }
+    if all.is_empty() && verifier.is_empty() {
         out.push(info(CAT, "No IFEO debugger hijacks found"));
     }
     out
@@ -916,6 +950,7 @@ mod tests {
             key: r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run".into(),
             name: name.into(),
             value: value.into(),
+            modified: None,
         };
         s.autoruns = vec![
             run(
@@ -969,6 +1004,7 @@ mod tests {
             key: "HKCU\\Run".into(),
             name: "x".into(),
             value: r"C:\Users\u\AppData\Local\x.exe".into(),
+            modified: None,
         }];
         assert!(autorun_targets(&s, &Rules::builtin(), &MissingFiles(&[])).is_empty());
     }
@@ -1164,11 +1200,31 @@ mod tests {
     }
 
     #[test]
+    fn ifeo_verifier_dlls() {
+        let mut s = snap();
+        let v = |t: &str| IfeoEntry {
+            target: t.into(),
+            debugger: "evil.dll".into(),
+            kind: "VerifierDlls".into(),
+            active: true,
+        };
+        s.persistence.ifeo = vec![v("notepad.exe")];
+        let f = ifeo(&s, &Rules::builtin());
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].severity, Severity::Warn);
+        assert!(f[0].message.contains("Application Verifier"));
+        s.persistence.ifeo.push(v("lsass.exe"));
+        assert_eq!(ifeo(&s, &Rules::builtin())[0].severity, Severity::Alert);
+    }
+
+    #[test]
     fn ifeo_severity_by_target() {
         let mut s = snap();
         let e = |t: &str, d: &str| IfeoEntry {
             target: t.into(),
             debugger: d.into(),
+            kind: String::new(),
+            active: true,
         };
         s.persistence.ifeo = vec![
             e("taskmgr.exe", r"C:\Windows\System32\taskkill.exe"),

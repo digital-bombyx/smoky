@@ -141,6 +141,8 @@ pub fn check(snapshot: &SystemSnapshot, iocs: &IocSet) -> Vec<Finding> {
         );
     }
 
+    out.extend(drivers(snapshot, iocs));
+
     let mut seen = BTreeMap::new();
     for e in &snapshot.dns {
         for name in [&e.entry, &e.name] {
@@ -177,6 +179,73 @@ pub fn check(snapshot: &SystemSnapshot, iocs: &IocSet) -> Vec<Finding> {
             )
             .with_mitre(vec!["T1071.004".into()])
             .with_data(&data),
+        );
+    }
+    out
+}
+
+#[derive(Serialize)]
+struct DriverHit<'a> {
+    name: &'a str,
+    path: &'a str,
+    sha256: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    listed_as: &'a str,
+}
+
+/// Загруженные драйверы из списка LOLDrivers: вредоносный — ALERT
+/// (руткит), уязвимый — WARN (BYOVD: ими отключают защиту из ядра, но
+/// такие драйверы ставят и обычные утилиты разгона и мониторинга).
+fn drivers(snapshot: &SystemSnapshot, iocs: &IocSet) -> Vec<Finding> {
+    let mut malicious = Vec::new();
+    let mut vulnerable = Vec::new();
+    for d in &snapshot.drivers {
+        if d.sha256.is_empty() {
+            continue;
+        }
+        let Some(info) = iocs.drivers.get(&d.sha256.to_ascii_lowercase()) else {
+            continue;
+        };
+        let hit = DriverHit {
+            name: &d.name,
+            path: &d.path,
+            sha256: &d.sha256,
+            listed_as: &info.malware,
+        };
+        if info.threat.contains("malicious") {
+            malicious.push(hit);
+        } else {
+            vulnerable.push(hit);
+        }
+    }
+    let names = |v: &[DriverHit]| v.iter().map(|h| h.name).collect::<Vec<_>>().join(", ");
+    let mut out = Vec::new();
+    if !malicious.is_empty() {
+        out.push(
+            Finding::new(
+                CAT,
+                Severity::Alert,
+                format!(
+                    "Known malicious kernel driver loaded: {}",
+                    names(&malicious)
+                ),
+            )
+            .with_mitre(vec!["T1014".into(), "T1543.003".into()])
+            .with_data(&malicious),
+        );
+    }
+    if !vulnerable.is_empty() {
+        out.push(
+            Finding::new(
+                CAT,
+                Severity::Warn,
+                format!(
+                    "Known vulnerable kernel driver loaded (BYOVD): {} — legitimate tuning and monitoring tools ship some of these, but attackers load them to disable security software",
+                    names(&vulnerable)
+                ),
+            )
+            .with_mitre(vec!["T1068".into(), "T1562.001".into()])
+            .with_data(&vulnerable),
         );
     }
     out
@@ -262,6 +331,38 @@ mod tests {
         assert_eq!(f[2].severity, Severity::Warn);
         assert!(f[2].message.contains("AsyncRAT (1 entries)"));
         assert_eq!(f[2].data[0]["indicator"], "evil-example.net");
+    }
+
+    #[test]
+    fn listed_drivers() {
+        use smoky_core::snapshot::DriverInfo;
+        let mut s = set();
+        let info = |threat: &str| IocInfo {
+            source: "LOLDrivers".into(),
+            malware: "x.sys".into(),
+            threat: threat.into(),
+            confidence: 100,
+            ..Default::default()
+        };
+        s.drivers.insert("a".repeat(64), info("vulnerable driver"));
+        s.drivers.insert("b".repeat(64), info("malicious"));
+        let mut snap = SystemSnapshot::default();
+        let drv = |name: &str, sha: String| DriverInfo {
+            name: name.into(),
+            path: format!(r"C:\Windows\System32\drivers\{name}"),
+            sha256: sha,
+        };
+        snap.drivers = vec![
+            drv("RTCore64.sys", "A".repeat(64)),
+            drv("evil.sys", "b".repeat(64)),
+            drv("ok.sys", "c".repeat(64)),
+            drv("locked.sys", String::new()),
+        ];
+        let f = check(&snap, &s);
+        let sev: Vec<Severity> = f.iter().map(|x| x.severity).collect();
+        assert_eq!(sev, [Severity::Alert, Severity::Warn], "{f:#?}");
+        assert!(f[0].message.contains("evil.sys"));
+        assert!(f[1].message.contains("RTCore64.sys"));
     }
 
     #[test]

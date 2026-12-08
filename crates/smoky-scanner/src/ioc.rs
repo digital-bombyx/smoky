@@ -29,6 +29,9 @@ const MIN_CONFIDENCE: u8 = 75;
 
 pub const FEODO: &str = "Feodo Tracker";
 pub const THREATFOX: &str = "ThreatFox";
+pub const LOLDRIVERS: &str = "LOLDrivers";
+/// Уязвимые и вредоносные драйверы (BYOVD), https://www.loldrivers.io.
+const LOLDRIVERS_URL: &str = "https://www.loldrivers.io/api/drivers.json";
 
 /// Платформы, где вредонос часто лежит рядом с миллионами обычных
 /// страниц: их домены и поддомены не бывают индикатором сами по себе.
@@ -138,6 +141,58 @@ pub fn parse_feodo(json: &[u8]) -> Result<Vec<(String, IocInfo)>, String> {
             ))
         })
         .collect())
+}
+
+/// Разобрать `drivers.json` LOLDrivers: SHA-256 известных образцов
+/// драйверов → категория (`vulnerable driver`, `malicious`) и имя файла.
+/// Authentihash не берётся: smoky сверяет хэш файла целиком.
+pub fn parse_loldrivers(json: &[u8]) -> Result<Vec<(String, IocInfo)>, String> {
+    let v: serde_json::Value = serde_json::from_slice(json).map_err(|e| e.to_string())?;
+    let arr = v.as_array().ok_or("expected a JSON array")?;
+    let mut out = Vec::new();
+    for d in arr {
+        let category = d
+            .get("Category")
+            .and_then(|c| c.as_str())
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase();
+        let Some(samples) = d.get("KnownVulnerableSamples").and_then(|s| s.as_array()) else {
+            continue;
+        };
+        for smp in samples {
+            let Some(sha) = smp
+                .get("SHA256")
+                .and_then(|h| h.as_str())
+                .map(|h| h.trim().to_ascii_lowercase())
+                .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+            else {
+                continue;
+            };
+            let name = ["Filename", "OriginalFilename"]
+                .iter()
+                .find_map(|k| {
+                    smp.get(*k)
+                        .and_then(|n| n.as_str())
+                        .filter(|n| !n.is_empty())
+                })
+                .unwrap_or_default();
+            out.push((
+                sha,
+                IocInfo {
+                    source: LOLDRIVERS.into(),
+                    malware: name.to_string(),
+                    threat: category.clone(),
+                    confidence: 100,
+                    port: None,
+                },
+            ));
+        }
+    }
+    if out.is_empty() {
+        return Err("no driver hashes in the LOLDrivers list".into());
+    }
+    Ok(out)
 }
 
 /// Разбить строку CSV ThreatFox: поля в кавычках через запятую (иногда с
@@ -300,7 +355,16 @@ pub fn load(dir: &Path) -> IocSet {
 }
 
 /// Результат одного фида: адреса и домены или ошибка.
-pub type FeedResult = Result<(Vec<(String, IocInfo)>, Vec<(String, IocInfo)>), String>;
+pub type FeedResult = Result<Feed, String>;
+
+/// Индикаторы одного фида.
+#[derive(Debug, Default)]
+pub struct Feed {
+    pub ips: Vec<(String, IocInfo)>,
+    pub domains: Vec<(String, IocInfo)>,
+    /// SHA-256 драйверов (LOLDrivers).
+    pub drivers: Vec<(String, IocInfo)>,
+}
 
 /// Собрать новый набор: по каждому фиду — свежие данные, а если фид не
 /// скачался — его записи из прошлого набора.
@@ -311,13 +375,16 @@ pub fn merge(old: &IocSet, fresh: Vec<(&str, FeedResult)>) -> IocSet {
     };
     for (name, res) in fresh {
         match res {
-            Ok((ips, domains)) => {
-                let count = ips.len() + domains.len();
-                for (k, v) in ips {
+            Ok(feed) => {
+                let count = feed.ips.len() + feed.domains.len() + feed.drivers.len();
+                for (k, v) in feed.ips {
                     set.ips.entry(k).or_insert(v);
                 }
-                for (k, v) in domains {
+                for (k, v) in feed.domains {
                     set.domains.entry(k).or_insert(v);
+                }
+                for (k, v) in feed.drivers {
+                    set.drivers.entry(k).or_insert(v);
                 }
                 set.sources.push(IocSource {
                     name: name.into(),
@@ -333,6 +400,10 @@ pub fn merge(old: &IocSet, fresh: Vec<(&str, FeedResult)>) -> IocSet {
                 }
                 for (k, v) in old.domains.iter().filter(|(_, v)| v.source == name) {
                     set.domains.entry(k.clone()).or_insert_with(|| v.clone());
+                    count += 1;
+                }
+                for (k, v) in old.drivers.iter().filter(|(_, v)| v.source == name) {
+                    set.drivers.entry(k.clone()).or_insert_with(|| v.clone());
                     count += 1;
                 }
                 set.sources.push(IocSource {
@@ -361,7 +432,10 @@ pub fn update(
     let feodo = download(&agent, FEODO_URL, FEODO_URL)
         .map_err(|e| e.to_string())
         .and_then(|b| parse_feodo(&b))
-        .map(|ips| (ips, Vec::new()));
+        .map(|ips| Feed {
+            ips,
+            ..Default::default()
+        });
     fresh.push((FEODO, feodo));
 
     match abuse_key.map(str::trim).filter(|k| !k.is_empty()) {
@@ -374,7 +448,11 @@ pub fn update(
                 .and_then(|b| csv_from_zip(&b))
                 .map(|csv| {
                     let t = parse_threatfox_csv(&csv);
-                    (t.ips, t.domains)
+                    Feed {
+                        ips: t.ips,
+                        domains: t.domains,
+                        ..Default::default()
+                    }
                 });
             fresh.push((THREATFOX, tf));
         }
@@ -384,6 +462,16 @@ pub fn update(
         )),
         None => log("IOC: ThreatFox пропущен — нет ключа abuse.ch (тот же, что для MalwareBazaar)"),
     }
+
+    log("IOC: LOLDrivers...");
+    let lol = download(&agent, LOLDRIVERS_URL, LOLDRIVERS_URL)
+        .map_err(|e| e.to_string())
+        .and_then(|b| parse_loldrivers(&b))
+        .map(|drivers| Feed {
+            drivers,
+            ..Default::default()
+        });
+    fresh.push((LOLDRIVERS, lol));
 
     let set = merge(&old, fresh);
     for s in &set.sources {
@@ -483,7 +571,13 @@ mod tests {
         let set = merge(
             &old,
             vec![
-                (FEODO, Ok((vec![fresh_ip], vec![]))),
+                (
+                    FEODO,
+                    Ok(Feed {
+                        ips: vec![fresh_ip],
+                        ..Default::default()
+                    }),
+                ),
                 (THREATFOX, Err("403".into())),
             ],
         );
@@ -493,6 +587,28 @@ mod tests {
         assert!(set.ips.contains_key("45.155.205.1"));
         assert_eq!(set.sources[1].error, "403");
         assert_eq!(set.sources[1].count, 1);
+    }
+
+    #[test]
+    fn loldrivers_json() {
+        let sha = "a".repeat(64);
+        let j = format!(
+            r#"[{{"Id":"1","Category":"vulnerable driver","KnownVulnerableSamples":[
+                {{"Filename":"RTCore64.sys","SHA256":"{}","Authentihash":{{"SHA256":"{}"}}}},
+                {{"Filename":"x.sys","SHA256":""}}]}},
+               {{"Category":"malicious","KnownVulnerableSamples":[{{"OriginalFilename":"evil.sys","SHA256":"{}"}}]}},
+               {{"Category":"vulnerable driver"}}]"#,
+            sha.to_uppercase(),
+            "b".repeat(64),
+            "c".repeat(64)
+        );
+        let d = parse_loldrivers(j.as_bytes()).unwrap();
+        assert_eq!(d.len(), 2);
+        assert_eq!(d[0].0, sha);
+        assert_eq!(d[0].1.malware, "RTCore64.sys");
+        assert_eq!(d[0].1.threat, "vulnerable driver");
+        assert_eq!(d[1].1.threat, "malicious");
+        assert!(parse_loldrivers(b"[]").is_err());
     }
 
     #[test]

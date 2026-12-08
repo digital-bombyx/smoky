@@ -42,16 +42,68 @@ mod imp {
         }
     }
 
+    /// Время последнего изменения ключа.
+    fn last_write(k: &RegKey) -> Option<DateTime<Local>> {
+        let ft = k.query_info().ok()?.last_write_time;
+        let ticks = (u64::from(ft.dwHighDateTime) << 32) | u64::from(ft.dwLowDateTime);
+        filetime_to_local(ticks)
+    }
+
+    /// Кусты других пользователей, которые сейчас загружены (вошли в
+    /// систему или работают их процессы): `HKU\S-1-5-21-…`. Без прав
+    /// администратора чужие кусты не открываются — тогда список пуст.
+    fn other_user_hives() -> Vec<String> {
+        let target = crate::system::target_user_sid();
+        RegKey::predef(HKEY_USERS)
+            .enum_keys()
+            .flatten()
+            .filter(|sid| is_user_sid(sid) && Some(sid) != target.as_ref())
+            .collect()
+    }
+
     pub fn run_keys(keys: &[String]) -> Vec<AutorunEntry> {
         let mut out = Vec::new();
-        for key in keys {
-            let Some(k) = open(key) else { continue };
+        let read = |k: &RegKey, label: String, out: &mut Vec<AutorunEntry>| {
+            let modified = last_write(k);
             for (name, value) in k.enum_values().flatten() {
                 out.push(AutorunEntry {
-                    key: key.clone(),
+                    key: label.clone(),
                     name,
                     value: value.to_string(),
+                    modified,
                 });
+            }
+        };
+        let others = other_user_hives();
+        for key in keys {
+            if let Some(k) = open(key) {
+                read(&k, key.clone(), &mut out);
+            }
+            // HKCU-ключи — ещё и у всех остальных вошедших пользователей
+            let Some(sub) = key
+                .strip_prefix("HKCU\\")
+                .or_else(|| key.strip_prefix("HKEY_CURRENT_USER\\"))
+            else {
+                continue;
+            };
+            for sid in &others {
+                let Ok(k) = RegKey::predef(HKEY_USERS)
+                    .open_subkey_with_flags(format!("{sid}\\{sub}"), KEY_READ)
+                else {
+                    continue;
+                };
+                let mut theirs = Vec::new();
+                read(&k, format!("HKU\\{sid}\\{sub}"), &mut theirs);
+                // Свой куст бывает виден и как HKCU, и как HKU\<SID>
+                theirs.retain(|e| {
+                    !out.iter().any(|o| {
+                        o.key == *key
+                            && o.name == e.name
+                            && o.value == e.value
+                            && o.modified == e.modified
+                    })
+                });
+                out.extend(theirs);
             }
         }
         out
@@ -112,8 +164,26 @@ mod imp {
 
     /// IFEO: `Debugger` (64- и 32-битная ветки) и `SilentProcessExit\
     /// MonitorProcess` — запуск своей программы при завершении цели.
+    /// `GlobalFlag` ключа IFEO: DWORD или строка `0x200`.
+    fn global_flag(k: &RegKey) -> u32 {
+        if let Ok(v) = k.get_value::<u32, _>("GlobalFlag") {
+            return v;
+        }
+        k.get_value::<String, _>("GlobalFlag")
+            .ok()
+            .and_then(|s| {
+                let s = s.trim();
+                match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+                    Some(h) => u32::from_str_radix(h, 16).ok(),
+                    None => s.parse().ok(),
+                }
+            })
+            .unwrap_or(0)
+    }
+
     pub fn ifeo() -> Vec<IfeoEntry> {
         let mut out = Vec::new();
+        let mut silent_exit_on: Vec<String> = Vec::new();
         for root in [
             r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options",
             r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows NT\CurrentVersion\Image File Execution Options",
@@ -124,7 +194,30 @@ mod imp {
                     continue;
                 };
                 if let Ok(debugger) = k.get_value::<String, _>("Debugger") {
-                    out.push(IfeoEntry { target, debugger });
+                    out.push(IfeoEntry {
+                        target: target.clone(),
+                        debugger,
+                        kind: String::new(),
+                        active: true,
+                    });
+                }
+                // Application Verifier: GlobalFlag 0x100 + VerifierDlls —
+                // DLL грузится в каждый запуск процесса (T1546.012)
+                let flags = global_flag(&k);
+                if flags & 0x100 != 0 {
+                    if let Ok(dlls) = k.get_value::<String, _>("VerifierDlls") {
+                        if !dlls.trim().is_empty() {
+                            out.push(IfeoEntry {
+                                target: target.clone(),
+                                debugger: dlls,
+                                kind: "VerifierDlls".into(),
+                                active: true,
+                            });
+                        }
+                    }
+                }
+                if flags & 0x200 != 0 {
+                    silent_exit_on.push(target.to_lowercase());
                 }
             }
         }
@@ -137,9 +230,12 @@ mod imp {
                 };
                 if let Ok(monitor) = k.get_value::<String, _>("MonitorProcess") {
                     if !monitor.trim().is_empty() {
+                        let active = silent_exit_on.contains(&target.to_lowercase());
                         out.push(IfeoEntry {
                             target,
                             debugger: monitor,
+                            kind: "SilentProcessExit".into(),
+                            active,
                         });
                     }
                 }
@@ -235,6 +331,27 @@ pub fn expand_env(s: &str) -> String {
         out = format!(r"{root}\{}", &out[12..]);
     }
     out
+}
+
+/// SID обычной учётной записи (`S-1-5-21-…-RID`), без `_Classes`.
+pub fn is_user_sid(s: &str) -> bool {
+    s.strip_prefix("S-1-5-21-").is_some_and(|rest| {
+        !rest.is_empty()
+            && rest
+                .split('-')
+                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// FILETIME (сотни наносекунд с 1601 года) → местное время.
+pub fn filetime_to_local(ticks: u64) -> Option<DateTime<Local>> {
+    const EPOCH_DIFF: i64 = 11_644_473_600;
+    if ticks == 0 {
+        return None;
+    }
+    let secs = i64::try_from(ticks / 10_000_000).ok()? - EPOCH_DIFF;
+    let nanos = (ticks % 10_000_000) as u32 * 100;
+    chrono::DateTime::from_timestamp(secs, nanos).map(|t| t.with_timezone(&Local))
 }
 
 /// Записи из ключей Run/RunOnce (список ключей — из правил).
@@ -416,6 +533,18 @@ pub fn extended() -> ExtendedPersistence {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn user_sids_and_filetime() {
+        assert!(is_user_sid("S-1-5-21-111-222-333-1001"));
+        assert!(!is_user_sid("S-1-5-21-111-222-333-1001_Classes"));
+        assert!(!is_user_sid("S-1-5-18"));
+        assert!(!is_user_sid(".DEFAULT"));
+        // 2020-01-01T00:00:00Z
+        let t = filetime_to_local(132_223_104_000_000_000).unwrap();
+        assert_eq!(t.timestamp(), 1_577_836_800);
+        assert!(filetime_to_local(0).is_none());
+    }
 
     #[test]
     fn expands_env_vars() {

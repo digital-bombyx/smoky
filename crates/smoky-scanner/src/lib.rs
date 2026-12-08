@@ -15,6 +15,7 @@ pub mod pe;
 pub mod quarantine;
 pub mod reputation;
 pub mod scan;
+pub mod script;
 pub mod signatures;
 pub mod store;
 pub mod update;

@@ -52,9 +52,15 @@ pub struct Connection {
 /// Запись автозапуска из Run/RunOnce.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AutorunEntry {
+    /// Ключ: `HKLM\…`, `HKCU\…` (проверяемый пользователь) или
+    /// `HKU\S-1-5-21-…\…` (другой пользователь, вошедший в систему).
     pub key: String,
     pub name: String,
     pub value: String,
+    /// Когда ключ последний раз менялся (у реестра время есть только у
+    /// ключа, не у значения).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<DateTime<Local>>,
 }
 
 /// Включённая задача планировщика (не из \Microsoft\Windows\).
@@ -105,7 +111,17 @@ pub struct WinlogonInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IfeoEntry {
     pub target: String,
+    /// Отладчик; для `VerifierDlls` — список DLL, для `SilentProcessExit`
+    /// — `MonitorProcess`.
     pub debugger: String,
+    /// Откуда запись: пусто — `Debugger`, `SilentProcessExit`,
+    /// `VerifierDlls`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    /// Для `SilentProcessExit`: в IFEO выставлен `GlobalFlag` 0x200 —
+    /// монитор действительно запускается.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub active: bool,
 }
 
 /// Файл в папке автозагрузки.
@@ -356,6 +372,27 @@ pub struct BrowserExtensions {
     pub policies: Vec<ExtensionPolicy>,
 }
 
+/// Чужой процесс держит открытым файл с паролями или cookies браузера.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BrowserFileHolder {
+    pub browser: String,
+    pub file: String,
+    pub pid: u32,
+    /// Имя приложения от Restart Manager (если процесса нет в снимке).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub app: String,
+}
+
+/// Загруженный драйвер ядра.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DriverInfo {
+    pub name: String,
+    pub path: String,
+    /// SHA-256 файла; пусто — файл не прочитать.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sha256: String,
+}
+
 /// Всё, что собрали коллекторы за один проход.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SystemSnapshot {
@@ -384,6 +421,12 @@ pub struct SystemSnapshot {
     /// Расширения браузеров всех профилей.
     #[serde(default)]
     pub browser_extensions: BrowserExtensions,
+    /// Загруженные драйверы ядра.
+    #[serde(default)]
+    pub drivers: Vec<DriverInfo>,
+    /// Кто держит открытыми файлы паролей и cookies браузеров.
+    #[serde(default)]
+    pub browser_file_holders: Vec<BrowserFileHolder>,
 }
 
 #[cfg(test)]

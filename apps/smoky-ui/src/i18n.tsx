@@ -744,6 +744,39 @@ const categories: Record<string, { ru: string; what: [string, string]; todo?: [s
     what: ["What changed in the system since last time: new services, autostart, tasks.", "Что изменилось в системе с прошлого раза: новые службы, автозапуск, задания."],
     todo: ["Look through what is new: did you install all of it yourself?", "Просмотрите новое: всё ли это вы устанавливали сами?"],
   },
+  Coverage: {
+    ru: "Покрытие проверки",
+    what: [
+      "What the check could read and what it could not: without administrator rights some sources are only partly visible.",
+      "Что проверка смогла прочитать, а что нет: без прав администратора часть источников видна лишь частично.",
+    ],
+    todo: [
+      "For full coverage, run the system check as administrator.",
+      "Для полной проверки запустите проверку системы с правами администратора.",
+    ],
+  },
+  "Browser Extensions": {
+    ru: "Расширения браузеров",
+    what: [
+      "Extensions installed outside the store with dangerous permissions, or forced by policy from a third-party address.",
+      "Расширения, поставленные мимо магазина с опасными правами или принудительно через политику со стороннего адреса.",
+    ],
+    todo: [
+      "If you didn't install the extension, remove it in the browser and check the policy key in the registry.",
+      "Если вы не ставили это расширение, удалите его в браузере и проверьте ключ политики в реестре.",
+    ],
+  },
+  "Browser Credentials": {
+    ru: "Пароли и cookies браузеров",
+    what: [
+      "A program other than the browser has the browser's saved passwords or cookies open: this is how infostealers work.",
+      "Не браузер, а другая программа открыла сохранённые пароли или cookies браузера: так работают похитители данных.",
+    ],
+    todo: [
+      "Check this program. If you don't know it, end it, scan its file, change your passwords from another device and sign out of all sessions.",
+      "Проверьте эту программу. Если она вам незнакома, завершите её, проверьте её файл, смените пароли с другого устройства и завершите все сеансы.",
+    ],
+  },
   "Threat Intel": {
     ru: "Индикаторы угроз",
     what: [
@@ -786,6 +819,7 @@ const steps: Record<string, string> = {
   "Checking defense configuration (Defender/Firewall/RDP/Admins)":
     "Проверяю настройки защиты (Defender, брандмауэр, RDP, администраторы)",
   "Checking browser extensions": "Проверяю расширения браузеров",
+  "Checking loaded drivers": "Проверяю загруженные драйверы",
   "Checking file integrity": "Проверяю целостность системных файлов",
   "Scanning process memory with YARA": "Проверяю память процессов сигнатурами",
 };
@@ -836,6 +870,14 @@ const mitre: Record<string, [string, string]> = {
   "T1176.001": ["Browser Extensions", "Расширения браузера"],
   "T1484.001": ["Group Policy Modification", "Изменение групповой политики"],
   T1486: ["Data Encrypted for Impact", "Шифрование данных (вымогатели)"],
+  "T1555.003": ["Credentials from Web Browsers", "Пароли из браузеров"],
+  T1539: ["Steal Web Session Cookie", "Кража cookies сеансов"],
+  T1068: ["Exploitation for Privilege Escalation", "Эксплуатация уязвимости для повышения привилегий"],
+  T1105: ["Ingress Tool Transfer", "Загрузка инструментов извне"],
+  T1140: ["Deobfuscate/Decode Files or Information", "Декодирование скрытых данных"],
+  T1490: ["Inhibit System Recovery", "Блокировка восстановления системы"],
+  "T1070.004": ["File Deletion", "Удаление файлов (следов)"],
+  "T1564.003": ["Hidden Window", "Скрытое окно"],
   T1574: ["Hijack Execution Flow", "Перехват потока выполнения"],
   T1622: ["Debugger Evasion", "Обход отладчика"],
 };
