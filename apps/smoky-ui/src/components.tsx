@@ -5,11 +5,15 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   Check,
+  CircleAlert,
+  CircleCheck,
   ChevronDown,
   ChevronRight,
   Copy,
   DatabaseZap,
   ExternalLink,
+  Info,
+  TriangleAlert,
   FolderOpen,
   Globe,
   Loader2,
@@ -98,9 +102,22 @@ export function LinkButton({
   );
 }
 
+const SEV_ICON = { ALERT: CircleAlert, WARN: TriangleAlert, INFO: Info, clean: CircleCheck } as const;
+
+/** Значок уровня в плашке: вместо цветной точки — форма, различимая и без цвета. */
+export function SevIcon({ sev }: { sev: keyof typeof SEV_ICON }) {
+  const Icon = SEV_ICON[sev];
+  return <Icon size={13} strokeWidth={2.4} className="pill-icon" aria-hidden />;
+}
+
 export function SevPill({ sev }: { sev: Severity }) {
   const { t } = useI18n();
-  return <span className={`pill ${sev}`}>{t(`sev.${sev}`)}</span>;
+  return (
+    <span className={`pill ${sev}`}>
+      <SevIcon sev={sev} />
+      {t(`sev.${sev}`)}
+    </span>
+  );
 }
 
 export function Counts({ c }: { c: { ALERT: number; WARN: number; INFO: number } }) {
@@ -109,15 +126,18 @@ export function Counts({ c }: { c: { ALERT: number; WARN: number; INFO: number }
     <div className="counts">
       {c.ALERT > 0 && (
         <span className="pill ALERT">
+          <SevIcon sev="ALERT" />
           {num(c.ALERT)} · {t("sev.ALERT")}
         </span>
       )}
       {c.WARN > 0 && (
         <span className="pill WARN">
+          <SevIcon sev="WARN" />
           {num(c.WARN)} · {t("sev.WARN")}
         </span>
       )}
       <span className="pill INFO">
+        <SevIcon sev="INFO" />
         {num(c.INFO)} · {t("sev.INFO")}
       </span>
     </div>
@@ -497,7 +517,10 @@ export function DetectionItem({ d, quarantineId }: { d: Detection; quarantineId?
           )}
           {state === "done" ? (
             <>
-              <span className="pill clean">{t("scan.quarantined")}</span>
+              <span className="pill clean">
+                <SevIcon sev="clean" />
+                {t("scan.quarantined")}
+              </span>
               <button className="btn sm ghost" onClick={() => nav("quarantine")}>
                 {t("scan.openQuarantine")}
               </button>

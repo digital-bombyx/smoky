@@ -426,17 +426,9 @@ button.link:hover {
   font-weight: 600;
   border: 1px solid transparent;
 }
-.pill.ALERT::before,
-.pill.WARN::before,
-.pill.INFO::before,
-.pill.clean::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
+.pill .pill-icon {
   flex-shrink: 0;
-  background: currentColor;
-  box-shadow: 0 0 6px currentColor;
+  margin-left: -2px;
 }
 .pill.ALERT {
   color: var(--alert);
