@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>smoky — open-source on-demand antivirus for Windows</title>
+<meta name="description" content="Free, open-source antivirus and incident triage for Windows. YARA-X and ClamAV file scanning, hunting for compromise in processes, memory, autoruns, drivers and event logs, mapped to MITRE ATT&CK. Runs only when you ask.">
+<meta name="theme-color" content="#0a0508">
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="smoky — the antivirus that only runs when you ask">
+<meta property="og:description" content="Open-source on-demand antivirus and incident triage for Windows. YARA-X, ClamAV, MITRE ATT&CK. No background service, no telemetry.">
+<meta property="og:image" content="assets/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+:root {
+  --bg: #0a0508;
+  --panel: #140a10;
+  --ink: #fde4ea;
+  --dim: #a8909c;
+  --red: #ff2d55;
+  --crimson: #e0103a;
+  --mag: #b0179c;
+  --violet: #7b2fd6;
+  --hover: #1e0f18;
+  --line: #4a2838;
+  --edge: #2a1520;
+  --glow: #ff7a9a;
+  --clean: #3ddc84;
+  --acid: var(--glow);
+  --warn: #ffb020;
+  --grad: linear-gradient(135deg, #e0103a 0%, #b0179c 55%, #7b2fd6 100%);
+  --b: 3px solid var(--line);
+  --display: "Arial Black", "Segoe UI Black", "Helvetica Neue", Impact, sans-serif;
+  --mono: "Cascadia Mono", "Cascadia Code", Consolas, "SFMono-Regular", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.55 var(--mono);
+  /* raw ruler grid: the page shows its own scaffolding */
+  background-image:
+    linear-gradient(rgba(253, 228, 234, .022) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(253, 228, 234, .022) 1px, transparent 1px);
+  background-size: 48px 48px;
+  overflow-x: hidden;
+}
+a { color: inherit; }
+img { max-width: 100%; height: auto; display: block; }
+:focus-visible { outline: 3px solid var(--acid); outline-offset: 3px; }
+.wrap { width: min(1180px, 100% - 40px); margin-inline: auto; }
+h1, h2, h3 { font-family: var(--display); text-transform: uppercase; letter-spacing: -.02em; line-height: .92; margin: 0; }
+h2 { font-size: clamp(40px, 7vw, 92px); }
+.kicker { font-size: 13px; text-transform: uppercase; letter-spacing: .14em; color: var(--dim); margin: 0 0 14px; }
+.kicker b { color: var(--acid); font-weight: 400; }
+.mark { background: var(--crimson); color: var(--ink); padding: 0 .18em; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.strike { text-decoration: line-through; text-decoration-thickness: 4px; text-decoration-color: var(--red); }
+.skip { position: absolute; left: -9999px; }
+.skip:focus { left: 12px; top: 12px; z-index: 10; background: var(--acid); color: #000; padding: 8px 12px; }
+
+/* ── buttons ─────────────────────────────────────────── */
+.btn {
+  display: inline-flex; align-items: center; gap: 10px;
+  font: 700 18px/1 var(--display); text-transform: uppercase; text-decoration: none;
+  padding: 18px 24px; border: var(--b); background: var(--crimson); color: var(--ink);
+  box-shadow: 6px 6px 0 var(--line); transition: transform .08s, box-shadow .08s;
+}
+.btn:hover { transform: translate(-2px, -2px); box-shadow: 8px 8px 0 var(--line); background: var(--red); }
+.btn:active { transform: translate(6px, 6px); box-shadow: 0 0 0 var(--line); }
+.btn.alt { background: var(--bg); }
+.btn.alt:hover, .btn.acid:hover { background: var(--hover); }
+.btn.acid { background: var(--panel); }
+
+/* ── top bar ─────────────────────────────────────────── */
+.bar { border-bottom: var(--b); background: var(--bg); position: sticky; top: 0; z-index: 5; }
+.bar .wrap { display: flex; align-items: center; gap: 22px; min-height: 64px; }
+.logo { display: flex; align-items: center; gap: 10px; font: 22px var(--display); text-decoration: none; text-transform: lowercase; }
+.logo img { width: 36px; height: 36px; border: 2px solid var(--line); }
+.bar nav { display: flex; gap: 18px; margin-left: auto; font-size: 14px; flex-wrap: wrap; }
+.bar nav a { text-decoration: none; }
+.bar nav a:hover { color: var(--acid); text-decoration: underline; text-decoration-thickness: 2px; }
+.ver { font-size: 12px; border: 2px solid var(--acid); color: var(--acid); padding: 2px 8px; transform: rotate(-3deg); }
+
+/* ── hero ────────────────────────────────────────────── */
+.hero { position: relative; padding: 70px 0 90px; border-bottom: var(--b); overflow: hidden; }
+.hero .wrap { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 40px; align-items: center; }
+.hero h1 {
+  font-size: clamp(72px, 13.5vw, 196px); line-height: .8; letter-spacing: -.06em;
+  color: var(--ink);
+  text-shadow: 5px 5px 0 var(--crimson), 10px 10px 0 var(--edge);
+  margin-left: -6px;
+}
+.hero .lead { font: 700 clamp(22px, 2.6vw, 34px)/1.12 var(--display); text-transform: uppercase; margin: 34px 0 18px; max-width: 16ch; }
+.hero p.sub { max-width: 58ch; color: var(--dim); margin: 0 0 30px; }
+.hero p.sub strong { color: var(--ink); font-weight: 400; }
+.cta { display: flex; gap: 18px; flex-wrap: wrap; }
+.art { position: relative; justify-self: center; }
+.art img {
+  width: min(420px, 80vw); height: auto; aspect-ratio: 1; object-fit: cover;
+  border: var(--b); box-shadow: 14px 14px 0 var(--edge), 0 0 80px rgba(224, 16, 58, .22);
+  transform: rotate(2.5deg);
+}
+.sticker {
+  position: absolute; font: 700 14px/1.1 var(--display); text-transform: uppercase;
+  padding: 10px 12px; border: 2px solid var(--line); background: var(--bg); color: var(--ink); z-index: 2;
+}
+.s1 { border-color: var(--crimson); top: -18px; left: -34px; transform: rotate(-9deg); }
+.s2 { color: var(--dim); bottom: -16px; left: -40px; transform: rotate(5deg); }
+.s3 { border-color: var(--violet); top: 18%; right: -40px; transform: rotate(12deg); }
+.stamp {
+  position: absolute; right: 3%; bottom: 18px; width: 230px; padding: 10px 14px;
+  border: 4px double var(--red); color: var(--red); font: 700 13px/1.25 var(--display);
+  text-transform: uppercase; transform: rotate(-7deg); opacity: .7; text-align: center;
+}
+
+/* ── ticker ──────────────────────────────────────────── */
+.ticker { border-bottom: var(--b); background: var(--panel); color: var(--dim); overflow: hidden; white-space: nowrap; }
+.ticker .row { display: inline-flex; gap: 0; animation: slide 38s linear infinite; }
+.ticker span { font: 700 22px/1 var(--display); text-transform: uppercase; padding: 16px 0; }
+.ticker span::after { content: "✶"; margin: 0 26px; color: var(--crimson); }
+@keyframes slide { to { transform: translateX(-50%); } }
+
+/* ── sections ────────────────────────────────────────── */
+section { padding: 96px 0; border-bottom: var(--b); }
+.head { display: flex; justify-content: space-between; align-items: end; gap: 30px; margin-bottom: 48px; flex-wrap: wrap; }
+.head p { max-width: 44ch; color: var(--dim); margin: 0; }
+
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 26px; }
+.card {
+  position: relative; background: var(--panel); border: var(--b); padding: 26px 24px 24px;
+  box-shadow: 8px 8px 0 var(--edge); transition: transform .1s, box-shadow .1s, border-color .1s;
+}
+.card:hover { transform: translate(-3px, -3px); box-shadow: 11px 11px 0 var(--edge); border-color: var(--crimson); }
+.card .n { position: absolute; top: -18px; right: 14px; background: var(--crimson); color: var(--ink); font: 700 15px/1 var(--display); padding: 7px 9px; }
+.card h3 { font-size: 26px; margin-bottom: 12px; }
+.card p { margin: 0; color: var(--dim); font-size: 14.5px; }
+.card code, li code, td code { color: var(--acid); font-family: var(--mono); }
+.tag { display: inline-block; margin-top: 14px; font-size: 12px; border: 2px solid var(--line); padding: 1px 7px; color: var(--dim); }
+.wide { grid-column: span 2; }
+
+/* engines: two slabs side by side */
+.engines { display: grid; grid-template-columns: 1fr 1fr; border: var(--b); }
+.engines > div { padding: 36px 32px; }
+.engines > div + div { border-left: var(--b); background: var(--panel); }
+.engines h3 { font-size: clamp(34px, 4.6vw, 60px); margin-bottom: 18px; width: fit-content; background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.engines ul { margin: 0; padding-left: 20px; }
+.engines li { margin: 6px 0; }
+.plus { font: 700 18px var(--display); text-transform: uppercase; margin-top: 0; padding: 16px 18px; border: var(--b); border-top: 0; background: var(--panel); }
+
+/* screenshots: crooked stack */
+.shots { display: grid; grid-template-columns: repeat(6, 1fr); gap: 34px 26px; }
+.shot { margin: 0; border: var(--b); background: var(--panel); box-shadow: 10px 10px 0 var(--edge); }
+.shot figcaption { border-top: var(--b); padding: 8px 12px; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; display: flex; justify-content: space-between; }
+.shot figcaption i { font-style: normal; color: var(--acid); }
+.shot.big { grid-column: 1 / 5; transform: rotate(-1.2deg); }
+.shot.side { grid-column: 5 / 7; align-self: center; transform: rotate(2deg); }
+.shot.t { grid-column: span 2; }
+.shot.t:nth-of-type(odd) { transform: rotate(1deg); }
+.shot.t:nth-of-type(even) { transform: rotate(-1.5deg); }
+.note { color: var(--dim); font-size: 13px; margin-top: 30px; }
+
+/* AI */
+.ai { display: grid; grid-template-columns: 1fr 1.1fr; gap: 50px; align-items: center; }
+.term { border: var(--b); background: #050304; box-shadow: 12px 12px 0 var(--edge); font-size: 14.5px; }
+.term .top { border-bottom: var(--b); padding: 8px 12px; display: flex; gap: 8px; align-items: center; background: var(--panel); color: var(--ink); font-weight: 700; }
+.term .top i { width: 12px; height: 12px; border: 2px solid var(--line); display: inline-block; }
+.term .body { padding: 20px 20px 22px; }
+.term .you { color: var(--acid); }
+.term .you::before { content: "you › "; color: var(--dim); }
+.term .bot { margin: 10px 0 18px; padding-left: 14px; border-left: 3px solid var(--mag); }
+.term .alert { color: var(--red); font-weight: 700; }
+.term .warn { color: var(--warn); font-weight: 700; }
+.checks { list-style: none; padding: 0; margin: 26px 0 0; }
+.checks li { padding: 10px 0; border-bottom: 2px dashed var(--edge); }
+.checks li::before { content: "■ "; color: var(--red); }
+
+/* NOT list */
+.nots { display: grid; grid-template-columns: repeat(4, 1fr); border: var(--b); }
+.nots div { padding: 30px 22px; font: 700 clamp(20px, 2.4vw, 30px)/1.05 var(--display); text-transform: uppercase; }
+.nots div + div { border-left: var(--b); }
+.nots div span { display: block; font: 400 14px/1.45 var(--mono); text-transform: none; color: var(--dim); margin-top: 14px; }
+.nots div:nth-child(2) { background: var(--panel); }
+.idle { margin-top: 26px; font: 700 clamp(28px, 4vw, 52px) var(--display); text-transform: uppercase; }
+
+/* comparison */
+.vs { width: 100%; border-collapse: collapse; border: var(--b); font-size: 14.5px; }
+.vs th, .vs td { border: 2px solid var(--edge); padding: 13px 16px; text-align: left; vertical-align: top; }
+.vs thead th { font: 700 18px var(--display); text-transform: uppercase; background: var(--panel); color: var(--ink); border-color: var(--line); }
+.vs thead th:nth-child(2) { background: var(--crimson); color: var(--ink); }
+.vs tbody th { font-weight: 400; color: var(--dim); width: 24%; }
+.vs td.y { color: var(--ink); }
+.vs td.y::before { content: "✔ "; color: var(--clean); }
+.vs td.n::before { content: "✘ "; color: var(--red); }
+.vs td.n { color: var(--dim); }
+.tablewrap { overflow-x: auto; box-shadow: 12px 12px 0 var(--edge); }
+
+/* download */
+.get { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; }
+.dl { border: var(--b); padding: 34px 30px; background: var(--panel); box-shadow: 10px 10px 0 var(--edge); display: flex; flex-direction: column; gap: 14px; }
+.dl h3 { font-size: 40px; }
+.dl p { margin: 0; color: var(--dim); }
+.dl .btn { align-self: start; margin-top: 8px; }
+.cli { margin-top: 44px; border: var(--b); background: #050304; position: relative; }
+.cli pre { margin: 0; padding: 22px 20px; overflow-x: auto; font: 14.5px/1.7 var(--mono); }
+.cli pre .c { color: var(--dim); }
+.cli pre .p { color: var(--red); }
+.copy { position: absolute; top: -3px; right: -3px; font: 700 13px var(--display); text-transform: uppercase; padding: 8px 12px; border: var(--b); background: var(--panel); color: var(--ink); cursor: pointer; }
+.copy:hover { background: var(--hover); }
+
+/* footer */
+footer { padding: 60px 0 80px; }
+footer .wrap { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 30px; font-size: 14px; }
+footer h3 { font-size: 18px; margin-bottom: 12px; }
+footer ul { list-style: none; margin: 0; padding: 0; }
+footer li { margin: 6px 0; }
+footer p { color: var(--dim); margin: 0 0 10px; }
+.giant { font: 700 clamp(90px, 22vw, 330px)/.75 var(--display); letter-spacing: -.07em; text-transform: lowercase; color: transparent; -webkit-text-stroke: 2px var(--line); margin: 70px 0 0; white-space: nowrap; user-select: none; }
+
+/* ── responsive ──────────────────────────────────────── */
+@media (max-width: 960px) {
+  .hero .wrap, .ai, .get { grid-template-columns: 1fr; }
+  .grid { grid-template-columns: 1fr 1fr; }
+  .wide { grid-column: span 2; }
+  .engines { grid-template-columns: 1fr; }
+  .engines > div + div { border-left: 0; border-top: var(--b); }
+  .nots { grid-template-columns: 1fr 1fr; }
+  .nots div:nth-child(3) { border-left: 0; }
+  .nots div:nth-child(n+3) { border-top: var(--b); }
+  .shots { grid-template-columns: 1fr 1fr; }
+  .shot.big { grid-column: 1 / -1; }
+  .shot.side, .shot.t { grid-column: span 1; }
+  footer .wrap { grid-template-columns: 1fr 1fr; }
+  .stamp { position: static; margin: 50px auto 0; }
+  .art { margin-top: 20px; }
+}
+@media (max-width: 620px) {
+  .bar nav { display: none; }
+  section { padding: 70px 0; }
+  .grid { grid-template-columns: 1fr; }
+  .wide { grid-column: auto; }
+  .nots { grid-template-columns: 1fr; }
+  .nots div + div { border-left: 0; border-top: var(--b); }
+  .shots { grid-template-columns: 1fr; }
+  .shot.big, .shot.side, .shot.t { grid-column: auto; }
+  footer .wrap { grid-template-columns: 1fr; }
+  .s2 { left: -12px; }
+  .s1 { left: -8px; }
+  .s3 { right: -8px; }
+  .art img { box-shadow: 8px 8px 0 var(--edge), 0 0 50px rgba(224, 16, 58, .22); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .ticker .row { animation: none; }
+  .btn, .card { transition: none; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="bar">
+  <div class="wrap">
+    <a class="logo" href="#top"><img src="assets/icon.webp" alt="" width="36" height="36">smoky</a>
+    <span class="ver">v0.1.0</span>
+    <nav aria-label="Sections">
+      <a href="#checks">What it checks</a>
+      <a href="#screens">Screens</a>
+      <a href="#ai">Ask Claude</a>
+      <a href="#vs">vs Defender</a>
+      <a href="#get">Download</a>
+      <a href="https://github.com/digital-bombyx/smoky">GitHub ↗</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<div class="hero" id="top">
+  <div class="wrap">
+    <div>
+      <p class="kicker"><b>//</b> open-source · windows 10/11 · gpl-3.0</p>
+      <h1>smoky</h1>
+      <p class="lead">The antivirus that only runs <span class="mark">when you ask.</span></p>
+      <p class="sub">
+        <strong>Free, open-source antivirus and incident triage for Windows.</strong>
+        It scans files with YARA-X and ClamAV and hunts for signs of compromise in processes, memory, autoruns,
+        drivers, browsers and event logs. Every finding is mapped to MITRE ATT&amp;CK and explains why it was flagged.
+        Signed software stays quiet.
+      </p>
+      <div class="cta">
+        <a class="btn" href="https://github.com/digital-bombyx/smoky/releases/latest">↓ Download</a>
+        <a class="btn alt" href="https://github.com/digital-bombyx/smoky">★ Source on GitHub</a>
+      </div>
+    </div>
+    <div class="art">
+      <span class="sticker s1">no background service</span>
+      <img src="assets/icon.webp" alt="The smoky logo: glowing red eyes in a cloud of crimson and violet smoke" width="420" height="420">
+      <span class="sticker s2">zero telemetry</span>
+      <span class="sticker s3">written in rust</span>
+    </div>
+  </div>
+  <div class="stamp">Not a Defender replacement.<br>A second opinion.</div>
+</div>
+
+<div class="ticker" aria-hidden="true">
+  <div class="row">
+    <span>YARA-X</span><span>ClamAV</span><span>MITRE ATT&amp;CK</span><span>LOLDrivers</span><span>ThreatFox</span><span>Feodo Tracker</span><span>MalwareBazaar</span><span>VirusTotal</span><span>MCP</span><span>Portable</span>
+    <span>YARA-X</span><span>ClamAV</span><span>MITRE ATT&amp;CK</span><span>LOLDrivers</span><span>ThreatFox</span><span>Feodo Tracker</span><span>MalwareBazaar</span><span>VirusTotal</span><span>MCP</span><span>Portable</span>
+  </div>
+</div>
+
+<section id="checks">
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <p class="kicker"><b>01</b> / system triage</p>
+        <h2>One click.<br>Whole system.</h2>
+      </div>
+      <p>Defender says you're clean. smoky checks the places malware actually hides, then tells you what it found and what to do about it.</p>
+    </div>
+    <div class="grid">
+      <article class="card"><span class="n">01</span>
+        <h3>Processes</h3>
+        <p>Where each one runs from, who started it, what's in its command line (<code>-enc</code>, base64, IEX), who signed it and who it talks to.</p>
+      </article>
+      <article class="card"><span class="n">02</span>
+        <h3>Persistence</h3>
+        <p>Run keys of every user, services, scheduled tasks, WMI, BITS, IFEO hijacks, Winlogon, autoruns pointing to missing files.</p>
+      </article>
+      <article class="card"><span class="n">03</span>
+        <h3>Defender itself</h3>
+        <p>Exclusions, tamper protection, real-time state, signature age. Was your antivirus quietly switched off?</p>
+      </article>
+      <article class="card"><span class="n">04</span>
+        <h3>Drivers</h3>
+        <p>Loaded kernel drivers checked against LOLDrivers: bring-your-own-vulnerable-driver attacks don't hide here.</p>
+      </article>
+      <article class="card"><span class="n">05</span>
+        <h3>Infostealers</h3>
+        <p>Another process holding your browser passwords or cookies open? smoky asks Windows Restart Manager who it is.</p>
+      </article>
+      <article class="card"><span class="n">06</span>
+        <h3>Browsers</h3>
+        <p>Extensions in every profile of Chrome, Edge, Brave, Vivaldi, Yandex and Firefox, plus force-install policies.</p>
+      </article>
+      <article class="card"><span class="n">07</span>
+        <h3>USB &amp; shortcuts</h3>
+        <p><code>autorun.inf</code>, shortcut worms, hidden folders, <code>.lnk</code> files that launch interpreters in a minimised window.</p>
+      </article>
+      <article class="card wide"><span class="n">08</span>
+        <h3>What changed since last time</h3>
+        <p>Every run is compared with the previous one: new autoruns, services, tasks, open ports, admins, Defender exclusions. System binaries, drivers and <code>hosts</code> are watched for silent changes.</p>
+        <span class="tag">baseline diff + file integrity</span>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section id="engines">
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <p class="kicker"><b>02</b> / file scan</p>
+        <h2>Two engines.<br><span class="strike">One</span> opinion.</h2>
+      </div>
+      <p>Drop files on the window or right-click "Scan with smoky" in Explorer. Two independent engines look at the same bytes.</p>
+    </div>
+    <div class="engines">
+      <div>
+        <h3>YARA-X</h3>
+        <ul>
+          <li>YARA Forge rule packages: core, extended, full</li>
+          <li>your own <code>.yar</code> rules</li>
+          <li>YARA over the executable memory of running processes</li>
+          <li>updates verified by SHA-256, no rollback</li>
+        </ul>
+      </div>
+      <div>
+        <h3>ClamAV</h3>
+        <ul>
+          <li>bundled: <code>clamd</code> + <code>freshclam</code></li>
+          <li>signature database a single click away (~110 MB)</li>
+          <li>or a built-in Rust signature engine in "Fast mode"</li>
+          <li>runs as a separate process, never linked</li>
+        </ul>
+      </div>
+    </div>
+    <div class="plus">+ heuristics: packed PE, scripts, double extensions, RLO tricks, LOLBins with URLs, archives scanned in memory.</div>
+  </div>
+</section>
+
+<section id="screens">
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <p class="kicker"><b>03</b> / the app</p>
+        <h2>Looks calm.<br>Isn't.</h2>
+      </div>
+      <p>A native Windows app on Tauri 2. The window runs without admin rights; triage asks for them through UAC only when needed.</p>
+    </div>
+    <div class="shots">
+      <figure class="shot big"><img src="assets/overview.webp" alt="Overview page: system status, last checks and signature database" loading="lazy" width="1400" height="902"><figcaption>overview <i>[01]</i></figcaption></figure>
+      <figure class="shot side"><img src="assets/triage.webp" alt="System check results with alerts and warnings" loading="lazy" width="1400" height="902"><figcaption>system check <i>[02]</i></figcaption></figure>
+      <figure class="shot t"><img src="assets/scan.webp" alt="File scan with detections" loading="lazy" width="1400" height="902"><figcaption>file scan <i>[03]</i></figcaption></figure>
+      <figure class="shot t"><img src="assets/quarantine.webp" alt="Quarantine with restore and delete" loading="lazy" width="1400" height="902"><figcaption>quarantine <i>[04]</i></figcaption></figure>
+      <figure class="shot t"><img src="assets/settings.webp" alt="Settings: hash reputation, ClamAV, proxy, AI assistant" loading="lazy" width="1400" height="902"><figcaption>settings <i>[05]</i></figcaption></figure>
+    </div>
+    <p class="note">Test data: names, paths and detections on the screenshots are made up.</p>
+  </div>
+</section>
+
+<section id="ai">
+  <div class="wrap ai">
+    <div>
+      <p class="kicker"><b>04</b> / mcp server</p>
+      <h2>Ask Claude<br>what it found.</h2>
+      <ul class="checks">
+        <li>Local MCP server for Claude Desktop and Claude Code. One checkbox connects both.</li>
+        <li>Read-only by design: it can't delete, restore, quarantine or change rules.</li>
+        <li>Works on a regular Claude subscription, no API key.</li>
+        <li>Nothing is exposed to the internet: the server lives on your machine.</li>
+      </ul>
+    </div>
+    <div class="term" role="img" aria-label="Example chat: Claude summarises the latest smoky check">
+      <div class="top"><i></i><i></i><i></i>&nbsp;claude · smoky <span style="margin-left:auto;font-weight:400">example</span></div>
+      <div class="body">
+        <div class="you">anything alarming in my last check?</div>
+        <div class="bot"><span class="alert">1 alert:</span> an unsigned <code>svchost.exe</code> running from <code>AppData\Roaming</code>, with an outbound connection on port 4444. That's process masquerading (T1036.005). Scan the file and check its hash online.</div>
+        <div class="you">and since last week?</div>
+        <div class="bot"><span class="warn">2 new autoruns:</span> a Run key added on Tuesday and a scheduled task that starts PowerShell hidden. Both point to the same folder.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="not">
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <p class="kicker"><b>05</b> / by design</p>
+        <h2>What it<br>won't do.</h2>
+      </div>
+      <p>Most security software wants to live in your tray forever. smoky does its job and leaves.</p>
+    </div>
+    <div class="nots">
+      <div>No background service<span>Nothing starts with Windows. Nothing runs between checks.</span></div>
+      <div>No telemetry<span>No accounts, no cloud. Hash lookups are opt-in, with your own keys, and send the hash only.</span></div>
+      <div>No auto-delete<span>Found files go to quarantine. Persistence is shown, you decide.</span></div>
+      <div>No install needed<span>The portable build runs from a USB stick and keeps its data next to the exe.</span></div>
+    </div>
+    <p class="idle">CPU when idle: <span class="mark">0%</span>. There is no idle.</p>
+  </div>
+</section>
+
+<section id="vs">
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <p class="kicker"><b>06</b> / fair comparison</p>
+        <h2>smoky ×<br>Defender</h2>
+      </div>
+      <p>Keep Defender on. Use smoky when you want to look closer.</p>
+    </div>
+    <div class="tablewrap">
+      <table class="vs">
+        <thead><tr><th scope="col"></th><th scope="col">smoky</th><th scope="col">Microsoft Defender</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Real-time protection</th><td class="n">on demand only, by design</td><td class="y">always on</td></tr>
+          <tr><th scope="row">Signatures</th><td class="y">open YARA rules + your own, ClamAV</td><td>closed Microsoft signatures, cloud, ML</td></tr>
+          <tr><th scope="row">Second engine</th><td class="y">YARA + ClamAV side by side</td><td class="n">one engine</td></tr>
+          <tr><th scope="row">Incident triage</th><td class="y">processes, persistence, logs, network in one report</td><td class="n">alerts on single threats</td></tr>
+          <tr><th scope="row">Explains why</th><td class="y">reason + MITRE ATT&amp;CK for every finding</td><td>threat name and category</td></tr>
+          <tr><th scope="row">What changed since last time</th><td class="y">new autoruns, services, ports, admins</td><td class="n">—</td></tr>
+          <tr><th scope="row">Checks Defender itself</th><td class="y">exclusions, tamper protection, signature age</td><td class="n">—</td></tr>
+          <tr><th scope="row">Ask an AI</th><td class="y">local read-only MCP server</td><td class="n">enterprise Security Copilot only</td></tr>
+          <tr><th scope="row">Portable</th><td class="y">runs from a USB stick</td><td>built into Windows</td></tr>
+          <tr><th scope="row">Open source</th><td class="y">GPL-3.0, rules are data</td><td class="n">closed</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="get">
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <p class="kicker"><b>07</b> / get it</p>
+        <h2>Download.<br>Run. Read.</h2>
+      </div>
+      <p>Windows 10 and 11, x64. Both builds include ClamAV; its database downloads on request.</p>
+    </div>
+    <div class="get">
+      <div class="dl">
+        <h3>Installer</h3>
+        <p>For all users in Program Files, with the "Scan with smoky" Explorer menu. Only an administrator can change it, which keeps elevated triage safe.</p>
+        <a class="btn" href="https://github.com/digital-bombyx/smoky/releases/latest">↓ setup-x64.exe</a>
+      </div>
+      <div class="dl">
+        <h3>Portable</h3>
+        <p>Unzip and run. Reports, rules and quarantine stay in the same folder, so it works from a USB stick on any machine.</p>
+        <a class="btn acid" href="https://github.com/digital-bombyx/smoky/releases/latest">↓ portable-x64.zip</a>
+      </div>
+    </div>
+    <div class="cli">
+      <button class="copy" type="button" data-copy="cli-code">copy</button>
+<pre id="cli-code"><span class="c"># prefer the terminal? same engine, same reports</span>
+<span class="p">&gt;</span> smoky-cli triage                        <span class="c"># check the system (as administrator)</span>
+<span class="p">&gt;</span> smoky-cli update-rules                  <span class="c"># YARA Forge rules</span>
+<span class="p">&gt;</span> smoky-cli update-clamav                 <span class="c"># ClamAV database</span>
+<span class="p">&gt;</span> smoky-cli scan D:\Downloads --quarantine</pre>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <h3>smoky</h3>
+      <p>Open-source on-demand antivirus and incident triage for Windows.</p>
+      <p>GPL-3.0 with attribution terms. Based on smoky by digital-bombyx.</p>
+    </div>
+    <div>
+      <h3>Project</h3>
+      <ul>
+        <li><a href="https://github.com/digital-bombyx/smoky">Source code</a></li>
+        <li><a href="https://github.com/digital-bombyx/smoky/releases">Releases</a></li>
+        <li><a href="https://github.com/digital-bombyx/smoky/blob/main/CHANGELOG.md">Changelog</a></li>
+        <li><a href="https://github.com/digital-bombyx/smoky/issues">Report a bug</a></li>
+      </ul>
+    </div>
+    <div>
+      <h3>More</h3>
+      <ul>
+        <li><a href="https://github.com/digital-bombyx/smoky/blob/main/SECURITY.md">Security policy</a></li>
+        <li><a href="https://github.com/digital-bombyx/smoky/blob/main/CONTRIBUTING.md">Contributing</a></li>
+        <li><a href="https://github.com/digital-bombyx/smoky/blob/main/README.ru.md">По-русски</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="wrap"><p class="giant" aria-hidden="true">smoky</p></div>
+</footer>
+
+<script>
+  for (const b of document.querySelectorAll("[data-copy]")) {
+    b.addEventListener("click", async () => {
+      const text = document.getElementById(b.dataset.copy).innerText
+        .split("\n").filter((l) => l.startsWith(">")).map((l) => l.slice(2).replace(/\s+#.*$/, "")).join("\n");
+      try { await navigator.clipboard.writeText(text); b.textContent = "copied"; }
+      catch { b.textContent = "select it"; }
+      setTimeout(() => (b.textContent = "copy"), 1600);
+    });
+  }
+</script>
+</body>
+</html>
