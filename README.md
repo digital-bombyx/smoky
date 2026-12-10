@@ -8,7 +8,10 @@
 
 It doesn't sit in the background: run it when you want to check the system or a particular file. It scans files with YARA signatures, hunts for signs of compromise in processes, memory, network, autoruns, scheduled tasks, services, drivers, browsers, USB drives and event logs, checks security settings, maps findings to MITRE ATT&CK and stays quiet on signed software. Always-on protection is left to the built-in Defender.
 
-[Русский](README.ru.md) · **English**
+<p align="center">
+  <a href="#smoky"><img src="docs/images/lang/en-active.svg" alt="English" height="32"></a>
+  <a href="README.ru.md"><img src="docs/images/lang/ru-inactive.svg" alt="Русский" height="32"></a>
+</p>
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-e0103a?style=flat&labelColor=0a0508)
 ![Rust](https://img.shields.io/badge/Rust-stable-e0103a?style=flat&labelColor=0a0508)

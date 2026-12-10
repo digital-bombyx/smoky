@@ -8,7 +8,10 @@
 
 Не висит в фоне: запускаете, когда нужно проверить систему или конкретный файл. Проверяет файлы сигнатурами YARA, ищет следы взлома в процессах, памяти, сети, автозапуске, задачах, службах, драйверах, браузерах, на флешках и в журналах, проверяет настройки защиты, сопоставляет находки с MITRE ATT&CK и умеет не шуметь на подписанном софте. Постоянную защиту оставляем встроенному Defender.
 
-**Русский** · [English](README.md)
+<p align="center">
+  <a href="README.md"><img src="docs/images/lang/en-inactive.svg" alt="English" height="32"></a>
+  <a href="#smoky"><img src="docs/images/lang/ru-active.svg" alt="Русский" height="32"></a>
+</p>
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-e0103a?style=flat&labelColor=0a0508)
 ![Rust](https://img.shields.io/badge/Rust-stable-e0103a?style=flat&labelColor=0a0508)
