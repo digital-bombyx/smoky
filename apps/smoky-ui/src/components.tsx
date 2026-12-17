@@ -24,6 +24,7 @@ import {
   Square,
   X,
 } from "lucide-react";
+import logo from "./assets/logo.png";
 import {
   api,
   counts,
@@ -61,7 +62,10 @@ export function TitleBar() {
   const win = getCurrentWindow();
   return (
     <div className="titlebar">
-      <div className="drag" data-tauri-drag-region />
+      <div className="drag" data-tauri-drag-region>
+        <img src={logo} alt="" data-tauri-drag-region />
+        <span data-tauri-drag-region>smoky</span>
+      </div>
       <div className="winbtns">
         <button onClick={() => win.minimize()} aria-label={t("win.minimize")} title={t("win.minimize")}>
           <Minus size={15} />

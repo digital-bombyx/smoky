@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
-import { Activity, ArrowRight, ChevronDown, ChevronRight, Database, FileSearch, Loader2, RefreshCw, ScrollText, ShieldAlert } from "lucide-react";
+import { Activity, ArrowRight, ChevronDown, ChevronRight, Database, FileSearch, Loader2, RefreshCw, ScrollText, ShieldAlert, ShieldCheck, ShieldX, TriangleAlert } from "lucide-react";
 import { api, errorText, on, type ReportEntry, type SigmaStatus } from "../api";
 import { Counts, ErrorLine } from "../components";
 import { filesWord, formatDate, formatDay, plural, useI18n } from "../i18n";
 import { useNav } from "../nav";
-import { StatusArt } from "../StatusArt";
 import { useStore } from "../store";
 
 /** База сигнатур: размер, дата загрузки, обновление. */
@@ -199,35 +198,33 @@ export function Overview() {
           <ChevronRight size={14} aria-hidden />
         </button>
       </div>
-      <section className={`status-panel ${state}`}>
-        <StatusArt state={state} />
-        <div className="status-copy">
-          <h2 aria-live="polite">{reports ? t(heading) : t("overview.loading")}</h2>
-          <p>
-            {reports ? t(description) : t("overview.statusUnknownText")}
-            {review && (
-              <button className="link review" onClick={() => nav({ page: "reports", reportId: review.id })}>
-                {t("overview.openReport")} <ArrowRight size={14} aria-hidden />
-              </button>
-            )}
-          </p>
-          {db?.stale && <p className="needs-update">{t("overview.statusDb")}</p>}
-          <div className="row">
-            <button
-              className="btn primary"
-              onClick={() => {
-                if (!triage.running) runTriage(false);
-                nav("triage");
-              }}
-            >
-              {triage.running ? <Loader2 size={16} className="spin" /> : <Activity size={17} aria-hidden />}
-              {triage.running ? t("triage.running") : t("overview.system")}
-            </button>
-            <button className="btn" onClick={() => nav("scan")}>
-              {scan.running ? <Loader2 size={16} className="spin" /> : <FileSearch size={16} aria-hidden />}
-              {scan.running ? t("triage.running") : t("overview.files")}
-            </button>
+      <section className="card status-panel">
+        <div className="big-result">
+          <div className={`icon status-icon ${state === "alert" ? "bad" : state}`} aria-hidden>
+            {state === "alert" ? <ShieldX size={28} /> : state === "warn" ? <TriangleAlert size={28} /> :
+              state === "clean" ? <ShieldCheck size={28} /> : <Activity size={26} />}
           </div>
+          <div className="status-copy">
+            <h2 aria-live="polite">{reports ? t(heading) : t("overview.loading")}</h2>
+            <p>{reports ? t(description) : t("overview.statusUnknownText")}</p>
+            {db?.stale && <p className="needs-update">{t("overview.statusDb")}</p>}
+          </div>
+        </div>
+        <div className="row status-actions">
+          <button
+            className="btn primary"
+            onClick={() => {
+              if (!triage.running) runTriage(false);
+              nav("triage");
+            }}
+          >
+            {triage.running ? <Loader2 size={16} className="spin" /> : <Activity size={17} aria-hidden />}
+            {triage.running ? t("triage.running") : t("overview.system")}
+          </button>
+          <button className="btn" onClick={() => nav("scan")}>
+            {scan.running ? <Loader2 size={16} className="spin" /> : <FileSearch size={16} aria-hidden />}
+            {scan.running ? t("triage.running") : t("overview.files")}
+          </button>
         </div>
       </section>
       <div className="section-head">

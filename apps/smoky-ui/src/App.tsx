@@ -89,8 +89,10 @@ export function App() {
           <nav className="sidebar" aria-label={t("nav.main")}>
             <div className="brand">
               <img src={logo} alt="" />
-              <span className="name">smoky</span>
-              {info && <span className="ver">v{info.version}</span>}
+              <div>
+                <div className="name">smoky</div>
+                <div className="ver">v{info?.version}</div>
+              </div>
             </div>
             {nav.map(({ id, icon: Icon, busy, badge }) => (
               <button
