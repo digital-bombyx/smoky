@@ -64,8 +64,11 @@ export function App() {
   // Новая страница — прокрутка наверх (или к разделу)
   useEffect(() => {
     const main = document.querySelector(".main");
-    if (target.section) document.getElementById(target.section)?.scrollIntoView({ block: "start" });
-    else main?.scrollTo({ top: 0 });
+    if (target.section) {
+      const section = document.getElementById(target.section);
+      if (section instanceof HTMLDetailsElement) section.open = true;
+      section?.scrollIntoView({ block: "start" });
+    } else main?.scrollTo({ top: 0 });
   }, [target]);
 
   const nav: { id: Page; icon: typeof Activity; busy?: boolean; badge?: number }[] = [
@@ -94,6 +97,7 @@ export function App() {
             {nav.map(({ id, icon: Icon, busy, badge }) => (
               <button
                 key={id}
+                data-page={id}
                 className={`nav ${page === id ? "active" : ""}`}
                 aria-current={page === id ? "page" : undefined}
                 onClick={() => go(id)}
@@ -110,7 +114,6 @@ export function App() {
                 {t("update.available", { version: appUpdate.latest.version })}
               </button>
             )}
-            <div className="spacer" />
             {info && (
               <div className="who">
                 {info.is_admin ? (
@@ -119,7 +122,7 @@ export function App() {
                   </>
                 ) : (
                   <>
-                    <UserRound size={14} aria-hidden /> {info.user}
+                    <UserRound size={14} aria-hidden /> <span>{info.user}</span>
                   </>
                 )}
               </div>
