@@ -235,8 +235,8 @@
 <p align="center"><img src="docs/images/architecture.zh-CN.svg" alt="smoky 架构：各入口调用 smoky-app，由它驱动 smoky-collectors、smoky-analysis 和 smoky-scanner" width="960"></p>
 
 - **smoky-core：** 共享类型：发现、严重级别、报告；解析 `.lnk` 快捷方式和 Mark of the Web，遮盖命令行中的敏感信息。
-- **smoky-collectors：** 通过 Windows API、WMI 和注册表读取系统信息，还包括内核驱动、所有配置文件中的浏览器扩展、可移动驱动器，以及 Sigma 规则需要的事件日志事件。只收集事实，不做判断。
-- **smoky-analysis：** 把事实变成发现：启发式、`rules/default.toml` 中的 MITRE 规则、与离线 IOC 列表（ThreatFox、Feodo Tracker、LOLDrivers）比对、与上次运行比较、文件完整性、覆盖范围报告、命中的 Sigma 规则生成的发现。
+- **smoky-collectors：** 通过 Windows API、WMI 和注册表读取系统信息，还包括内核驱动、加载到进程中的 DLL、所有配置文件中的浏览器扩展、可移动驱动器、“运行”对话框和资源管理器地址栏的历史，以及 Sigma 规则需要的事件日志事件。只收集事实，不做判断。
+- **smoky-analysis：** 把事实变成发现：启发式、`rules/default.toml` 中的 MITRE 规则、与离线 IOC 列表（ThreatFox、Feodo Tracker、LOLDrivers、MalwareBazaar 哈希）比对、与上次运行比较、文件完整性、覆盖范围报告、命中的 Sigma 规则生成的发现。
 - **smoky-sigma：** 用于事件日志的 Sigma 规则：把 SigmaHQ 的 YAML 转换为 tau-engine 规则（改编自 Chainsaw），把日志源映射到 Windows 日志、事件 ID 和字段名，并匹配事件。它不接触系统，所以在任何操作系统上都能测试。
 - **smoky-scanner：** YARA-X、编码存储的签名库及其更新、PE、脚本、快捷方式和压缩包启发式、干净文件缓存、隔离区、内存扫描、哈希信誉、IOC 源和 Sigma 规则更新、ClamAV（快速模式下用内置签名引擎，否则用 `clamd`，用 `freshclam` 更新其签名库）。如果设置了代理，所有下载都经过它。
 - **smoky-app：** 为所有入口把各部分连接起来：排查和扫描流程、进度、数据文件夹、设置、MCP 服务器。
