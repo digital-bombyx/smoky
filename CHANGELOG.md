@@ -4,6 +4,12 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+### Fixed
+
+- Process memory and loaded DLLs of services and other sessions were not readable even with administrator rights: smoky now turns on the debug privilege (SeDebugPrivilege) the elevated check already has. Protected processes (Defender, LSASS) stay out of reach.
+- Failed logons that all come from Edge or Chrome in Program Files, signing in locally as their own user, get a note about the known Chromium bug that calls `LogonUser` with a wrong password at browser start. The finding stays an ALERT: brute-forcing a local password from inside the machine looks the same.
+- The test for right-to-left override names no longer writes such a file to disk, where Defender deleted it as a trojan mid-test.
+
 ## [0.5.0] — 2026-12-19
 
 ### Added
