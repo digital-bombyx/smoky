@@ -362,6 +362,7 @@ These don't depend on code: they wait for someone else's decision.
 
 - **Code signing.** SignPath Foundation declined for now: it signs projects that already have wide public recognition, and invited us to apply again later. Stars, forks, mentions and articles about smoky help with exactly that. See [CODE_SIGNING.md](CODE_SIGNING.md).
 - **winget** (`winget install smoky`): the manifest is submitted and waits for review by the winget-pkgs maintainers.
+- **[awesome-forensics](https://github.com/cugu/awesome-forensics)**: the list only accepts repositories at least 60 days old, so smoky can be submitted in February 2027.
 
 ## 🙏 Acknowledgements
 

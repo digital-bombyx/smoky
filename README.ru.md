@@ -362,6 +362,7 @@ pwsh -File .\scripts\build-portable.ps1
 
 - **Подпись кода.** SignPath Foundation пока отказал: он подписывает проекты, у которых уже есть широкая известность, и предложил подать заявку позже. Звёзды, форки, упоминания и статьи о smoky помогают именно с этим. См. [CODE_SIGNING.md](CODE_SIGNING.md).
 - **winget** (`winget install smoky`): манифест отправлен и ждёт проверки мейнтейнерами winget-pkgs.
+- **[awesome-forensics](https://github.com/cugu/awesome-forensics)**: список принимает репозитории не моложе 60 дней, так что smoky можно будет подать в феврале 2027 года.
 
 ## 🙏 Благодарности
 

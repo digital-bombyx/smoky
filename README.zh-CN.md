@@ -365,6 +365,7 @@ pwsh -File .\scripts\build-portable.ps1
 
 - **代码签名。** SignPath Foundation 暂时拒绝了申请：它只为已经广为人知的项目签名，并邀请我们以后再申请。Star、Fork、提及和介绍 smoky 的文章正好能帮上忙。见 [CODE_SIGNING.md](CODE_SIGNING.md)。
 - **winget**（`winget install smoky`）：清单已提交，正在等待 winget-pkgs 维护者审核。
+- **[awesome-forensics](https://github.com/cugu/awesome-forensics)**：该列表只接受创建满 60 天的仓库，因此 smoky 将于 2027 年 2 月提交。
 
 ## 🙏 致谢
 
