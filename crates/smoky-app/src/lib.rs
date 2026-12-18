@@ -134,6 +134,10 @@ pub fn triage(
 ) -> Result<TriageResult> {
     let rules_path = opts.rules.clone().unwrap_or_else(paths::rules_file);
     let rules = Rules::load_or_builtin(&rules_path)?;
+    // С правами администратора: память и DLL служб и других сеансов
+    if paths::elevated() {
+        smoky_collectors::system::enable_debug_privilege();
+    }
     let system = smoky_collectors::system::system_info();
     let started = Local::now();
 

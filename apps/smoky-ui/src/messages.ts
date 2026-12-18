@@ -72,6 +72,10 @@ add("RDP is ENABLED ({})", (g) => `RDP ВКЛЮЧЁН (${v(g[1])})`);
 add("Built-in Administrator account (RID 500) is ENABLED", "Встроенная учётная запись Администратора (RID 500) ВКЛЮЧЕНА");
 add("New user account(s) created in last 24h ({})", "За последние 24 часа созданы учётные записи ({1})");
 add("Possible brute-force attack: {} failed logins in last 24h", "Возможен подбор пароля: неудачных входов за 24 часа — {1}");
+add(
+  "Possible brute-force attack: {} failed logins in last 24h — all from {} signing in as its own user, which matches a known Chromium bug (issues.chromium.org/issues/541310282): if you didn't type a password there, it is the browser",
+  "Возможен подбор пароля: неудачных входов за 24 часа — {1}. Все от {2} под той же учётной записью, что и сам браузер, — так выглядит известный баг Chromium (issues.chromium.org/issues/541310282): если вы не вводили там пароль, это браузер",
+);
 add("Security event log was cleared in last 24h ({})", "Журнал безопасности очищен за последние 24 часа ({1})");
 add("Security event log unavailable", "Журнал безопасности недоступен");
 

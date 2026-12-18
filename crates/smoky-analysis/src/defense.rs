@@ -6,7 +6,7 @@ use crate::FileInspector;
 use serde::Serialize;
 use smoky_core::snapshot::{SecurityEvent, SystemSnapshot};
 use smoky_core::{Finding, Rules, Severity};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn mitre(ids: &[&str]) -> Vec<String> {
     ids.iter().map(|s| s.to_string()).collect()
@@ -336,6 +336,42 @@ fn event_description(id: u32) -> &'static str {
 /// Порог неудачных входов за окно, после которого — подозрение на перебор.
 const BRUTE_FORCE_THRESHOLD: usize = 10;
 
+/// Браузеры на Chromium, которые при запуске вызывают `LogonUser` с
+/// неверным паролем (баг Chromium 541310282, Edge 15x–159 и WebView2 до 156).
+const CHROMIUM_LOGON_BUG: [&str; 3] = ["msedge.exe", "msedgewebview2.exe", "chrome.exe"];
+
+/// Все неудачные входы — почерк бага Chromium: локальный интерактивный вход
+/// через Advapi без адреса источника, от браузера из Program Files, под той
+/// же учётной записью, что и сам браузер. Имя браузера или `None`.
+fn browser_logon_bug(failed: &[&SecurityEvent]) -> Option<String> {
+    let get = |e: &SecurityEvent, k: &str| {
+        e.data
+            .get(k)
+            .map(|v| v.trim().to_owned())
+            .unwrap_or_default()
+    };
+    let mut names = BTreeSet::new();
+    for e in failed {
+        let process = get(e, "ProcessName");
+        let lower = process.to_lowercase();
+        let name = lower.rsplit('\\').next().unwrap_or_default().to_owned();
+        let ip = get(e, "IpAddress");
+        let ok = get(e, "LogonType") == "2"
+            && get(e, "LogonProcessName").eq_ignore_ascii_case("advapi")
+            && (ip.is_empty() || ip == "-")
+            && (lower.starts_with(r"c:\program files\")
+                || lower.starts_with(r"c:\program files (x86)\"))
+            && CHROMIUM_LOGON_BUG.contains(&name.as_str())
+            && !get(e, "TargetUserName").is_empty()
+            && get(e, "TargetUserName").eq_ignore_ascii_case(&get(e, "SubjectUserName"));
+        if !ok {
+            return None;
+        }
+        names.insert(name);
+    }
+    (!names.is_empty()).then(|| names.into_iter().collect::<Vec<_>>().join(", "))
+}
+
 /// События безопасности за последние 24 часа: сводка, перебор паролей
 /// (T1110), новые учётные записи (T1136.001), очистка журнала (T1070.001).
 pub fn events(snapshot: &SystemSnapshot) -> Vec<Finding> {
@@ -410,17 +446,22 @@ pub fn events(snapshot: &SystemSnapshot) -> Vec<Finding> {
 
     let failed = of(4625);
     if failed.len() > BRUTE_FORCE_THRESHOLD {
+        let mut message = format!(
+            "Possible brute-force attack: {} failed logins in last 24h",
+            failed.len()
+        );
+        // Подсказка, уровень не меняется: ровно так же выглядит и подбор
+        // пароля изнутри машины, отличие только в имени процесса
+        if let Some(browser) = browser_logon_bug(&failed) {
+            message.push_str(&format!(
+                " — all from {browser} signing in as its own user, which matches a known Chromium bug \
+                 (issues.chromium.org/issues/541310282): if you didn't type a password there, it is the browser"
+            ));
+        }
         out.push(
-            Finding::new(
-                "Brute Force Detection",
-                Severity::Alert,
-                format!(
-                    "Possible brute-force attack: {} failed logins in last 24h",
-                    failed.len()
-                ),
-            )
-            .with_mitre(mitre(&["T1110"]))
-            .with_data(failed.iter().take(20).collect::<Vec<_>>()),
+            Finding::new("Brute Force Detection", Severity::Alert, message)
+                .with_mitre(mitre(&["T1110"]))
+                .with_data(failed.iter().take(20).collect::<Vec<_>>()),
         );
     }
 
@@ -824,6 +865,63 @@ mod tests {
         );
         assert_eq!(f[0].data[0]["event_id"], 4625);
         assert_eq!(f[0].data[0]["description"], "Failed logon");
+    }
+
+    fn failed_logon(process: &str, logon_type: &str, ip: Option<&str>) -> SecurityEvent {
+        let mut data: BTreeMap<String, String> = [
+            ("LogonType", logon_type),
+            ("LogonProcessName", "Advapi  "),
+            ("ProcessName", process),
+            ("SubjectUserName", "user"),
+            ("TargetUserName", "user"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        if let Some(ip) = ip {
+            data.insert("IpAddress".into(), ip.into());
+        }
+        SecurityEvent {
+            id: 4625,
+            data,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn chromium_logon_bug_is_a_hint_not_a_downgrade() {
+        let edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+        let brute = |list: Vec<SecurityEvent>| {
+            let s = SystemSnapshot {
+                events: Some(list),
+                ..Default::default()
+            };
+            events(&s)
+                .into_iter()
+                .find(|f| f.category == "Brute Force Detection")
+                .unwrap()
+        };
+        let f = brute(
+            (0..20)
+                .map(|_| failed_logon(edge, "2", Some("-")))
+                .collect(),
+        );
+        assert_eq!(f.severity, Severity::Alert);
+        assert!(f.message.contains("all from msedge.exe"), "{}", f.message);
+
+        // Тот же почерк, но не из Program Files, по сети или с одним чужим
+        // событием — без подсказки
+        for odd in [
+            failed_logon(r"C:\Users\user\AppData\Local\Temp\msedge.exe", "2", None),
+            failed_logon(edge, "3", Some("10.0.0.5")),
+            failed_logon(r"C:\Windows\System32\svchost.exe", "2", None),
+        ] {
+            let mut list: Vec<_> = (0..19).map(|_| failed_logon(edge, "2", None)).collect();
+            list.push(odd);
+            let f = brute(list);
+            assert_eq!(f.severity, Severity::Alert);
+            assert!(!f.message.contains("Chromium"), "{}", f.message);
+        }
     }
 
     #[test]
