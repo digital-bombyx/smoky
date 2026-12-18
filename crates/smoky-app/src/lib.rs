@@ -166,6 +166,11 @@ pub fn triage(
         &snapshot,
         &smoky_scanner::ioc::load(&paths::ioc_dir()),
     ));
+    findings.extend(smoky_analysis::known_samples::check(
+        &snapshot,
+        &files,
+        smoky_core::hashdb::HashDb::open(&paths::ioc_dir().join(smoky_core::hashdb::FILE)).as_ref(),
+    ));
     if opts.cancelled() {
         return Err(AppError::Cancelled);
     }
@@ -717,6 +722,22 @@ pub fn scan_files(
                 format!("Built-in ClamAV engine unavailable, using clamd: {e}"),
             )),
         }
+    }
+    // Офлайн-список хэшей MalwareBazaar (скачивается с индикаторами)
+    if scan_opts.hashdb.is_none() {
+        scan_opts.hashdb =
+            smoky_core::hashdb::HashDb::open(&paths::ioc_dir().join(smoky_core::hashdb::FILE))
+                .map(std::sync::Arc::new);
+    }
+    if let Some(h) = &scan_opts.hashdb {
+        extra.push(Finding::new(
+            "File Scan",
+            Severity::Info,
+            format!(
+                "Executables, scripts, shortcuts and ZIP archives checked against {} known malware hashes (MalwareBazaar, offline)",
+                h.len()
+            ),
+        ));
     }
     let cache = opts.use_cache.then(|| {
         let stamp = smoky_scanner::cache::stamp(&db.fingerprint, &scan_opts);

@@ -103,6 +103,10 @@ pub struct ScanOptions {
     /// Встроенный движок сигнатур ClamAV: проверяет те же байты, что и
     /// YARA, включая файлы внутри архивов.
     pub clam: Option<Arc<crate::clamsig::ClamDb>>,
+    /// Офлайн-список SHA-256 известных образцов (MalwareBazaar). Хэш
+    /// сверяется у файлов, которые и так читаются целиком (PE, скрипты,
+    /// ярлыки, всё при движке ClamAV), и у ZIP-архивов.
+    pub hashdb: Option<Arc<smoky_core::hashdb::HashDb>>,
 }
 
 impl Default for ScanOptions {
@@ -116,6 +120,7 @@ impl Default for ScanOptions {
             heuristics: true,
             cache: None,
             clam: None,
+            hashdb: None,
         }
     }
 }
@@ -173,9 +178,11 @@ pub fn severity_with(
 /// Уровень обнаружения по всем совпадениям.
 pub fn detection_severity(matches: &[RuleMatch], signature: Option<&SignatureInfo>) -> Severity {
     let max = matches.iter().map(|m| m.score).max().unwrap_or(0);
-    let engine_alert = matches
-        .iter()
-        .any(|m| m.namespace == "ClamAV" && m.score >= ALERT_SCORE);
+    // Сигнатура движка и точный хэш образца — ALERT и у подписанного:
+    // подписи у вредоносов бывают краденые
+    let engine_alert = matches.iter().any(|m| {
+        (m.namespace == "ClamAV" || m.namespace == KNOWN_SAMPLE_NS) && m.score >= ALERT_SCORE
+    });
     severity_with(max, signature, engine_alert)
 }
 
@@ -323,6 +330,22 @@ pub fn name_match(name: &str, location: &str) -> Option<RuleMatch> {
     })
 }
 
+const KNOWN_SAMPLE_NS: &str = "MalwareBazaar";
+
+/// Совпадение для файла, чей SHA-256 есть в офлайн-списке MalwareBazaar.
+pub fn known_sample_match(sha256: &str) -> RuleMatch {
+    RuleMatch {
+        rule: "SMOKY_Known_Malware_Sample".into(),
+        namespace: KNOWN_SAMPLE_NS.into(),
+        description: "Known malware sample: the file's SHA-256 is in the MalwareBazaar database"
+            .into(),
+        author: "abuse.ch MalwareBazaar".into(),
+        score: 100,
+        reference: format!("https://bazaar.abuse.ch/sample/{sha256}/"),
+        location: String::new(),
+    }
+}
+
 /// Совпадение для PE, изменённого после подписания.
 pub fn tampered_match() -> RuleMatch {
     RuleMatch {
@@ -438,6 +461,22 @@ fn scan_one(
             ));
         }
     }
+    // Точный хэш известного образца: для прочитанного в память — сразу,
+    // для ZIP — отдельным чтением
+    let mut known_hash = None;
+    if let Some(db) = &opts.hashdb {
+        let h = match &pe_data {
+            Some(d) => Some(hex::encode(Sha256::digest(d))),
+            None if is_zip => sha256_file(path).ok(),
+            None => None,
+        };
+        if let Some(h) = h {
+            if db.contains(&h) {
+                matches.push(known_sample_match(&h));
+            }
+            known_hash = Some(h);
+        }
+    }
     drop(pe_data);
 
     let mut partial = Vec::new();
@@ -511,7 +550,10 @@ fn scan_one(
         &mut matches,
         &p,
         smoky_core::community::FalsePositives::builtin(),
-        || sha256_file(path),
+        || match known_hash.clone() {
+            Some(h) => Ok(h),
+            None => sha256_file(path),
+        },
     );
     let mut extra: Vec<Outcome> = partial.into_iter().map(Outcome::Partial).collect();
     extra.extend(suppressed.into_iter().map(Outcome::Suppressed));
@@ -526,6 +568,7 @@ fn scan_one(
         }
         return (Outcome::Clean(size), extra);
     }
+    let hashed = hashed.or_else(|| known_hash.map(Ok));
     let (sha256, hash_error) = match hashed.unwrap_or_else(|| sha256_file(path)) {
         Ok(h) => (h, None),
         Err(e) => (String::new(), Some(e.to_string())),
@@ -897,6 +940,50 @@ reason = "r"
         assert_eq!(f.len(), 3);
         assert!(f[0].message.contains("Evil_High (+1 more)"));
         assert!(f[2].message.contains("2 detection(s), 1 skipped"));
+    }
+
+    #[test]
+    fn known_sample_hash_is_alert() {
+        let d = std::env::temp_dir().join(format!("smoky-scan-known-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        // Чистый для правил PE (без упаковки и импорта) и обычный текст
+        let mut pe = vec![0u8; 0x200];
+        pe[..2].copy_from_slice(b"MZ");
+        pe[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        pe[0x80..0x84].copy_from_slice(b"PE\0\0");
+        std::fs::write(d.join("sample.exe"), &pe).unwrap();
+        std::fs::write(d.join("other.exe"), [&pe[..], b"x"].concat()).unwrap();
+        let h = hex::encode(Sha256::digest(&pe));
+        let list = smoky_core::hashdb::parse_list(&format!("{h}\n{}\n", "00".repeat(32)));
+        let db_path = d.join("mb.bin");
+        std::fs::write(&db_path, smoky_core::hashdb::encode(&list)).unwrap();
+        let opts = ScanOptions {
+            hashdb: smoky_core::hashdb::HashDb::open(&db_path).map(Arc::new),
+            ..Default::default()
+        };
+        let s = scan(
+            std::slice::from_ref(&d),
+            &rules(),
+            &opts,
+            // Подпись доверенного издателя ALERT не снимает: она бывает краденой
+            &Files(true),
+            &|_, _, _| {},
+        );
+        let known: Vec<&Detection> = s
+            .detections
+            .iter()
+            .filter(|det| {
+                det.matches
+                    .iter()
+                    .any(|m| m.rule == "SMOKY_Known_Malware_Sample")
+            })
+            .collect();
+        assert_eq!(known.len(), 1, "{:#?}", s.detections);
+        assert!(known[0].path.ends_with("sample.exe"));
+        assert_eq!(known[0].severity, Severity::Alert);
+        assert_eq!(known[0].sha256, h);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -12,6 +12,7 @@ pub mod coverage;
 pub mod defense;
 pub mod fim;
 pub mod ioc;
+pub mod known_samples;
 pub mod process;
 pub mod sideload;
 pub mod sigma;

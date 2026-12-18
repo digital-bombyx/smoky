@@ -87,6 +87,7 @@
 - Chrome、Edge、Brave、Vivaldi、Yandex Browser 和 Firefox 所有配置文件中的浏览器扩展。以解压方式加载、或在商店之外安装且带危险权限（在所有网站上读取 cookie、注入脚本或拦截请求；debugger、代理、native messaging）的扩展为 WARN，未签名的 Firefox 附加组件同样为 WARN，强制从非商店地址安装扩展的策略也是如此。商店扩展只做列出。
 - DNS 缓存中的 DGA 域名和少见顶级域名、已知 C2 框架的命名管道、Prefetch 中最近运行过的 LOLBin。
 - 来自 [abuse.ch](https://abuse.ch) 的离线威胁情报：[ThreatFox](https://threatfox.abuse.ch)（置信度 ≥ 75）和 [Feodo Tracker](https://feodotracker.abuse.ch) 中的僵尸网络 C2 地址和域名。连接到列表中的 C2 地址和端口为 ALERT，同一地址的其他端口为 WARN，DNS 缓存中出现列表里的域名（或其子域名）为 WARN。列表由 `update-ioc`（以及 `update-rules`）下载到数据文件夹的 `ioc\` 中，检查过程中不会发送任何数据。ThreatFox 需要免费的 abuse.ch Auth-Key（和 MalwareBazaar 用的是同一个）；没有它时只下载 Feodo Tracker。下载失败的源会保留之前的条目；公共平台（GitHub、Discord、Telegram、云存储）永远不会被当作指标。
+- 离线识别已知恶意样本：有 abuse.ch 密钥时，`update-ioc` 还会下载 [MalwareBazaar](https://bazaar.abuse.ch) 的完整样本哈希列表（超过一百万个 SHA-256，约 40 MB，保存在 `ioc\malwarebazaar.bin`）。排查时用它比对正在运行的进程和自启动项的程序，文件扫描时比对可执行文件、脚本、快捷方式和 ZIP 压缩包；命中即为 ALERT，即使文件已签名，因为恶意软件有时使用被盗证书签名。查找是在文件中二分搜索，不发送任何数据。哈希少于 100,000 个的下载被视为损坏，保留之前的列表。
 - 已加载的内核驱动按 SHA-256 与 [LOLDrivers](https://www.loldrivers.io) 比对（列表由 `update-ioc` 下载）：恶意驱动为 ALERT，已知有漏洞的驱动（BYOVD，用于从内核关闭安全软件）为 WARN。
 - 信息窃取程序：浏览器以外的进程打开了浏览器保存的密码、密钥或 cookie（Login Data、Cookies、Local State、`logins.json`、`key4.db`）时为 WARN（T1555.003）。这是通过 Windows Restart Manager 获取的一次性快照。
 - DLL 旁加载：来自 Windows 或 Program Files 的已签名程序从任何用户都可写入的文件夹（用户配置文件、`Windows\Temp`、ProgramData 根目录）加载了未签名的 DLL 时为 WARN（T1574.002）。位于用户文件夹中的程序旁边的 DLL 不会报告：仅为单个用户安装的应用就是这样工作的。没有管理员权限时只能列出你自己的进程。
@@ -288,7 +289,7 @@ Scoop 安装的是便携版：开始菜单中的 `smoky`，任何终端中都可
 ```powershell
 .\smoky-cli.exe triage                         # 检查系统
 .\smoky-cli.exe update-rules                   # 下载 YARA Forge 签名库（core）
-.\smoky-cli.exe update-ioc                     # 下载 C2 列表（ThreatFox、Feodo Tracker）和 LOLDrivers
+.\smoky-cli.exe update-ioc                     # 下载 C2 列表（ThreatFox、Feodo Tracker）、LOLDrivers 和 MalwareBazaar 哈希
 .\smoky-cli.exe update-sigma                   # 下载用于事件日志的 SigmaHQ Core 规则
 .\smoky-cli.exe logs D:\case\Logs               # 用 Sigma 规则检查来自另一台计算机的 .evtx 文件
 .\smoky-cli.exe update-clamav                  # 下载或更新 ClamAV 签名库
@@ -378,7 +379,7 @@ pwsh -File .\scripts\build-portable.ps1
 - **[SigmaHQ](https://github.com/SigmaHQ/sigma)** — 事件日志检测规则（Detection Rule License 1.1）；由 `update-sigma` 下载，不包含在仓库中。**[Chainsaw](https://github.com/WithSecureLabs/chainsaw)**（WithSecure Labs，GPL-3.0）— smoky 的 Sigma 到 tau 转换器改编自它；**[tau-engine](https://github.com/countercept/tau-engine)**（MIT）— 规则引擎。
 - **[YARA Forge](https://github.com/YARAHQ/yara-forge)**（YARAHQ）— 精选的 YARA 规则包；由 `update-rules` 下载，不包含在仓库中，每条规则保留其作者的许可证。
 - **[ClamAV](https://www.clamav.net)**（Cisco Talos，GPL-2.0）— 可选的第二引擎。安装程序和便携版在 smoky 旁边附带未经修改的 `clamd` 和 `freshclam`；smoky 将它们作为独立程序运行，不链接 libclamav（见 `NOTICE`）。
-- **[MalwareBazaar](https://bazaar.abuse.ch)**（abuse.ch）和 **[VirusTotal](https://www.virustotal.com)** — 使用用户自己密钥的哈希信誉查询。
+- **[MalwareBazaar](https://bazaar.abuse.ch)**（abuse.ch）和 **[VirusTotal](https://www.virustotal.com)** — 使用用户自己密钥的哈希信誉查询；用于离线比对的完整样本哈希列表由 `update-ioc` 下载。
 - **[ThreatFox](https://threatfox.abuse.ch)** 和 **[Feodo Tracker](https://feodotracker.abuse.ch)**（abuse.ch）— 僵尸网络 C2 指标，由 `update-ioc` 下载。
 - **[Wazuh](https://wazuh.com)** — 在两次运行之间监控文件完整性的思路。
 - **[goblin](https://github.com/m4b/goblin)**（MIT）— 用于静态文件启发式的 PE 解析。

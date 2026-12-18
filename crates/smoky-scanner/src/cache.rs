@@ -169,6 +169,10 @@ pub fn stamp(db_fingerprint: &str, opts: &crate::ScanOptions) -> String {
         Some(a) => h.update(format!("{a:?}").as_bytes()),
         None => h.update(b"no-archives"),
     }
+    match &opts.hashdb {
+        Some(d) => h.update(d.fingerprint().as_bytes()),
+        None => h.update(b"no-hashdb"),
+    }
     hex::encode(&h.finalize()[..16])
 }
 

@@ -126,8 +126,8 @@ enum Command {
         db_dir: Option<PathBuf>,
     },
     /// Скачать индикаторы abuse.ch (ThreatFox, Feodo Tracker) для сверки
-    /// соединений и DNS при проверке системы. ThreatFox — с ключом
-    /// abuse.ch из настроек (тот же, что для MalwareBazaar)
+    /// соединений и DNS, LOLDrivers и полный список хэшей MalwareBazaar.
+    /// ThreatFox и MalwareBazaar — с ключом abuse.ch из настроек
     UpdateIoc,
     /// Скачать или обновить базу ClamAV из комплекта smoky (freshclam,
     /// около 110 МБ в первый раз; прокси — из настроек)

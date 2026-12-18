@@ -10,6 +10,7 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 - Lookalike names: processes and autostart programs named one typo away from a system process (`svhcost.exe`, `lsas.exe`) outside System32 are now a WARN (#63).
 - Injected modules in memory: a whole PE image in private executable memory, not backed by a file, is now a WARN during triage even without a YARA match (INFO in browsers and other JIT programs). The check also runs without the downloaded YARA database (#64).
 - DLL sideloading: triage lists DLLs loaded into processes and reports a signed program from Windows or Program Files that loads an unsigned DLL from a user-writable folder (WARN, T1574.002) (#64).
+- Offline MalwareBazaar hash list: with the abuse.ch key `update-ioc` downloads the full list of sample SHA-256 (resuming when the server cuts the download). Triage checks process and autostart programs against it, the file scan checks executables, scripts, shortcuts and ZIP archives; a match is ALERT (#65).
 
 ### Changed
 

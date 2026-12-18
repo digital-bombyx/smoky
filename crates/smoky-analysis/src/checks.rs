@@ -435,31 +435,10 @@ pub fn tasks_services_autoruns(
     out
 }
 
-/// Цели автозапуска: Run-ключи, службы, задачи, папки автозагрузки.
-///
-/// - Обманчивое имя программы (двойное расширение, RLO) — WARN.
-/// - Имя на одну опечатку от системного (`svhcost.exe`) вне System32 — WARN.
-/// - Подпись есть, но файл изменили после подписания — WARN.
-/// - Программы нет на диске, а путь в папке, куда пишет обычный
-///   пользователь, — WARN: любой процесс может положить туда свой файл, и
-///   его запустит система (T1574, захват осиротевшего пути).
-/// - Программы нет в защищённой папке — INFO: обычно остаток удалённого
-///   софта.
-pub fn autorun_targets(
-    snapshot: &SystemSnapshot,
-    rules: &Rules,
-    files: &dyn FileInspector,
-) -> Vec<Finding> {
-    #[derive(Serialize)]
-    struct Target {
-        source: &'static str,
-        entry: String,
-        path: String,
-        #[serde(skip_serializing_if = "String::is_empty")]
-        reason: String,
-    }
+/// Программы автозапуска (Run, службы, задания) с полным путём: источник,
+/// запись и путь к exe.
+pub fn autorun_exes(snapshot: &SystemSnapshot) -> Vec<(&'static str, String, String)> {
     let env = &snapshot.env;
-    let sr = &env.system_root;
     // Полный путь из командной строки: без неразвёрнутых переменных и
     // относительных путей (их Windows ищет по своим правилам)
     let resolve = |cmd: &str| -> Option<String> {
@@ -489,6 +468,35 @@ pub fn autorun_targets(
             }
         }
     }
+    targets
+}
+
+/// Цели автозапуска: Run-ключи, службы, задачи, папки автозагрузки.
+///
+/// - Обманчивое имя программы (двойное расширение, RLO) — WARN.
+/// - Имя на одну опечатку от системного (`svhcost.exe`) вне System32 — WARN.
+/// - Подпись есть, но файл изменили после подписания — WARN.
+/// - Программы нет на диске, а путь в папке, куда пишет обычный
+///   пользователь, — WARN: любой процесс может положить туда свой файл, и
+///   его запустит система (T1574, захват осиротевшего пути).
+/// - Программы нет в защищённой папке — INFO: обычно остаток удалённого
+///   софта.
+pub fn autorun_targets(
+    snapshot: &SystemSnapshot,
+    rules: &Rules,
+    files: &dyn FileInspector,
+) -> Vec<Finding> {
+    #[derive(Serialize)]
+    struct Target {
+        source: &'static str,
+        entry: String,
+        path: String,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        reason: String,
+    }
+    let env = &snapshot.env;
+    let sr = &env.system_root;
+    let targets = autorun_exes(snapshot);
 
     let pr = &rules.processes;
     let mut deceptive = Vec::new();
