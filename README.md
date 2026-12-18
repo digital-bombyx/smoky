@@ -48,6 +48,7 @@ It doesn't sit in the background: run it when you want to check the system or a 
 
 ## 📑 Contents
 
+- [What smoky does and doesn't do](#-what-smoky-does-and-doesnt-do)
 - [Features](#-features)
 - [Architecture](#️-architecture)
 - [smoky and Microsoft Defender](#️-smoky-and-microsoft-defender)
@@ -60,6 +61,24 @@ It doesn't sit in the background: run it when you want to check the system or a 
 - [Contributing](#-contributing)
 - [License](#️-license)
 
+## 🎯 What smoky does and doesn't do
+
+**Does**
+
+- Finds known malware: YARA signatures ([YARA Forge](https://github.com/YARAHQ/yara-forge) and your own rules), the MalwareBazaar list of sample hashes and, optionally, ClamAV.
+- Finds what an attack leaves on the system: persistence, suspicious processes and their parent chains, injected code in memory, DLLs slipped next to trusted programs, connections to known C2 servers, traces in the event logs (Sigma), a weakened Defender.
+- Explains every finding: why it was flagged, the MITRE ATT&CK technique, what to do about it.
+- Works offline once the databases are downloaded. The only thing that can leave the machine is a hash for the opt-in online lookup.
+
+**Doesn't**
+
+- No real-time protection: smoky doesn't block anything from starting or opening. Keep Defender or another antivirus on.
+- Doesn't clean up on its own: found files go to quarantine when you say so, autoruns, services and tasks are shown, and you decide what to remove.
+- Doesn't run files in a sandbox or emulator. New malware without signatures may be missed: heuristics and triage only point at what looks suspicious.
+- A clean report isn't a guarantee. A rootkit in the kernel can hide from checks that run in user mode, and without administrator rights part of the system isn't visible. The "Coverage" section of the report lists what was and wasn't checked.
+- It's a snapshot of the moment it runs, not monitoring: only the event logs look back (7 days). Archives other than ZIP (RAR, 7z) aren't opened.
+- Windows 10 and 11 only.
+
 ## 🧩 Features
 
 ### 🔎 System triage
@@ -68,15 +87,15 @@ It doesn't sit in the background: run it when you want to check the system or a 
 
 - **Where it runs from.** Temp, AppData, Downloads, a risky parent (Word, mshta, PowerShell…).
 - **What's in the arguments.** Entropy-based obfuscation, base64 blobs, `-enc`, IEX, downloads.
-- **What it pretends to be.** System process masquerading, known bad names, tunnels and proxies.
+- **What it pretends to be.** System process masquerading, names one typo away from a system process (`svhcost.exe`, `lsas.exe`), known bad names, tunnels and proxies.
 - **Who it talks to.** External connections, listening on suspicious ports.
-- **Who signed it.** Authenticode signature (embedded and catalog) and SHA-256 of every exe.
+- **Who signed it.** Authenticode signature (embedded and catalog) and SHA-256 of every exe. A program modified after signing, so that its signature no longer matches the file, is WARN (T1036.001).
 
 ### 🧷 Persistence and traces
 
 - Non-standard scheduled tasks and services. Tasks running signed programs are separated from unsigned ones.
 - Run/RunOnce of every signed-in user (with administrator rights), with the time the key was last changed; Winlogon Shell/Userinit, IFEO hijacks (telling a Task Manager replacement and telemetry tweaks apart from a real hijack), Application Verifier DLLs injected through IFEO, SilentProcessExit monitors.
-- Autostart targets: programs with deceptive names (`invoice.pdf.exe`, right-to-left override) and entries pointing to missing files. A missing file in a user-writable folder is WARN: anything can plant a program there and Windows will start it (T1574).
+- Autostart targets: programs with deceptive names (`invoice.pdf.exe`, right-to-left override) or names imitating a system file (`scvhost.exe`), programs modified after signing, and entries pointing to missing files. A missing file in a user-writable folder is WARN: anything can plant a program there and Windows will start it (T1574).
 - Scripts in Startup folders, PowerShell profiles, HKCU COM objects with a DLL in Temp/Downloads. Startup shortcuts are parsed (`.lnk` format: target, arguments, window mode), so a shortcut that runs PowerShell or `cmd` in a minimized window is caught.
 - Mark of the Web: a Run entry or Startup item launching a file downloaded from the internet is WARN, with the download address. Detections in a file scan also show where the file came from.
 - USB drives: `autorun.inf` with a command is WARN; a shortcut in the drive root that starts `cmd`/`wscript`/`rundll32` or a hidden file is WARN, and with a program from a hidden folder (the USB worm pattern: documents hidden, a look-alike shortcut runs the worm) it is ALERT (T1091).
@@ -84,8 +103,10 @@ It doesn't sit in the background: run it when you want to check the system or a 
 - Browser extensions in every profile of Chrome, Edge, Brave, Vivaldi, Yandex Browser and Firefox. Loaded unpacked or installed outside the store with dangerous permissions (cookies, scripts or request interception on all sites; debugger, proxy, native messaging) is WARN, an unsigned Firefox add-on too, and so is a policy that force-installs an extension from a non-store address. Store extensions are only listed.
 - DGA domains and rare TLDs in the DNS cache, named pipes of known C2 frameworks, recent LOLBin runs from Prefetch.
 - Offline threat intel from [abuse.ch](https://abuse.ch): botnet C2 addresses and domains from [ThreatFox](https://threatfox.abuse.ch) (confidence ≥ 75) and [Feodo Tracker](https://feodotracker.abuse.ch). A connection to a listed C2 address and port is ALERT, to the same address on another port WARN, a listed domain (or its subdomain) in the DNS cache WARN. Lists are downloaded by `update-ioc` (and together with `update-rules`) into `ioc\` in the data folder, nothing is sent during the check. ThreatFox needs the free abuse.ch Auth-Key, the same one as for MalwareBazaar; without it only Feodo Tracker is downloaded. A feed that fails keeps its previous entries; shared platforms (GitHub, Discord, Telegram, cloud storage) are never treated as indicators.
+- Known malware samples, offline: with the abuse.ch key `update-ioc` also downloads the full [MalwareBazaar](https://bazaar.abuse.ch) list of sample hashes (over a million SHA-256, about 40 MB in `ioc\malwarebazaar.bin`). Triage checks the programs of running processes and autostart entries against it, the file scan checks executables, scripts, shortcuts and ZIP archives; a match is ALERT even for a signed file, since malware is sometimes signed with stolen certificates. Lookup is a binary search in the file, nothing is sent. A download with fewer than 100,000 hashes is treated as broken and the previous list is kept.
 - Loaded kernel drivers checked against [LOLDrivers](https://www.loldrivers.io) by SHA-256 (the list is downloaded by `update-ioc`): a malicious driver is ALERT, a known vulnerable one (BYOVD, used to switch off security software from the kernel) is WARN.
 - Infostealers: a process other than the browser holding the browser's saved passwords, keys or cookies open (Login Data, Cookies, Local State, `logins.json`, `key4.db`) is WARN (T1555.003). It's a one-time snapshot through Windows Restart Manager.
+- DLL sideloading: a signed program from Windows or Program Files that has loaded an unsigned DLL from a folder any user can write to (user profiles, `Windows\Temp`, the root of ProgramData) is WARN (T1574.002). DLLs next to a program that itself lives in a user folder aren't reported: that's how per-user apps work. Without administrator rights only your own processes are listed.
 - Coverage: the report shows which sources were checked fully, partly or not at all (for example the Security log and other users' autoruns without administrator rights).
 - Attempts to manipulate AI: text addressed to an AI assistant ("ignore previous instructions", "note to AI agents", `<|im_start|>`, "do not report") in command lines, autoruns, tasks, services, WMI, shortcuts, extension names or Defender exclusions — WARN. Malware writes this to make an AI that reads the report stay silent or run a command; normal programs don't.
 - Passwords, tokens and keys in command lines are masked (`--password=***`) before they get into `scan.json`, the baseline and MCP answers.
@@ -156,6 +177,7 @@ The result is `scans\IR_Scan_<date_time>\scan.json` in the [data folder](#-where
 - **Built-in heuristics** work without a database too:
   - *PE analysis:* packers and protectors by section name, writable+executable sections, entry point outside code, high-entropy code and overlay, a tiny import table, and dangerous import combinations (injection, hollowing, keylogger, LSASS dump, ransomware shape). The import categories live in `[pe]` of `rules/default.toml`. One sign alone (UPX, an installer overlay) is not reported; only a combination is, and it is never above WARN, so heuristics never quarantine a file. A valid signature lowers it to INFO.
   - *Deceptive names:* double extension (`invoice.pdf.exe`, T1036.007) and right-to-left override characters (T1036.002).
+  - *Tampered signature:* a signed program modified after signing, so that the signature no longer matches the file (T1036.001), is WARN. Only files with an embedded signature are verified, so the check costs nothing for unsigned files.
   - *Scripts* (`.ps1`, `.js`, `.vbs`, `.bat`, `.hta` …, inside archives too): download-and-run cradles, Base64 decoding with execution, reflective loading, AMSI and Defender tampering, shadow copy deletion, credential dumping. UTF-16 scripts are decoded, backtick/caret escaping and `'Down'+'load'` splitting are undone first. The indicators and their combinations are data in `rules/default.toml` (`[scripts]`); like PE heuristics they are WARN at most.
   - *Shortcuts* (`.lnk`, inside archives too): the command the shortcut will run is checked with the same script indicators, plus an interpreter in a minimized window and arguments padded with spaces to hide the command in the Properties dialog.
 - **Inside archives:** ZIP files (and formats built on ZIP: .docx, .jar…) are checked in memory, nested archives too. Depth, entry count, entry size and total unpacked size are limited; encrypted entries, likely zip bombs and anything over the limits are listed as skipped, not silently treated as clean. The detection points to the archive and names the entry inside.
@@ -177,7 +199,8 @@ Triage also runs the YARA rules over the memory of running processes. That's whe
 - Only private executable regions are read (RX, RWX and copy-on-write): that's where injected code ends up, and it keeps the scan fast.
 - Limits: 16 MB per region, 128 MB per process, 5 seconds per region; processes are scanned in parallel.
 - Hits come with MITRE T1055 (process injection) and T1620 (reflective code loading). Severity follows the rule's score.
-- Needs the downloaded signature database. Turn off with `--no-memory`.
+- **A whole program module without a file.** A PE image (`MZ` and `PE` headers) in private executable memory is WARN even when no rule matches: that's how reflective DLL loading and process hollowing look. In browsers and other programs that compile code on the fly (`jit_processes` in `rules/default.toml`) it's only INFO. Regions that are writable and executable at once are counted in the details but aren't a finding by themselves.
+- Without the downloaded signature database only the module check runs. Turn off with `--no-memory`.
 
 ### 🌐 Hash reputation
 
@@ -230,7 +253,7 @@ smoky doesn't compete with Defender, it fills in what Defender doesn't show. Kee
 | Incident triage | ✅ processes, persistence, logs, network, configuration in one report | ❌ alerts on individual threats only |
 | Explains why | ✅ every finding has a reason and MITRE ATT&CK techniques | partly: threat name and category |
 | What changed since last time | ✅ new autoruns, services, tasks, ports, admins, exclusions | ❌ |
-| Process memory | YARA over executable memory during triage | ✅ continuous behavior and memory monitoring |
+| Process memory | YARA and injected modules in executable memory during triage | ✅ continuous behavior and memory monitoring |
 | Hash reputation | opt-in, your own key, only the hash is sent | automatic, may upload samples to Microsoft |
 | Checks Defender itself | ✅ exclusions, allowed threats, tamper protection, real-time state, signature age | ❌ |
 | Portable | ✅ runs from a USB stick, no install | built into Windows |
@@ -282,7 +305,7 @@ Scoop installs the portable build: `smoky` in the Start menu, `smoky-cli` in any
 ```powershell
 .\smoky-cli.exe triage                         # check the system
 .\smoky-cli.exe update-rules                   # download the YARA Forge database (core)
-.\smoky-cli.exe update-ioc                     # download C2 lists (ThreatFox, Feodo Tracker) and LOLDrivers
+.\smoky-cli.exe update-ioc                     # download C2 lists (ThreatFox, Feodo Tracker), LOLDrivers and MalwareBazaar hashes
 .\smoky-cli.exe update-sigma                   # download SigmaHQ Core rules for event logs
 .\smoky-cli.exe logs D:\case\Logs               # check .evtx files from another computer with Sigma rules
 .\smoky-cli.exe update-clamav                  # download or update the ClamAV database
@@ -372,10 +395,11 @@ These don't depend on code: they wait for someone else's decision.
 - **[SigmaHQ](https://github.com/SigmaHQ/sigma)** — detection rules for event logs (Detection Rule License 1.1); downloaded by `update-sigma`, not part of the repository. **[Chainsaw](https://github.com/WithSecureLabs/chainsaw)** (WithSecure Labs, GPL-3.0) — the Sigma-to-tau converter smoky's is adapted from, and **[tau-engine](https://github.com/countercept/tau-engine)** (MIT) — the rule engine.
 - **[YARA Forge](https://github.com/YARAHQ/yara-forge)** (YARAHQ) — curated YARA rule packages; they are downloaded by `update-rules` and are not part of the repository, every rule keeps its author's license.
 - **[ClamAV](https://www.clamav.net)** (Cisco Talos, GPL-2.0) — the optional second engine. The installer and the portable build ship its unmodified `clamd` and `freshclam` next to smoky; smoky runs them as separate programs and doesn't link libclamav (see `NOTICE`).
-- **[MalwareBazaar](https://bazaar.abuse.ch)** (abuse.ch) and **[VirusTotal](https://www.virustotal.com)** — hash reputation with the user's own keys.
+- **[MalwareBazaar](https://bazaar.abuse.ch)** (abuse.ch) and **[VirusTotal](https://www.virustotal.com)** — hash reputation with the user's own keys; the full list of sample hashes for offline checks is downloaded by `update-ioc`.
 - **[ThreatFox](https://threatfox.abuse.ch)** and **[Feodo Tracker](https://feodotracker.abuse.ch)** (abuse.ch) — botnet C2 indicators, downloaded by `update-ioc`.
 - **[Wazuh](https://wazuh.com)** — the idea of file integrity monitoring between runs.
 - **[goblin](https://github.com/m4b/goblin)** (MIT) — PE parsing for the static file heuristics.
+- **[Glassbox Antivirus Scanner](https://github.com/AlexKorole/glassbox-antivirus)**, by AlexKorole (MIT): the ideas behind the checks for tampered signatures, names one typo away from system processes, PE images in memory without a file and DLLs loaded from user folders.
 - **[Ringeris](https://github.com/mel0k1/ringeris)** by mel0k1 (GPL-3.0) — the design of the built-in ClamAV signature engine (reading CVD containers, size-checked hashes, a prefilter on fixed pattern bytes). The code was written anew with fixes: the `.mdb` field order, rejecting patterns it can't match exactly instead of loosening them, no byte-by-byte brute force.
 - Ideas for the PE, archive and autorun heuristics came from reviewing other open-source antiviruses; no code was copied: [wenle-edr](https://github.com/Find-Vulnerabilities/wenle-edr) (combinations of imports, archive budgets, signatures not excusing named detections), [C.U.R.E](https://github.com/MadB0i/C.U.R.E) (no signature discount for attack-style command lines), [aegis-antivirus](https://github.com/rounak1434/aegis-antivirus) and [HispanShield](https://github.com/murdok1982/HispanShield-antivirus-for-Windows) (double extensions), [Heretic Antivirus](https://github.com/mariuszasadnii8-cmd/Heretic-Antivirus) (packer sections, autoruns pointing to missing files), [Amaru](https://github.com/CripterHack/Amaru) (static PE checks), wenle-edr (weighted script indicators), [InsiEDR](https://github.com/soms36-DefSec/InsiEDR_agent) (autoruns of all users, kernel drivers against LOLDrivers, masking secrets), [Vigil](https://github.com/RYFTENIUS/Vigil) (browser credential files held by other processes), C.U.R.E (coverage status per source).
 - Ideas from other open-source scanners, no code copied: **[Loki-RS](https://github.com/Neo23x0/Loki-RS)** by Florian Roth and contributors (GPL-3.0), **[Raspirus](https://github.com/Raspirus/raspirus)** (GPL-3.0), **[ClamUI](https://github.com/linx-systems/clamui)** by Linx Systems (MIT) and **[FastFinder](https://github.com/codeyourweb/fastfinder)** by codeyourweb (AGPL-3.0).

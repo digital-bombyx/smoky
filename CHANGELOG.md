@@ -4,6 +4,15 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+### Added
+
+- Tampered signatures: a signed program modified after signing (the signature no longer matches the file) is now a WARN in system checks, autostart targets and file scans, instead of counting as plain unsigned (#63).
+- Lookalike names: processes and autostart programs named one typo away from a system process (`svhcost.exe`, `lsas.exe`) outside System32 are now a WARN (#63).
+- Injected modules in memory: a whole PE image in private executable memory, not backed by a file, is now a WARN during triage even without a YARA match (INFO in browsers and other JIT programs). The check also runs without the downloaded YARA database (#64).
+- DLL sideloading: triage lists DLLs loaded into processes and reports a signed program from Windows or Program Files that loads an unsigned DLL from a user-writable folder (WARN, T1574.002) (#64).
+- Offline MalwareBazaar hash list: with the abuse.ch key `update-ioc` downloads the full list of sample SHA-256 (resuming when the server cuts the download). Triage checks process and autostart programs against it, the file scan checks executables, scripts, shortcuts and ZIP archives; a match is ALERT (#65).
+- README: a section on what smoky does and doesn't do — no real-time protection, no automatic cleanup, no sandbox, why a clean report isn't a guarantee (#66).
+
 ### Changed
 
 - More compact desktop interface. Settings and advanced diagnostic tools now expand in place. Overview now groups the latest system and file results, distinguishes warnings from alerts, and keeps rule updates in expandable rows. Both checks and individual reports remain accessible from Overview.

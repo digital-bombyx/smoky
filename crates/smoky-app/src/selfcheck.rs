@@ -207,7 +207,7 @@ pub fn packages() -> Vec<Package> {
         Package {
             name: "abuse.ch threat feeds",
             dir: paths::ioc_dir(),
-            include: |rel| rel == smoky_scanner::ioc::IOC_FILE,
+            include: |rel| rel == smoky_scanner::ioc::IOC_FILE || rel == smoky_core::hashdb::FILE,
             stamp: |dir| json_stamp(&dir.join(smoky_scanner::ioc::IOC_FILE), &["updated"]),
             content: true,
         },

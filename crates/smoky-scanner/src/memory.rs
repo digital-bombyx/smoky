@@ -5,6 +5,8 @@
 //! Смотрим только частную исполняемую память (`MEM_PRIVATE` + `PAGE_EXECUTE_*`):
 //! образы exe/dll уже лежат на диске и проверяются сканером файлов, а
 //! исполняемый код, у которого нет файла, — главный признак внедрения.
+//! Целый PE-модуль (`MZ` и `PE\0\0`) в такой памяти — WARN и без правил
+//! YARA: так выглядят reflective DLL и подмена процесса (hollowing).
 //!
 //! Чтение памяти — за трейтом [`MemoryReader`]: на Windows его реализует
 //! `smoky-collectors`, в тестах — подставной.
@@ -46,6 +48,9 @@ pub struct MemoryOptions {
     pub timeout: Duration,
     /// Потоков (0 — по числу ядер).
     pub threads: usize,
+    /// Процессы с JIT-компиляцией (браузеры, Electron) — имена с `.exe` в
+    /// нижнем регистре: модуль в памяти у них только INFO.
+    pub jit: Vec<String>,
 }
 
 impl Default for MemoryOptions {
@@ -55,6 +60,7 @@ impl Default for MemoryOptions {
             max_per_process: 128 * 1024 * 1024,
             timeout: Duration::from_secs(5),
             threads: 0,
+            jit: Vec::new(),
         }
     }
 }
@@ -79,6 +85,27 @@ pub struct MemoryHit {
     pub severity: Severity,
     pub matches: Vec<RuleMatch>,
     pub regions: Vec<RegionHit>,
+    /// Участков, доступных сразу на запись и выполнение. Сами по себе
+    /// не находка (так работает любой JIT), но в паре с ней — подсказка.
+    pub rwx_regions: usize,
+}
+
+/// «Правило» для целого PE-модуля в частной исполняемой памяти.
+pub const PE_IMAGE_RULE: &str = "SMOKY_Memory_PE_Image";
+
+fn pe_image_match(count: usize) -> RuleMatch {
+    RuleMatch {
+        rule: PE_IMAGE_RULE.into(),
+        namespace: "smoky-heuristics".into(),
+        description: format!(
+            "Executable module (PE image) in private executable memory, not backed by a file ({count} region(s)): a sign of code injection"
+        ),
+        author: "smoky".into(),
+        // WARN: без правила YARA это ещё не приговор
+        score: 60,
+        reference: "MITRE ATT&CK T1055, T1620".into(),
+        location: String::new(),
+    }
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -130,9 +157,23 @@ fn scan_process(
     let mut bytes = 0u64;
     let mut matches: Vec<RuleMatch> = Vec::new();
     let mut hits = Vec::new();
+    let mut rwx = 0;
+    let mut pe_images = Vec::new();
     let res = reader.for_each_region(t.pid, opts.max_region, &mut |base, protect, data| {
         regions += 1;
         bytes += data.len() as u64;
+        if protect == "RWX" {
+            rwx += 1;
+        }
+        // Целый PE-модуль, у которого нет файла: reflective DLL, hollowing
+        if crate::clamsig::is_pe(data) {
+            pe_images.push(RegionHit {
+                base: format!("0x{base:x}"),
+                size: data.len(),
+                protect: protect.to_string(),
+                rules: vec![PE_IMAGE_RULE.into()],
+            });
+        }
         let scanned = scanner.scan(data);
         if scanned.is_err() {
             failed += 1;
@@ -182,14 +223,26 @@ fn scan_process(
         }
         hits.retain(|h| !h.rules.is_empty());
     }
+    if !pe_images.is_empty() {
+        matches.push(pe_image_match(pe_images.len()));
+        hits.extend(pe_images);
+    }
     matches.sort_by_key(|m| std::cmp::Reverse(m.score));
+    // У браузеров и Electron свой JIT: одного модуля в памяти мало
+    let jit = opts.jit.iter().any(|j| j.eq_ignore_ascii_case(&t.name));
+    let only_pe = matches.iter().all(|m| m.rule == PE_IMAGE_RULE);
     let hit = (!matches.is_empty()).then(|| MemoryHit {
         pid: t.pid,
         name: t.name.clone(),
         exe: t.exe.clone(),
-        severity: severity(matches[0].score),
+        severity: if jit && only_pe {
+            Severity::Info
+        } else {
+            severity(matches[0].score)
+        },
         matches,
         regions: hits,
+        rwx_regions: rwx,
     });
     Outcome::Scanned {
         regions,
@@ -271,12 +324,17 @@ pub fn findings(summary: &MemorySummary) -> Vec<Finding> {
                 1 => String::new(),
                 n => format!(" (+{} more)", n - 1),
             };
+            let what = if h.matches[0].rule == PE_IMAGE_RULE {
+                "executable module".to_string()
+            } else {
+                h.matches[0].rule.clone()
+            };
             Finding::new(
                 "Memory Scan",
                 h.severity,
                 format!(
-                    "{} (PID {}) — {}{more} in executable memory without a file",
-                    h.name, h.pid, h.matches[0].rule
+                    "{} (PID {}) — {what}{more} in executable memory without a file",
+                    h.name, h.pid
                 ),
             )
             // Внедрение кода в процесс и загрузка кода в память
@@ -388,6 +446,41 @@ mod tests {
         assert_eq!(f.len(), 3);
         assert!(f[0].message.contains("svchost.exe (PID 10) — Beacon"));
         assert_eq!(f[0].mitre, ["T1055", "T1620"]);
+    }
+
+    #[test]
+    fn pe_image_without_file_is_reported() {
+        let mut pe = vec![0u8; 0x200];
+        pe[..2].copy_from_slice(b"MZ");
+        pe[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        pe[0x80..0x84].copy_from_slice(b"PE\0\0");
+        let reader = Fake(vec![
+            (1, vec![b"code".to_vec(), pe.clone()]),
+            (2, vec![pe]),
+            (3, vec![b"code".to_vec()]),
+        ]);
+        let opts = MemoryOptions {
+            jit: vec!["chrome.exe".into()],
+            ..Default::default()
+        };
+        let s = scan(
+            &rules(),
+            &[t(1, "app.exe"), t(2, "Chrome.exe"), t(3, "ok.exe")],
+            &reader,
+            &opts,
+            &|_, _, _| {},
+        );
+        assert_eq!(s.hits.len(), 2);
+        let app = s.hits.iter().find(|h| h.pid == 1).unwrap();
+        assert_eq!(app.severity, Severity::Warn);
+        assert_eq!(app.matches[0].rule, PE_IMAGE_RULE);
+        assert_eq!(app.regions[0].base, "0x2000");
+        // У браузера свой JIT: только INFO
+        let chrome = s.hits.iter().find(|h| h.pid == 2).unwrap();
+        assert_eq!(chrome.severity, Severity::Info);
+        let f = findings(&s);
+        assert!(f.iter().any(|f| f.message
+            == "app.exe (PID 1) — executable module in executable memory without a file"));
     }
 
     #[test]

@@ -243,6 +243,10 @@ struct RawProcesses {
     prefetch_watch: Vec<String>,
     system_sounding: Vec<String>,
     #[serde(default)]
+    lookalike_targets: Vec<String>,
+    #[serde(default)]
+    jit_processes: Vec<String>,
+    #[serde(default)]
     user_whitelist: Vec<String>,
     risky_parents: Vec<String>,
     #[serde(default)]
@@ -335,6 +339,10 @@ pub struct ProcessRules {
     pub high_risk_lolbins: HashSet<String>,
     pub prefetch_watch: HashSet<String>,
     pub system_sounding: HashSet<String>,
+    /// Имена, подделки которых с одной опечаткой ищем (без `.exe`).
+    pub lookalike_targets: Vec<String>,
+    /// Процессы с JIT-компиляцией (с `.exe`): модуль в их памяти — INFO.
+    pub jit_processes: Vec<String>,
     pub user_whitelist: HashSet<String>,
     pub risky_parents: HashSet<String>,
     pub trusted_launchers: HashSet<String>,
@@ -452,6 +460,12 @@ impl Rules {
             high_risk_lolbins: lower_set(p.high_risk_lolbins),
             prefetch_watch: lower_set(p.prefetch_watch),
             system_sounding: lower_set(p.system_sounding),
+            lookalike_targets: p
+                .lookalike_targets
+                .iter()
+                .map(|s| s.to_lowercase())
+                .collect(),
+            jit_processes: p.jit_processes.iter().map(|s| s.to_lowercase()).collect(),
             user_whitelist: lower_set(p.user_whitelist),
             risky_parents: lower_set(p.risky_parents),
             trusted_launchers: lower_set(p.trusted_launchers),
@@ -788,7 +802,13 @@ mod tests {
     fn sigma_section_defaults() {
         let r = Rules::builtin();
         assert_eq!(r.sigma.window_days, 7);
-        let custom = DEFAULT_RULES.split("\n[sigma]").next().unwrap().to_string();
+        // trim_end: при CRLF (checkout на Windows) перед `\n` остаётся `\r`
+        let custom = DEFAULT_RULES
+            .split("\n[sigma]")
+            .next()
+            .unwrap()
+            .trim_end()
+            .to_string();
         let r = Rules::parse(&custom).unwrap();
         assert_eq!(r.sigma.window_days, 7);
     }

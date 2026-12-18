@@ -166,6 +166,11 @@ pub fn triage(
         &snapshot,
         &smoky_scanner::ioc::load(&paths::ioc_dir()),
     ));
+    findings.extend(smoky_analysis::known_samples::check(
+        &snapshot,
+        &files,
+        smoky_core::hashdb::HashDb::open(&paths::ioc_dir().join(smoky_core::hashdb::FILE)).as_ref(),
+    ));
     if opts.cancelled() {
         return Err(AppError::Cancelled);
     }
@@ -193,7 +198,7 @@ pub fn triage(
     }
     if !opts.no_memory {
         progress(last, last, "Scanning process memory with YARA");
-        findings.extend(memory_findings(&snapshot));
+        findings.extend(memory_findings(&snapshot, &rules));
     }
     if opts.cancelled() {
         return Err(AppError::Cancelled);
@@ -448,9 +453,9 @@ const MEMORY_SKIP: [&str; 5] = [
     "idle",
 ];
 
-/// YARA по исполняемой памяти процессов. Без скачанной базы смысла нет —
-/// встроенные правила ловят только EICAR.
-fn memory_findings(snapshot: &SystemSnapshot) -> Vec<Finding> {
+/// Исполняемая память процессов: PE-модули без файла и правила YARA. Без
+/// скачанной базы YARA ловит только EICAR, но модули ищутся всё равно.
+fn memory_findings(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
     // С правами администратора — без скомпилированного кэша: он лежит в
     // каталоге пользователя, а десериализация чужого кэша в процессе с
     // правами недопустима
@@ -459,14 +464,17 @@ fn memory_findings(snapshot: &SystemSnapshot) -> Vec<Finding> {
     } else {
         load_db(None)
     };
+    let mut out = Vec::new();
     let db = match loaded {
-        Ok(db) if !db.builtin_only => db,
-        Ok(_) => {
-            return vec![Finding::new(
-                "Memory Scan",
-                Severity::Info,
-                "Process memory not scanned: the signature database isn't downloaded (smoky-cli update-rules)",
-            )]
+        Ok(db) => {
+            if db.builtin_only {
+                out.push(Finding::new(
+                    "Memory Scan",
+                    Severity::Info,
+                    "Process memory checked for injected modules only: the YARA database isn't downloaded (smoky-cli update-rules)",
+                ));
+            }
+            db
         }
         Err(e) => {
             return vec![Finding::new(
@@ -492,10 +500,14 @@ fn memory_findings(snapshot: &SystemSnapshot) -> Vec<Finding> {
         &db.rules,
         &targets,
         &ProcMemory,
-        &smoky_scanner::memory::MemoryOptions::default(),
+        &smoky_scanner::memory::MemoryOptions {
+            jit: rules.processes.jit_processes.clone(),
+            ..Default::default()
+        },
         &|_, _, _| {},
     );
-    smoky_scanner::memory::findings(&summary)
+    out.extend(smoky_scanner::memory::findings(&summary));
+    out
 }
 
 /// Параметры проверки файлов.
@@ -710,6 +722,22 @@ pub fn scan_files(
                 format!("Built-in ClamAV engine unavailable, using clamd: {e}"),
             )),
         }
+    }
+    // Офлайн-список хэшей MalwareBazaar (скачивается с индикаторами)
+    if scan_opts.hashdb.is_none() {
+        scan_opts.hashdb =
+            smoky_core::hashdb::HashDb::open(&paths::ioc_dir().join(smoky_core::hashdb::FILE))
+                .map(std::sync::Arc::new);
+    }
+    if let Some(h) = &scan_opts.hashdb {
+        extra.push(Finding::new(
+            "File Scan",
+            Severity::Info,
+            format!(
+                "Executables, scripts, shortcuts and ZIP archives checked against {} known malware hashes (MalwareBazaar, offline)",
+                h.len()
+            ),
+        ));
     }
     let cache = opts.use_cache.then(|| {
         let stamp = smoky_scanner::cache::stamp(&db.fingerprint, &scan_opts);

@@ -429,7 +429,7 @@ fn u32_at(d: &[u8], at: usize) -> Option<u32> {
 }
 
 /// Это PE (`MZ` и `PE\0\0` по `e_lfanew`).
-fn is_pe(d: &[u8]) -> bool {
+pub(crate) fn is_pe(d: &[u8]) -> bool {
     d.starts_with(b"MZ")
         && u32_at(d, 0x3c)
             .and_then(|o| d.get(o as usize..(o as usize).checked_add(4)?))

@@ -435,29 +435,10 @@ pub fn tasks_services_autoruns(
     out
 }
 
-/// Цели автозапуска: Run-ключи, службы, задачи, папки автозагрузки.
-///
-/// - Обманчивое имя программы (двойное расширение, RLO) — WARN.
-/// - Программы нет на диске, а путь в папке, куда пишет обычный
-///   пользователь, — WARN: любой процесс может положить туда свой файл, и
-///   его запустит система (T1574, захват осиротевшего пути).
-/// - Программы нет в защищённой папке — INFO: обычно остаток удалённого
-///   софта.
-pub fn autorun_targets(
-    snapshot: &SystemSnapshot,
-    rules: &Rules,
-    files: &dyn FileInspector,
-) -> Vec<Finding> {
-    #[derive(Serialize)]
-    struct Target {
-        source: &'static str,
-        entry: String,
-        path: String,
-        #[serde(skip_serializing_if = "String::is_empty")]
-        reason: String,
-    }
+/// Программы автозапуска (Run, службы, задания) с полным путём: источник,
+/// запись и путь к exe.
+pub fn autorun_exes(snapshot: &SystemSnapshot) -> Vec<(&'static str, String, String)> {
     let env = &snapshot.env;
-    let sr = &env.system_root;
     // Полный путь из командной строки: без неразвёрнутых переменных и
     // относительных путей (их Windows ищет по своим правилам)
     let resolve = |cmd: &str| -> Option<String> {
@@ -487,8 +468,40 @@ pub fn autorun_targets(
             }
         }
     }
+    targets
+}
 
+/// Цели автозапуска: Run-ключи, службы, задачи, папки автозагрузки.
+///
+/// - Обманчивое имя программы (двойное расширение, RLO) — WARN.
+/// - Имя на одну опечатку от системного (`svhcost.exe`) вне System32 — WARN.
+/// - Подпись есть, но файл изменили после подписания — WARN.
+/// - Программы нет на диске, а путь в папке, куда пишет обычный
+///   пользователь, — WARN: любой процесс может положить туда свой файл, и
+///   его запустит система (T1574, захват осиротевшего пути).
+/// - Программы нет в защищённой папке — INFO: обычно остаток удалённого
+///   софта.
+pub fn autorun_targets(
+    snapshot: &SystemSnapshot,
+    rules: &Rules,
+    files: &dyn FileInspector,
+) -> Vec<Finding> {
+    #[derive(Serialize)]
+    struct Target {
+        source: &'static str,
+        entry: String,
+        path: String,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        reason: String,
+    }
+    let env = &snapshot.env;
+    let sr = &env.system_root;
+    let targets = autorun_exes(snapshot);
+
+    let pr = &rules.processes;
     let mut deceptive = Vec::new();
+    let mut lookalikes = Vec::new();
+    let mut tampered = Vec::new();
     let mut hijackable = Vec::new();
     let mut leftovers = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
@@ -505,7 +518,31 @@ pub fn autorun_targets(
                 reason: d.reason,
             });
         }
+        let stem = name
+            .rsplit_once('.')
+            .map_or(name, |(s, _)| s)
+            .to_lowercase();
+        if !pr.system.contains(&stem) && !winpath::is_trusted_system_binary(&exe, sr) {
+            if let Some(t) =
+                smoky_core::filename::lookalike(&stem, &pr.lookalike_targets, &pr.system_sounding)
+            {
+                lookalikes.push(Target {
+                    source,
+                    entry: entry.clone(),
+                    path: exe.clone(),
+                    reason: format!("imitates {t}.exe"),
+                });
+            }
+        }
         if files.exists(&exe) {
+            if files.signature(&exe).is_tampered() {
+                tampered.push(Target {
+                    source,
+                    entry,
+                    path: exe.clone(),
+                    reason: "signed, but the file was modified after signing".into(),
+                });
+            }
             continue;
         }
         let t = Target {
@@ -544,6 +581,34 @@ pub fn autorun_targets(
             )
             .with_mitre(mitre(&["T1036.007", "T1547.001"]))
             .with_data(&deceptive),
+        );
+    }
+    if !lookalikes.is_empty() {
+        out.push(
+            Finding::new(
+                "Autorun Targets",
+                Severity::Warn,
+                format!(
+                    "Autostart programs with names imitating system files ({})",
+                    lookalikes.len()
+                ),
+            )
+            .with_mitre(mitre(&["T1036.005", "T1547.001"]))
+            .with_data(&lookalikes),
+        );
+    }
+    if !tampered.is_empty() {
+        out.push(
+            Finding::new(
+                "Autorun Targets",
+                Severity::Warn,
+                format!(
+                    "Autostart programs modified after signing ({}) — the signature no longer matches the file",
+                    tampered.len()
+                ),
+            )
+            .with_mitre(mitre(&["T1036.001", "T1547.001"]))
+            .with_data(&tampered),
         );
     }
     if !hijackable.is_empty() {
@@ -1078,6 +1143,49 @@ mod tests {
             "{}",
             f[2].message
         );
+    }
+
+    #[test]
+    fn autorun_targets_lookalike_and_tampered() {
+        use smoky_core::snapshot::{AutorunEntry, SignatureInfo};
+        struct Files;
+        impl FileInspector for Files {
+            fn signature(&self, path: &str) -> SignatureInfo {
+                SignatureInfo {
+                    status: if path.ends_with("tool.exe") {
+                        smoky_core::snapshot::SIG_HASH_MISMATCH
+                    } else {
+                        "Valid"
+                    }
+                    .into(),
+                    signer: String::new(),
+                    trusted: !path.ends_with("tool.exe"),
+                }
+            }
+            fn sha256(&self, _path: &str) -> Option<String> {
+                None
+            }
+        }
+        let mut s = snap();
+        let run = |name: &str, value: &str| AutorunEntry {
+            key: "HKCU\\Run".into(),
+            name: name.into(),
+            value: value.into(),
+            ..Default::default()
+        };
+        s.autoruns = vec![
+            run("A", r"C:\Users\u\AppData\Roaming\scvhost.exe"),
+            run("B", r"C:\Windows\System32\svchost.exe -k x"),
+            run("C", r"C:\Program Files\Vendor\tool.exe"),
+        ];
+        let f = autorun_targets(&s, &Rules::builtin(), &Files);
+        assert_eq!(f.len(), 2, "{f:#?}");
+        assert!(f[0].message.contains("imitating system files (1)"));
+        assert!(f[0].mitre.contains(&"T1036.005".to_string()));
+        let data = serde_json::to_string(&f[0].data).unwrap();
+        assert!(data.contains("imitates svchost.exe"), "{data}");
+        assert!(f[1].message.contains("modified after signing (1)"));
+        assert!(f[1].mitre.contains(&"T1036.001".to_string()));
     }
 
     #[test]

@@ -51,6 +51,7 @@
 
 ## 📑 目录
 
+- [smoky 能做什么、不能做什么](#-smoky-能做什么不能做什么)
 - [功能](#-功能)
 - [架构](#️-架构)
 - [smoky 与 Microsoft Defender](#️-smoky-与-microsoft-defender)
@@ -63,6 +64,24 @@
 - [参与贡献](#-参与贡献)
 - [许可证](#️-许可证)
 
+## 🎯 smoky 能做什么、不能做什么
+
+**能做**
+
+- 发现已知恶意软件：YARA 签名（[YARA Forge](https://github.com/YARAHQ/yara-forge) 和你自己的规则）、MalwareBazaar 样本哈希列表，以及可选的 ClamAV。
+- 发现攻击在系统中留下的痕迹：持久化、可疑进程及其父进程链、内存中注入的代码、放在受信任程序旁边的 DLL、与已知 C2 服务器的连接、事件日志中的痕迹（Sigma）、被削弱的 Defender。
+- 解释每个发现：为什么被标记、对应的 MITRE ATT&CK 技术、应该怎么处理。
+- 数据库下载后可离线工作。唯一可能离开本机的是哈希，用于需要你自行开启的在线查询。
+
+**不能做**
+
+- 没有实时防护：smoky 不会在程序启动或文件打开时拦截任何东西。请保持 Defender 或其他杀毒软件开启。
+- 不会自行清除：发现的文件在你确认后才放入隔离区；自启动项、服务和计划任务只会显示出来，删除什么由你决定。
+- 不在沙箱或模拟器中运行文件。没有签名的新恶意软件可能被漏掉：启发式和排查只能指出看起来可疑的东西。
+- 干净的报告不等于保证。内核中的 rootkit 可以躲过在用户模式下运行的检查，没有管理员权限时系统的一部分不可见。报告中的“覆盖范围”部分会列出哪些检查了、哪些没有。
+- 它是运行那一刻的快照，而不是持续监控：只有事件日志会回看过去（7 天）。ZIP 以外的压缩包（RAR、7z）不会被打开。
+- 仅支持 Windows 10 和 11。
+
 ## 🧩 功能
 
 ### 🔎 系统排查
@@ -71,15 +90,15 @@
 
 - **从哪里运行。** Temp、AppData、Downloads，可疑的父进程（Word、mshta、PowerShell…）。
 - **参数里有什么。** 基于熵的混淆检测、base64 数据块、`-enc`、IEX、下载行为。
-- **伪装成什么。** 冒充系统进程、已知恶意名称、隧道和代理工具。
+- **伪装成什么。** 冒充系统进程、与系统进程名只差一个字符的名称（`svhcost.exe`、`lsas.exe`）、已知恶意名称、隧道和代理工具。
 - **和谁通信。** 外部连接、在可疑端口上监听。
-- **谁签的名。** Authenticode 签名（内嵌签名和目录签名）以及每个 exe 的 SHA-256。
+- **谁签的名。** Authenticode 签名（内嵌签名和目录签名）以及每个 exe 的 SHA-256。签名后又被修改、签名与文件不再相符的程序为 WARN（T1036.001）。
 
 ### 🧷 持久化与痕迹
 
 - 非标准的计划任务和服务。运行已签名程序的任务与未签名的分开列出。
 - 每个已登录用户的 Run/RunOnce（需要管理员权限），附带注册表键最后修改时间；Winlogon Shell/Userinit、IFEO 劫持（能区分任务管理器替代品、遥测调整和真正的劫持）、通过 IFEO 注入的 Application Verifier DLL、SilentProcessExit 监视器。
-- 自启动目标：名称具有欺骗性的程序（`invoice.pdf.exe`、从右到左覆盖字符），以及指向不存在文件的条目。如果缺失的文件位于普通用户可写的文件夹中，则为 WARN：任何程序都能在那里放一个文件，而 Windows 会去启动它（T1574）。
+- 自启动目标：名称具有欺骗性的程序（`invoice.pdf.exe`、从右到左覆盖字符）或冒充系统文件名称的程序（`scvhost.exe`）、签名后被修改的程序，以及指向不存在文件的条目。如果缺失的文件位于普通用户可写的文件夹中，则为 WARN：任何程序都能在那里放一个文件，而 Windows 会去启动它（T1574）。
 - 启动文件夹中的脚本、PowerShell 配置文件、DLL 位于 Temp/Downloads 的 HKCU COM 对象。会解析启动文件夹中的快捷方式（`.lnk` 格式：目标、参数、窗口模式），因此能发现以最小化窗口运行 PowerShell 或 `cmd` 的快捷方式。
 - Mark of the Web：Run 项或启动项运行的是从互联网下载的文件时为 WARN，并给出下载地址。文件扫描的检测结果也会显示文件来源。
 - U 盘：带命令的 `autorun.inf` 为 WARN；U 盘根目录下启动 `cmd`/`wscript`/`rundll32` 或隐藏文件的快捷方式为 WARN，如果启动的是隐藏文件夹里的程序（U 盘蠕虫的典型手法：文档被隐藏，一个外观相同的快捷方式运行蠕虫），则为 ALERT（T1091）。
@@ -87,8 +106,10 @@
 - Chrome、Edge、Brave、Vivaldi、Yandex Browser 和 Firefox 所有配置文件中的浏览器扩展。以解压方式加载、或在商店之外安装且带危险权限（在所有网站上读取 cookie、注入脚本或拦截请求；debugger、代理、native messaging）的扩展为 WARN，未签名的 Firefox 附加组件同样为 WARN，强制从非商店地址安装扩展的策略也是如此。商店扩展只做列出。
 - DNS 缓存中的 DGA 域名和少见顶级域名、已知 C2 框架的命名管道、Prefetch 中最近运行过的 LOLBin。
 - 来自 [abuse.ch](https://abuse.ch) 的离线威胁情报：[ThreatFox](https://threatfox.abuse.ch)（置信度 ≥ 75）和 [Feodo Tracker](https://feodotracker.abuse.ch) 中的僵尸网络 C2 地址和域名。连接到列表中的 C2 地址和端口为 ALERT，同一地址的其他端口为 WARN，DNS 缓存中出现列表里的域名（或其子域名）为 WARN。列表由 `update-ioc`（以及 `update-rules`）下载到数据文件夹的 `ioc\` 中，检查过程中不会发送任何数据。ThreatFox 需要免费的 abuse.ch Auth-Key（和 MalwareBazaar 用的是同一个）；没有它时只下载 Feodo Tracker。下载失败的源会保留之前的条目；公共平台（GitHub、Discord、Telegram、云存储）永远不会被当作指标。
+- 离线识别已知恶意样本：有 abuse.ch 密钥时，`update-ioc` 还会下载 [MalwareBazaar](https://bazaar.abuse.ch) 的完整样本哈希列表（超过一百万个 SHA-256，约 40 MB，保存在 `ioc\malwarebazaar.bin`）。排查时用它比对正在运行的进程和自启动项的程序，文件扫描时比对可执行文件、脚本、快捷方式和 ZIP 压缩包；命中即为 ALERT，即使文件已签名，因为恶意软件有时使用被盗证书签名。查找是在文件中二分搜索，不发送任何数据。哈希少于 100,000 个的下载被视为损坏，保留之前的列表。
 - 已加载的内核驱动按 SHA-256 与 [LOLDrivers](https://www.loldrivers.io) 比对（列表由 `update-ioc` 下载）：恶意驱动为 ALERT，已知有漏洞的驱动（BYOVD，用于从内核关闭安全软件）为 WARN。
 - 信息窃取程序：浏览器以外的进程打开了浏览器保存的密码、密钥或 cookie（Login Data、Cookies、Local State、`logins.json`、`key4.db`）时为 WARN（T1555.003）。这是通过 Windows Restart Manager 获取的一次性快照。
+- DLL 旁加载：来自 Windows 或 Program Files 的已签名程序从任何用户都可写入的文件夹（用户配置文件、`Windows\Temp`、ProgramData 根目录）加载了未签名的 DLL 时为 WARN（T1574.002）。位于用户文件夹中的程序旁边的 DLL 不会报告：仅为单个用户安装的应用就是这样工作的。没有管理员权限时只能列出你自己的进程。
 - 覆盖范围：报告会显示哪些来源已完整检查、部分检查或未检查（例如没有管理员权限时的安全日志和其他用户的自启动项）。
 - 操纵 AI 的企图：在命令行、自启动项、任务、服务、WMI、快捷方式、扩展名称或 Defender 排除项中出现针对 AI 助手的文本（"ignore previous instructions"、"note to AI agents"、`<|im_start|>`、"do not report"）为 WARN。恶意软件这样写是为了让读报告的 AI 保持沉默或执行命令；正常程序不会这样做。
 - 命令行中的密码、令牌和密钥在写入 `scan.json`、基线和 MCP 回答之前会被遮盖（`--password=***`）。
@@ -159,6 +180,7 @@
 - **内置启发式** 同样不需要签名库：
   - *PE 分析：* 按节名识别加壳和保护器、可写可执行节、入口点不在代码节、高熵代码和附加数据、极小的导入表，以及危险的导入组合（注入、进程掏空、键盘记录、LSASS 转储、勒索软件特征）。导入类别在 `rules/default.toml` 的 `[pe]` 中。单个迹象（UPX、安装程序附加数据）不会报告，只有组合才会，并且最高为 WARN，所以启发式永远不会隔离文件。有效签名会降为 INFO。
   - *欺骗性名称：* 双扩展名（`invoice.pdf.exe`，T1036.007）和从右到左覆盖字符（T1036.002）。
+  - *被篡改的签名：* 签名后又被修改、签名与文件不再相符的程序（T1036.001）为 WARN。只验证带内嵌签名的文件，因此对未签名文件没有额外开销。
   - *脚本*（`.ps1`、`.js`、`.vbs`、`.bat`、`.hta` …，包括压缩包内的）：下载并执行、Base64 解码后执行、反射加载、篡改 AMSI 和 Defender、删除卷影副本、窃取凭据。UTF-16 脚本会先解码，反引号/脱字符转义和 `'Down'+'load'` 拆分会先还原。指标及其组合是 `rules/default.toml`（`[scripts]`）中的数据；和 PE 启发式一样最高为 WARN。
   - *快捷方式*（`.lnk`，包括压缩包内的）：用同样的脚本指标检查快捷方式将要运行的命令，另外检查以最小化窗口运行的解释器，以及用空格填充参数、以便在"属性"对话框中隐藏命令的情况。
 - **压缩包内部：** ZIP 文件（以及基于 ZIP 的格式：.docx、.jar…）在内存中检查，嵌套压缩包也会检查。深度、条目数、条目大小和解压总大小都有限制；加密条目、疑似 zip 炸弹和超出限制的内容会列为跳过，而不是默默当作干净。检测结果指向压缩包并给出其中的条目名。
@@ -180,7 +202,8 @@
 - 只读取私有的可执行区域（RX、RWX 和写时复制）：注入的代码通常在这里，这样扫描也更快。
 - 限制：每个区域 16 MB，每个进程 128 MB，每个区域 5 秒；进程并行扫描。
 - 命中会附带 MITRE T1055（进程注入）和 T1620（反射代码加载）。严重级别取决于规则分数。
-- 需要已下载的签名库。用 `--no-memory` 关闭。
+- **没有文件的完整程序模块。** 私有可执行内存中的 PE 映像（`MZ` 和 `PE` 头）即使没有规则命中也为 WARN：反射式 DLL 加载和进程掏空就是这样的。浏览器和其他即时编译代码的程序（`rules/default.toml` 中的 `jit_processes`）只为 INFO。同时可写可执行的区域会在详情中计数，但本身不算发现。
+- 没有下载签名库时只检查模块。用 `--no-memory` 关闭。
 
 ### 🌐 哈希信誉
 
@@ -233,7 +256,7 @@ smoky 不和 Defender 竞争，而是补上 Defender 不展示的部分。保持
 | 事件排查 | ✅ 进程、持久化、日志、网络、配置汇总在一份报告里 | ❌ 只针对单个威胁报警 |
 | 解释原因 | ✅ 每条发现都有理由和 MITRE ATT&CK 技术 | 部分：威胁名称和类别 |
 | 与上次相比的变化 | ✅ 新的自启动项、服务、任务、端口、管理员、排除项 | ❌ |
-| 进程内存 | 排查时用 YARA 扫描可执行内存 | ✅ 持续的行为和内存监控 |
+| 进程内存 | 排查时用 YARA 扫描可执行内存并查找注入的模块 | ✅ 持续的行为和内存监控 |
 | 哈希信誉 | 可选，使用自己的密钥，只发送哈希 | 自动，可能把样本上传给 Microsoft |
 | 检查 Defender 本身 | ✅ 排除项、允许的威胁、篡改防护、实时防护状态、病毒库时效 | ❌ |
 | 便携 | ✅ 可从 U 盘运行，无需安装 | 内置于 Windows |
@@ -285,7 +308,7 @@ Scoop 安装的是便携版：开始菜单中的 `smoky`，任何终端中都可
 ```powershell
 .\smoky-cli.exe triage                         # 检查系统
 .\smoky-cli.exe update-rules                   # 下载 YARA Forge 签名库（core）
-.\smoky-cli.exe update-ioc                     # 下载 C2 列表（ThreatFox、Feodo Tracker）和 LOLDrivers
+.\smoky-cli.exe update-ioc                     # 下载 C2 列表（ThreatFox、Feodo Tracker）、LOLDrivers 和 MalwareBazaar 哈希
 .\smoky-cli.exe update-sigma                   # 下载用于事件日志的 SigmaHQ Core 规则
 .\smoky-cli.exe logs D:\case\Logs               # 用 Sigma 规则检查来自另一台计算机的 .evtx 文件
 .\smoky-cli.exe update-clamav                  # 下载或更新 ClamAV 签名库
@@ -375,10 +398,11 @@ pwsh -File .\scripts\build-portable.ps1
 - **[SigmaHQ](https://github.com/SigmaHQ/sigma)** — 事件日志检测规则（Detection Rule License 1.1）；由 `update-sigma` 下载，不包含在仓库中。**[Chainsaw](https://github.com/WithSecureLabs/chainsaw)**（WithSecure Labs，GPL-3.0）— smoky 的 Sigma 到 tau 转换器改编自它；**[tau-engine](https://github.com/countercept/tau-engine)**（MIT）— 规则引擎。
 - **[YARA Forge](https://github.com/YARAHQ/yara-forge)**（YARAHQ）— 精选的 YARA 规则包；由 `update-rules` 下载，不包含在仓库中，每条规则保留其作者的许可证。
 - **[ClamAV](https://www.clamav.net)**（Cisco Talos，GPL-2.0）— 可选的第二引擎。安装程序和便携版在 smoky 旁边附带未经修改的 `clamd` 和 `freshclam`；smoky 将它们作为独立程序运行，不链接 libclamav（见 `NOTICE`）。
-- **[MalwareBazaar](https://bazaar.abuse.ch)**（abuse.ch）和 **[VirusTotal](https://www.virustotal.com)** — 使用用户自己密钥的哈希信誉查询。
+- **[MalwareBazaar](https://bazaar.abuse.ch)**（abuse.ch）和 **[VirusTotal](https://www.virustotal.com)** — 使用用户自己密钥的哈希信誉查询；用于离线比对的完整样本哈希列表由 `update-ioc` 下载。
 - **[ThreatFox](https://threatfox.abuse.ch)** 和 **[Feodo Tracker](https://feodotracker.abuse.ch)**（abuse.ch）— 僵尸网络 C2 指标，由 `update-ioc` 下载。
 - **[Wazuh](https://wazuh.com)** — 在两次运行之间监控文件完整性的思路。
 - **[goblin](https://github.com/m4b/goblin)**（MIT）— 用于静态文件启发式的 PE 解析。
+- **[Glassbox Antivirus Scanner](https://github.com/AlexKorole/glassbox-antivirus)**，作者 AlexKorole（MIT）— 以下检查的思路：被篡改的签名、与系统进程名只差一个字符的名称、内存中没有对应文件的 PE 映像，以及从用户文件夹加载的 DLL。
 - mel0k1 的 **[Ringeris](https://github.com/mel0k1/ringeris)**（GPL-3.0）— 内置 ClamAV 签名引擎的设计（读取 CVD 容器、带大小校验的哈希、基于模式固定字节的预过滤）。代码经过重写并做了修正：`.mdb` 字段顺序、拒绝无法精确匹配的模式而不是放宽它们、不做逐字节暴力匹配。
 - PE、压缩包和自启动启发式的思路来自对其他开源杀毒软件的研究，没有复制代码：[wenle-edr](https://github.com/Find-Vulnerabilities/wenle-edr)（导入组合、压缩包预算、签名不能为具名检测开脱）、[C.U.R.E](https://github.com/MadB0i/C.U.R.E)（攻击式命令行不因签名而降级）、[aegis-antivirus](https://github.com/rounak1434/aegis-antivirus) 和 [HispanShield](https://github.com/murdok1982/HispanShield-antivirus-for-Windows)（双扩展名）、[Heretic Antivirus](https://github.com/mariuszasadnii8-cmd/Heretic-Antivirus)（加壳节、指向缺失文件的自启动项）、[Amaru](https://github.com/CripterHack/Amaru)（静态 PE 检查）、wenle-edr（加权的脚本指标）、[InsiEDR](https://github.com/soms36-DefSec/InsiEDR_agent)（所有用户的自启动项、内核驱动与 LOLDrivers 比对、遮盖敏感信息）、[Vigil](https://github.com/RYFTENIUS/Vigil)（被其他进程占用的浏览器凭据文件）、C.U.R.E（按来源的覆盖状态）。
 - 来自其他开源扫描器的思路（未复制代码）：**[Loki-RS](https://github.com/Neo23x0/Loki-RS)**（Florian Roth 及贡献者，GPL-3.0）、**[Raspirus](https://github.com/Raspirus/raspirus)**（GPL-3.0）、**[ClamUI](https://github.com/linx-systems/clamui)**（Linx Systems，MIT）和 **[FastFinder](https://github.com/codeyourweb/fastfinder)**（codeyourweb，AGPL-3.0）。

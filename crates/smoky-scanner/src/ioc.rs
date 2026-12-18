@@ -7,6 +7,10 @@
 //!   по правилам abuse.ch передаётся в адресе, поэтому адрес не
 //!   логируется.
 //!
+//! - **MalwareBazaar** — полный список SHA-256 образцов (тот же ключ),
+//!   сохраняется отдельно, в `malwarebazaar.bin`, для офлайн-сверки
+//!   хэшей при проверке файлов и триаже.
+//!
 //! Берутся только серверы управления (`botnet_cc`) с высокой
 //! уверенностью; адреса и домены больших платформ (GitHub, облака,
 //! мессенджеры), на которых вредонос лишь хранит файлы, отбрасываются:
@@ -30,6 +34,11 @@ const MIN_CONFIDENCE: u8 = 75;
 pub const FEODO: &str = "Feodo Tracker";
 pub const THREATFOX: &str = "ThreatFox";
 pub const LOLDRIVERS: &str = "LOLDrivers";
+pub const MALWAREBAZAAR: &str = "MalwareBazaar";
+const MALWAREBAZAAR_EXPORT: &str = "https://mb-api.abuse.ch/v2/files/exports";
+/// Меньше — выгрузка явно битая (в полной сотни тысяч хэшей): старый
+/// список остаётся.
+const MIN_MALWAREBAZAAR: usize = 100_000;
 /// Уязвимые и вредоносные драйверы (BYOVD), https://www.loldrivers.io.
 const LOLDRIVERS_URL: &str = "https://www.loldrivers.io/api/drivers.json";
 
@@ -312,6 +321,76 @@ fn download(agent: &ureq::Agent, url: &str, shown: &str) -> Result<Vec<u8>, Upda
         .map_err(|e| UpdateError::Http(format!("{shown}: {}", redact(&e.to_string(), url, shown))))
 }
 
+/// Скачать большой файл с докачкой: сервер abuse.ch обрывает ответ
+/// примерно через 30 секунд, и на медленной сети полная выгрузка за раз не
+/// успевает. Каждая следующая попытка просит остаток (`Range`), `If-Range`
+/// с ETag не даёт склеить куски разных версий файла.
+fn download_resumable(agent: &ureq::Agent, url: &str, shown: &str) -> Result<Vec<u8>, String> {
+    const ATTEMPTS: usize = 10;
+    let err =
+        |e: &dyn std::fmt::Display| format!("{shown}: {}", redact(&e.to_string(), url, shown));
+    let mut data: Vec<u8> = Vec::new();
+    let mut total: Option<u64> = None;
+    let mut etag: Option<String> = None;
+    for _ in 0..ATTEMPTS {
+        let mut req = agent.get(url);
+        if !data.is_empty() {
+            req = req.header("Range", format!("bytes={}-", data.len()));
+            if let Some(t) = &etag {
+                req = req.header("If-Range", t);
+            }
+        }
+        let mut resp = req.call().map_err(|e| err(&e))?;
+        let header = |name: &str| {
+            resp.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+        };
+        if resp.status() == 206 {
+            // Остаток с того места, где оборвалось
+            let start = header("content-range").and_then(|r| {
+                r.strip_prefix("bytes ")?
+                    .split('-')
+                    .next()?
+                    .parse::<u64>()
+                    .ok()
+            });
+            if start != Some(data.len() as u64) {
+                return Err(format!("{shown}: unexpected Content-Range"));
+            }
+        } else {
+            // Целиком (первая попытка, или файл на сервере сменился)
+            data.clear();
+            total = header("content-length").and_then(|l| l.parse().ok());
+            etag = header("etag");
+        }
+        if total.is_some_and(|t| t > MAX_DOWNLOAD) {
+            return Err(format!("{shown}: the file is too large"));
+        }
+        let mut reader = resp.body_mut().with_config().limit(MAX_DOWNLOAD).reader();
+        let mut buf = vec![0u8; 1 << 16];
+        let broken = loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break None,
+                Ok(n) => data.extend_from_slice(&buf[..n]),
+                Err(e) => break Some(e),
+            }
+        };
+        match (total, broken) {
+            (Some(t), _) if data.len() as u64 >= t => return Ok(data),
+            // Без длины полным считается только ответ без обрыва
+            (None, None) => return Ok(data),
+            (_, Some(_)) | (Some(_), None) => continue,
+        }
+    }
+    Err(format!(
+        "{shown}: the download kept breaking off ({} of {} bytes)",
+        data.len(),
+        total.map_or("?".into(), |t| t.to_string())
+    ))
+}
+
 /// Убрать адрес с ключом из текста ошибки.
 fn redact(text: &str, url: &str, shown: &str) -> String {
     text.replace(url, shown)
@@ -319,12 +398,17 @@ fn redact(text: &str, url: &str, shown: &str) -> String {
 
 /// CSV из zip-выгрузки ThreatFox (с пределом распаковки).
 fn csv_from_zip(zip_bytes: &[u8]) -> Result<String, String> {
+    text_from_zip(zip_bytes, ".csv")
+}
+
+/// Первый файл с расширением `ext` из ZIP как текст.
+fn text_from_zip(zip_bytes: &[u8], ext: &str) -> Result<String, String> {
     let mut zip =
         zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).map_err(|e| e.to_string())?;
     for i in 0..zip.len() {
         let mut f = zip.by_index(i).map_err(|e| e.to_string())?;
         let name = f.name().map(|n| n.to_ascii_lowercase()).unwrap_or_default();
-        if !name.ends_with(".csv") {
+        if !name.ends_with(ext) {
             continue;
         }
         let mut bytes = Vec::new();
@@ -333,11 +417,35 @@ fn csv_from_zip(zip_bytes: &[u8]) -> Result<String, String> {
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
         if bytes.len() as u64 > MAX_CSV {
-            return Err("CSV is too large".into());
+            return Err(format!("{ext} file is too large"));
         }
         return Ok(String::from_utf8_lossy(&bytes).into_owned());
     }
-    Err("no CSV in the archive".into())
+    Err(format!("no {ext} file in the archive"))
+}
+
+/// Скачать полный список хэшей MalwareBazaar и сохранить в `dir`.
+/// Возвращает число хэшей; при ошибке старый список не трогается.
+fn update_malwarebazaar(agent: &ureq::Agent, dir: &Path, key: &str) -> Result<usize, String> {
+    let url = format!("{MALWAREBAZAAR_EXPORT}/{key}/sha256_full.txt.zip");
+    let shown = format!("{MALWAREBAZAAR_EXPORT}/<key>/sha256_full.txt.zip");
+    let zip = download_resumable(agent, &url, &shown)?;
+    let list = smoky_core::hashdb::parse_list(&text_from_zip(&zip, ".txt")?);
+    check_malwarebazaar_count(list.len())?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let path = dir.join(smoky_core::hashdb::FILE);
+    crate::store::write_atomic(&path, &smoky_core::hashdb::encode(&list))
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(list.len())
+}
+
+fn check_malwarebazaar_count(n: usize) -> Result<(), String> {
+    if n < MIN_MALWAREBAZAAR {
+        return Err(format!(
+            "only {n} hashes in the download, the previous list is kept"
+        ));
+    }
+    Ok(())
 }
 
 /// Ключ abuse.ch выглядит как набор букв и цифр: всё остальное в адрес
@@ -427,6 +535,7 @@ pub fn update(
     let agent = agent();
     let old = load(dir);
     let mut fresh = Vec::new();
+    let mut malwarebazaar: Option<Result<usize, String>> = None;
 
     log("IOC: Feodo Tracker...");
     let feodo = download(&agent, FEODO_URL, FEODO_URL)
@@ -455,12 +564,14 @@ pub fn update(
                     }
                 });
             fresh.push((THREATFOX, tf));
+            log("IOC: MalwareBazaar...");
+            malwarebazaar = Some(update_malwarebazaar(&agent, dir, key));
         }
         Some(_) => fresh.push((
             THREATFOX,
             Err("the abuse.ch key has unexpected characters".into()),
         )),
-        None => log("IOC: ThreatFox пропущен — нет ключа abuse.ch (тот же, что для MalwareBazaar)"),
+        None => log("IOC: ThreatFox и MalwareBazaar пропущены — нет ключа abuse.ch"),
     }
 
     log("IOC: LOLDrivers...");
@@ -473,7 +584,23 @@ pub fn update(
         });
     fresh.push((LOLDRIVERS, lol));
 
-    let set = merge(&old, fresh);
+    let mut set = merge(&old, fresh);
+    // Список хэшей лежит в своём файле; в наборе — только его состояние
+    if let Some(res) = malwarebazaar {
+        let (count, error) = match res {
+            Ok(n) => (n, String::new()),
+            Err(e) => (
+                smoky_core::hashdb::HashDb::open(&dir.join(smoky_core::hashdb::FILE))
+                    .map_or(0, |d| d.len() as usize),
+                e,
+            ),
+        };
+        set.sources.push(IocSource {
+            name: MALWAREBAZAAR.into(),
+            count,
+            error,
+        });
+    }
     for s in &set.sources {
         if s.error.is_empty() {
             log(&format!("IOC: {} — {} индикаторов", s.name, s.count));
@@ -631,5 +758,11 @@ mod tests {
             "https://x/exports/<key>/full.csv.zip"
         )
         .contains("SECRET"));
+    }
+
+    #[test]
+    fn malwarebazaar_list_too_small_is_rejected() {
+        assert!(check_malwarebazaar_count(5).is_err());
+        assert!(check_malwarebazaar_count(MIN_MALWAREBAZAAR).is_ok());
     }
 }

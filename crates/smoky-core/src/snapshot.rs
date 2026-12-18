@@ -323,16 +323,25 @@ pub struct ServiceInfo {
     pub state: String,
 }
 
+/// Статус подписи файла, изменённого после подписания (TRUST_E_BAD_DIGEST).
+pub const SIG_HASH_MISMATCH: &str = "HashMismatch";
+
 /// Результат проверки Authenticode-подписи.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SignatureInfo {
-    /// `Valid`, `NotSigned`, `Invalid`, `FileNotFound`, `Error`
+    /// `Valid`, `NotSigned`, `HashMismatch`, `Revoked`, `Invalid (0x…)`,
+    /// `FileNotFound`, `Error`
     pub status: String,
     pub signer: String,
     pub trusted: bool,
 }
 
 impl SignatureInfo {
+    /// Подпись есть, но файл изменили после подписания.
+    pub fn is_tampered(&self) -> bool {
+        self.status == SIG_HASH_MISMATCH
+    }
+
     pub fn not_found() -> Self {
         Self {
             status: "FileNotFound".into(),
@@ -461,6 +470,18 @@ pub struct SystemSnapshot {
     /// Подключённые съёмные диски (флешки) и что лежит в их корне.
     #[serde(default)]
     pub removable: Vec<RemovableDrive>,
+    /// DLL, загруженные в процессы, кроме лежащих в Windows и Program
+    /// Files (их слишком много, и подменить их без прав администратора
+    /// нельзя).
+    #[serde(default)]
+    pub modules: Vec<LoadedModule>,
+}
+
+/// DLL, загруженная в процесс.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoadedModule {
+    pub pid: u32,
+    pub path: String,
 }
 
 /// `autorun.inf` в корне съёмного диска.
