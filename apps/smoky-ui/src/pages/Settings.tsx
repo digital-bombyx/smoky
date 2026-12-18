@@ -22,7 +22,7 @@ import { useStore } from "../store";
 
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <details className="card disclosure" id={id} open={id === "general"}>
+    <details className="card disclosure" id={id}>
       <summary>
         {title}
         <ChevronDown size={16} aria-hidden />

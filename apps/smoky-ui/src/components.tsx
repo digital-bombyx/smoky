@@ -44,6 +44,7 @@ import {
   type Verdict,
 } from "./api";
 import { formatBytes, formatDay, plural, useI18n, type I18n } from "./i18n";
+import { messageRu } from "./messages";
 import { useNav } from "./nav";
 import { useStore } from "./store";
 
@@ -312,7 +313,7 @@ function mitreUrl(id: string) {
 }
 
 /** Текст находки: служебные сообщения бэкенда собираем на языке интерфейса. */
-export function findingText(f: Finding, i: Pick<I18n, "t" | "num">): string {
+export function findingText(f: Finding, i: Pick<I18n, "t" | "num" | "lang" | "tCat">): string {
   const { t, num } = i;
   const d = f.data as Record<string, unknown> | null | undefined;
   if (f.category === "Quarantine" && d && typeof d.path === "string") {
@@ -322,7 +323,7 @@ export function findingText(f: Finding, i: Pick<I18n, "t" | "num">): string {
   if (f.category === "File Scan" && d && typeof d.trusted_skipped === "number") {
     return t("scan.trustedSkipped", { n: num(d.trusted_skipped) });
   }
-  return f.message;
+  return i.lang === "ru" ? messageRu(f.category, f.message, i.tCat) : f.message;
 }
 
 function useFindingText() {
