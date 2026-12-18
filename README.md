@@ -48,6 +48,7 @@ It doesn't sit in the background: run it when you want to check the system or a 
 
 ## 📑 Contents
 
+- [What smoky does and doesn't do](#-what-smoky-does-and-doesnt-do)
 - [Features](#-features)
 - [Architecture](#️-architecture)
 - [smoky and Microsoft Defender](#️-smoky-and-microsoft-defender)
@@ -59,6 +60,24 @@ It doesn't sit in the background: run it when you want to check the system or a 
 - [Acknowledgements](#-acknowledgements)
 - [Contributing](#-contributing)
 - [License](#️-license)
+
+## 🎯 What smoky does and doesn't do
+
+**Does**
+
+- Finds known malware: YARA signatures ([YARA Forge](https://github.com/YARAHQ/yara-forge) and your own rules), the MalwareBazaar list of sample hashes and, optionally, ClamAV.
+- Finds what an attack leaves on the system: persistence, suspicious processes and their parent chains, injected code in memory, DLLs slipped next to trusted programs, connections to known C2 servers, traces in the event logs (Sigma), a weakened Defender.
+- Explains every finding: why it was flagged, the MITRE ATT&CK technique, what to do about it.
+- Works offline once the databases are downloaded. The only thing that can leave the machine is a hash for the opt-in online lookup.
+
+**Doesn't**
+
+- No real-time protection: smoky doesn't block anything from starting or opening. Keep Defender or another antivirus on.
+- Doesn't clean up on its own: found files go to quarantine when you say so, autoruns, services and tasks are shown, and you decide what to remove.
+- Doesn't run files in a sandbox or emulator. New malware without signatures may be missed: heuristics and triage only point at what looks suspicious.
+- A clean report isn't a guarantee. A rootkit in the kernel can hide from checks that run in user mode, and without administrator rights part of the system isn't visible. The "Coverage" section of the report lists what was and wasn't checked.
+- It's a snapshot of the moment it runs, not monitoring: only the event logs look back (7 days). Archives other than ZIP (RAR, 7z) aren't opened.
+- Windows 10 and 11 only.
 
 ## 🧩 Features
 
@@ -234,7 +253,7 @@ smoky doesn't compete with Defender, it fills in what Defender doesn't show. Kee
 | Incident triage | ✅ processes, persistence, logs, network, configuration in one report | ❌ alerts on individual threats only |
 | Explains why | ✅ every finding has a reason and MITRE ATT&CK techniques | partly: threat name and category |
 | What changed since last time | ✅ new autoruns, services, tasks, ports, admins, exclusions | ❌ |
-| Process memory | YARA over executable memory during triage | ✅ continuous behavior and memory monitoring |
+| Process memory | YARA and injected modules in executable memory during triage | ✅ continuous behavior and memory monitoring |
 | Hash reputation | opt-in, your own key, only the hash is sent | automatic, may upload samples to Microsoft |
 | Checks Defender itself | ✅ exclusions, allowed threats, tamper protection, real-time state, signature age | ❌ |
 | Portable | ✅ runs from a USB stick, no install | built into Windows |
