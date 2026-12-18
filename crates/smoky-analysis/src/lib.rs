@@ -13,6 +13,7 @@ pub mod defense;
 pub mod fim;
 pub mod ioc;
 pub mod process;
+pub mod sideload;
 pub mod sigma;
 pub mod usb;
 pub mod winpath;
@@ -56,6 +57,7 @@ pub fn analyze(
     findings.extend(defense::config(snapshot, rules));
     findings.extend(browser::extensions(snapshot));
     findings.extend(browser::credential_access(snapshot));
+    findings.extend(sideload::check(snapshot, files));
     findings.extend(ai_bait::instructions_to_ai(snapshot, rules));
     findings.push(coverage::report(snapshot));
     findings

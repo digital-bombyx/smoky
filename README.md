@@ -86,6 +86,7 @@ It doesn't sit in the background: run it when you want to check the system or a 
 - Offline threat intel from [abuse.ch](https://abuse.ch): botnet C2 addresses and domains from [ThreatFox](https://threatfox.abuse.ch) (confidence ≥ 75) and [Feodo Tracker](https://feodotracker.abuse.ch). A connection to a listed C2 address and port is ALERT, to the same address on another port WARN, a listed domain (or its subdomain) in the DNS cache WARN. Lists are downloaded by `update-ioc` (and together with `update-rules`) into `ioc\` in the data folder, nothing is sent during the check. ThreatFox needs the free abuse.ch Auth-Key, the same one as for MalwareBazaar; without it only Feodo Tracker is downloaded. A feed that fails keeps its previous entries; shared platforms (GitHub, Discord, Telegram, cloud storage) are never treated as indicators.
 - Loaded kernel drivers checked against [LOLDrivers](https://www.loldrivers.io) by SHA-256 (the list is downloaded by `update-ioc`): a malicious driver is ALERT, a known vulnerable one (BYOVD, used to switch off security software from the kernel) is WARN.
 - Infostealers: a process other than the browser holding the browser's saved passwords, keys or cookies open (Login Data, Cookies, Local State, `logins.json`, `key4.db`) is WARN (T1555.003). It's a one-time snapshot through Windows Restart Manager.
+- DLL sideloading: a signed program from Windows or Program Files that has loaded an unsigned DLL from a folder any user can write to (user profiles, `Windows\Temp`, the root of ProgramData) is WARN (T1574.002). DLLs next to a program that itself lives in a user folder aren't reported: that's how per-user apps work. Without administrator rights only your own processes are listed.
 - Coverage: the report shows which sources were checked fully, partly or not at all (for example the Security log and other users' autoruns without administrator rights).
 - Attempts to manipulate AI: text addressed to an AI assistant ("ignore previous instructions", "note to AI agents", `<|im_start|>`, "do not report") in command lines, autoruns, tasks, services, WMI, shortcuts, extension names or Defender exclusions — WARN. Malware writes this to make an AI that reads the report stay silent or run a command; normal programs don't.
 - Passwords, tokens and keys in command lines are masked (`--password=***`) before they get into `scan.json`, the baseline and MCP answers.
@@ -178,7 +179,8 @@ Triage also runs the YARA rules over the memory of running processes. That's whe
 - Only private executable regions are read (RX, RWX and copy-on-write): that's where injected code ends up, and it keeps the scan fast.
 - Limits: 16 MB per region, 128 MB per process, 5 seconds per region; processes are scanned in parallel.
 - Hits come with MITRE T1055 (process injection) and T1620 (reflective code loading). Severity follows the rule's score.
-- Needs the downloaded signature database. Turn off with `--no-memory`.
+- **A whole program module without a file.** A PE image (`MZ` and `PE` headers) in private executable memory is WARN even when no rule matches: that's how reflective DLL loading and process hollowing look. In browsers and other programs that compile code on the fly (`jit_processes` in `rules/default.toml`) it's only INFO. Regions that are writable and executable at once are counted in the details but aren't a finding by themselves.
+- Without the downloaded signature database only the module check runs. Turn off with `--no-memory`.
 
 ### 🌐 Hash reputation
 

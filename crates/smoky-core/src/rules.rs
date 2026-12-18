@@ -245,6 +245,8 @@ struct RawProcesses {
     #[serde(default)]
     lookalike_targets: Vec<String>,
     #[serde(default)]
+    jit_processes: Vec<String>,
+    #[serde(default)]
     user_whitelist: Vec<String>,
     risky_parents: Vec<String>,
     #[serde(default)]
@@ -339,6 +341,8 @@ pub struct ProcessRules {
     pub system_sounding: HashSet<String>,
     /// Имена, подделки которых с одной опечаткой ищем (без `.exe`).
     pub lookalike_targets: Vec<String>,
+    /// Процессы с JIT-компиляцией (с `.exe`): модуль в их памяти — INFO.
+    pub jit_processes: Vec<String>,
     pub user_whitelist: HashSet<String>,
     pub risky_parents: HashSet<String>,
     pub trusted_launchers: HashSet<String>,
@@ -461,6 +465,7 @@ impl Rules {
                 .iter()
                 .map(|s| s.to_lowercase())
                 .collect(),
+            jit_processes: p.jit_processes.iter().map(|s| s.to_lowercase()).collect(),
             user_whitelist: lower_set(p.user_whitelist),
             risky_parents: lower_set(p.risky_parents),
             trusted_launchers: lower_set(p.trusted_launchers),

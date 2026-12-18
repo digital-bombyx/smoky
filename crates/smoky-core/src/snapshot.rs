@@ -470,6 +470,18 @@ pub struct SystemSnapshot {
     /// Подключённые съёмные диски (флешки) и что лежит в их корне.
     #[serde(default)]
     pub removable: Vec<RemovableDrive>,
+    /// DLL, загруженные в процессы, кроме лежащих в Windows и Program
+    /// Files (их слишком много, и подменить их без прав администратора
+    /// нельзя).
+    #[serde(default)]
+    pub modules: Vec<LoadedModule>,
+}
+
+/// DLL, загруженная в процесс.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoadedModule {
+    pub pid: u32,
+    pub path: String,
 }
 
 /// `autorun.inf` в корне съёмного диска.

@@ -14,6 +14,7 @@ pub mod events;
 pub mod files;
 pub mod fim;
 pub mod memory;
+pub mod modules;
 pub mod network;
 pub mod persistence;
 pub mod process;
@@ -39,7 +40,7 @@ pub fn collect_cancellable(
     progress: Progress<'_>,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<SystemSnapshot> {
-    const STEPS: usize = 16;
+    const STEPS: usize = 17;
     #[cfg(windows)]
     com_init();
     let env = system::env_paths();
@@ -91,6 +92,8 @@ pub fn collect_cancellable(
     let browser_file_holders = browsers::credential_holders();
     progress(16, STEPS, "Checking removable drives")?;
     let removable = removable::collect();
+    progress(17, STEPS, "Listing DLLs loaded into processes")?;
+    let modules = modules::collect(&processes, self_pid, &env);
 
     Some(SystemSnapshot {
         collected_at: Some(chrono::Local::now()),
@@ -115,6 +118,7 @@ pub fn collect_cancellable(
         drivers,
         browser_file_holders,
         removable,
+        modules,
     })
 }
 

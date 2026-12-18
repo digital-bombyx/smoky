@@ -129,6 +129,10 @@ pub fn sources(s: &SystemSnapshot) -> Vec<Source> {
             "Browser extensions",
             "only profiles this user can read; other users' profiles need administrator rights",
         ),
+        need_admin(
+            "DLLs loaded into processes",
+            "only this user's processes; system and other users' processes need administrator rights",
+        ),
     ]
 }
 
@@ -210,7 +214,7 @@ mod tests {
         });
         s.defense.exclusions = Some(Default::default());
         let f = report(&s);
-        assert!(f.message.starts_with("Checked 15 of 15"), "{}", f.message);
+        assert!(f.message.starts_with("Checked 16 of 16"), "{}", f.message);
         let mut s = snap(true);
         s.services.clear();
         assert!(report(&s).message.contains("failed"));

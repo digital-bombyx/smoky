@@ -89,6 +89,7 @@
 - 来自 [abuse.ch](https://abuse.ch) 的离线威胁情报：[ThreatFox](https://threatfox.abuse.ch)（置信度 ≥ 75）和 [Feodo Tracker](https://feodotracker.abuse.ch) 中的僵尸网络 C2 地址和域名。连接到列表中的 C2 地址和端口为 ALERT，同一地址的其他端口为 WARN，DNS 缓存中出现列表里的域名（或其子域名）为 WARN。列表由 `update-ioc`（以及 `update-rules`）下载到数据文件夹的 `ioc\` 中，检查过程中不会发送任何数据。ThreatFox 需要免费的 abuse.ch Auth-Key（和 MalwareBazaar 用的是同一个）；没有它时只下载 Feodo Tracker。下载失败的源会保留之前的条目；公共平台（GitHub、Discord、Telegram、云存储）永远不会被当作指标。
 - 已加载的内核驱动按 SHA-256 与 [LOLDrivers](https://www.loldrivers.io) 比对（列表由 `update-ioc` 下载）：恶意驱动为 ALERT，已知有漏洞的驱动（BYOVD，用于从内核关闭安全软件）为 WARN。
 - 信息窃取程序：浏览器以外的进程打开了浏览器保存的密码、密钥或 cookie（Login Data、Cookies、Local State、`logins.json`、`key4.db`）时为 WARN（T1555.003）。这是通过 Windows Restart Manager 获取的一次性快照。
+- DLL 旁加载：来自 Windows 或 Program Files 的已签名程序从任何用户都可写入的文件夹（用户配置文件、`Windows\Temp`、ProgramData 根目录）加载了未签名的 DLL 时为 WARN（T1574.002）。位于用户文件夹中的程序旁边的 DLL 不会报告：仅为单个用户安装的应用就是这样工作的。没有管理员权限时只能列出你自己的进程。
 - 覆盖范围：报告会显示哪些来源已完整检查、部分检查或未检查（例如没有管理员权限时的安全日志和其他用户的自启动项）。
 - 操纵 AI 的企图：在命令行、自启动项、任务、服务、WMI、快捷方式、扩展名称或 Defender 排除项中出现针对 AI 助手的文本（"ignore previous instructions"、"note to AI agents"、`<|im_start|>`、"do not report"）为 WARN。恶意软件这样写是为了让读报告的 AI 保持沉默或执行命令；正常程序不会这样做。
 - 命令行中的密码、令牌和密钥在写入 `scan.json`、基线和 MCP 回答之前会被遮盖（`--password=***`）。
@@ -181,7 +182,8 @@
 - 只读取私有的可执行区域（RX、RWX 和写时复制）：注入的代码通常在这里，这样扫描也更快。
 - 限制：每个区域 16 MB，每个进程 128 MB，每个区域 5 秒；进程并行扫描。
 - 命中会附带 MITRE T1055（进程注入）和 T1620（反射代码加载）。严重级别取决于规则分数。
-- 需要已下载的签名库。用 `--no-memory` 关闭。
+- **没有文件的完整程序模块。** 私有可执行内存中的 PE 映像（`MZ` 和 `PE` 头）即使没有规则命中也为 WARN：反射式 DLL 加载和进程掏空就是这样的。浏览器和其他即时编译代码的程序（`rules/default.toml` 中的 `jit_processes`）只为 INFO。同时可写可执行的区域会在详情中计数，但本身不算发现。
+- 没有下载签名库时只检查模块。用 `--no-memory` 关闭。
 
 ### 🌐 哈希信誉
 

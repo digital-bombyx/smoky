@@ -1117,8 +1117,22 @@ const categories: Record<string, { ru: string; what: [string, string]; todo?: [s
   },
   "Memory Scan": {
     ru: "Память процессов",
-    what: ["YARA signatures matched the memory of a process.", "Сигнатуры YARA сработали на памяти процесса."],
+    what: [
+      "YARA signatures matched the memory of a process, or its memory holds a whole program module that has no file on disk: this is how injected code looks.",
+      "Сигнатуры YARA сработали на памяти процесса, или в его памяти лежит целый модуль программы, у которого нет файла на диске: так выглядит внедрённый код.",
+    ],
     todo: ["Scan the process file and check it online; end a confirmed process.", "Проверьте файл процесса и его хэш онлайн; подтверждённый процесс завершите."],
+  },
+  "DLL Sideloading": {
+    ru: "Подмена DLL",
+    what: [
+      "A signed program from Windows or Program Files has loaded an unsigned DLL from a folder any program can write to. Malware does this to run its code under a trusted program's name.",
+      "Подписанная программа из Windows или Program Files загрузила неподписанную DLL из папки, куда может писать любая программа. Так вредонос запускает свой код под видом доверенной программы.",
+    ],
+    todo: [
+      "Check what installed this DLL. If you don't know it, scan the file and check its hash online; if confirmed, end the process and delete the DLL.",
+      "Выясните, откуда взялась эта DLL. Если она вам незнакома, проверьте файл и его хэш онлайн; если подтвердится, завершите процесс и удалите DLL.",
+    ],
   },
   "File Scan": {
     ru: "Проверка файлов",
@@ -1148,6 +1162,7 @@ const steps: Record<string, string> = {
   "Checking browser extensions": "Проверяю расширения браузеров",
   "Checking loaded drivers": "Проверяю загруженные драйверы",
   "Checking removable drives": "Проверяю съёмные диски",
+  "Listing DLLs loaded into processes": "Собираю DLL, загруженные в процессы",
   "Checking file integrity": "Проверяю целостность системных файлов",
   "Scanning process memory with YARA": "Проверяю память процессов сигнатурами",
 };
@@ -1212,6 +1227,7 @@ const mitre: Record<string, [string, string]> = {
   "T1564.001": ["Hidden Files and Directories", "Скрытые файлы и папки"],
   "T1564.003": ["Hidden Window", "Скрытое окно"],
   T1574: ["Hijack Execution Flow", "Перехват потока выполнения"],
+  "T1574.002": ["DLL Side-Loading", "Подмена DLL рядом с программой"],
   T1622: ["Debugger Evasion", "Обход отладчика"],
 };
 
