@@ -568,7 +568,16 @@ mod imp {
             av_product_exes: av_product_exes(),
             firewall_products: security_center("FirewallProduct"),
             firewall_inbound_allow: firewall_inbound_allow(),
+            dev_drive_av_blocked: dev_drive_av_blocked(),
         }
+    }
+
+    /// Нет значения — по умолчанию антивирус на Dev Drive работает.
+    fn dev_drive_av_blocked() -> bool {
+        RegKey::predef(HKEY_LOCAL_MACHINE)
+            .open_subkey(r"SYSTEM\CurrentControlSet\Control\FilterManager")
+            .and_then(|k| k.get_value::<u32, _>("FltmgrDevDriveAllowAntivirusFilter"))
+            .is_ok_and(|v| v == 0)
     }
 
     /// Задания BITS всех пользователей (без прав — только свои).
