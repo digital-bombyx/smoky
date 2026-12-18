@@ -367,3 +367,117 @@ export function messageRu(category: string, message: string, tCat: (c: string) =
   }
   return message;
 }
+
+// ── Описания правил smoky и причины пропуска файлов ──
+// Описание эвристики — найденные признаки через «; »; признаки берутся из
+// `rules/default.toml` (scripts.indicators, pe.capabilities) и из кода
+// сканера. Описания чужих правил (YARA Forge, ClamAV) не переводятся.
+
+const reasons: [RegExp, Ru][] = [];
+const reason = (en: string, ru: Ru) => reasons.push([compile(en), ru]);
+const skips: [RegExp, Ru][] = [];
+const skipReason = (en: string, ru: Ru) => skips.push([compile(en), ru]);
+
+function compile(en: string): RegExp {
+  return new RegExp(`^${en.split("{}").map(esc).join("(.+?)")}$`, "s");
+}
+
+function first(list: [RegExp, Ru][], text: string): string | null {
+  for (const [re, ru] of list) {
+    const m = re.exec(text);
+    if (m) return fill(ru, m, (c) => c);
+  }
+  return null;
+}
+
+// Скрипты (scripts.indicators)
+reason("Downloads data from the internet", "Скачивает данные из интернета");
+reason("Runs code built at run time (Invoke-Expression, eval)", "Выполняет код, собранный во время работы (Invoke-Expression, eval)");
+reason("Decodes Base64 or embedded encoded data", "Декодирует Base64 или встроенные закодированные данные");
+reason("Loads code into memory (reflection, Win32 API)", "Загружает код в память (reflection, Win32 API)");
+reason("Tampers with AMSI (antivirus script scanning)", "Вмешивается в AMSI (проверку скриптов антивирусом)");
+reason("Disables Microsoft Defender or adds exclusions", "Отключает Microsoft Defender или добавляет исключения");
+reason("Deletes shadow copies or disables recovery", "Удаляет теневые копии или отключает восстановление");
+reason("Mentions credential dumping (Mimikatz, LSASS, SAM)", "Упоминает кражу учётных данных (Mimikatz, LSASS, SAM)");
+reason("Starts hidden windows", "Запускает скрытые окна");
+reason("Builds strings from character codes (obfuscation)", "Собирает строки из кодов символов (обфускация)");
+reason(
+  "Runs decoded or character-built code (eval of atob/unescape/fromCharCode)",
+  "Выполняет декодированный или собранный из символов код (eval от atob/unescape/fromCharCode)",
+);
+reason("Sets up autostart (Run key, scheduled task, Startup folder)", "Настраивает автозапуск (ключ Run, задание планировщика, папка автозагрузки)");
+reason("Starts programs", "Запускает программы");
+reason("Deletes itself after running", "Удаляет себя после запуска");
+reason("Downloads and runs code in memory", "Скачивает и выполняет код в памяти");
+reason("Decodes and runs hidden code", "Декодирует и выполняет скрытый код");
+reason("Downloads and loads code into memory", "Скачивает и загружает код в память");
+reason("Downloads and starts a program", "Скачивает и запускает программу");
+// Ярлыки
+reason("Shortcut launches a command interpreter with arguments", "Ярлык запускает интерпретатор команд с аргументами");
+reason("Interpreter window is minimized and not activated", "Окно интерпретатора свёрнуто и не активируется");
+reason("Arguments are padded with whitespace to hide the command", "Аргументы дополнены пробелами, чтобы спрятать команду");
+// Программы (PE и pe.capabilities)
+reason("Malformed import table", "Повреждённая таблица импорта");
+reason("Packed or protected: {}", "Упакован или защищён: {1}");
+reason("Writable and executable section: {}", "Секция доступна на запись и исполнение: {1}");
+reason("Entry point outside of all sections", "Точка входа вне всех секций");
+reason("Entry point in non-code section {}", "Точка входа в секции без кода {1}");
+reason("Entry point in the last section {}", "Точка входа в последней секции {1}");
+reason("High-entropy code section: {}", "Секция кода с высокой энтропией: {1}");
+reason("Large encrypted or compressed overlay: {} KB, entropy {}", "Большой зашифрованный или сжатый оверлей: {1} КБ, энтропия {2}");
+reason("Tiny import table ({} functions) resolving APIs at run time", "Крошечная таблица импорта (функций: {1}), API ищутся во время работы");
+reason("Process injection APIs (alloc + write + remote thread/APC)", "API внедрения в процесс (выделение + запись + удалённый поток/APC)");
+reason("Process hollowing APIs (unmap + set context + resume)", "API подмены процесса (unmap + set context + resume)");
+reason(
+  "Keylogger APIs (low-level keyboard hook + foreground window + key translation)",
+  "API кейлоггера (низкоуровневый перехват клавиатуры + активное окно + перевод клавиш)",
+);
+reason("Process memory dump API (MiniDumpWriteDump) with process access", "API дампа памяти процесса (MiniDumpWriteDump) с доступом к процессам");
+reason("Ransomware shape (crypto + file enumeration + move or delete)", "Набор API шифровальщика (криптография + перебор файлов + перемещение или удаление)");
+reason("Several anti-debugging checks", "Несколько проверок на отладчик");
+// Имена файлов
+reason("Right-to-left override character in file name ({})", "Символ смены направления текста (RLO) в имени файла ({1})");
+reason("Double extension: .{} disguised as .{}", "Двойное расширение: .{1} под видом .{2}");
+// Готовые описания
+reason(
+  "Known malware sample: the file's SHA-256 is in the MalwareBazaar database",
+  "Известный образец вредоносного ПО: SHA-256 файла есть в базе MalwareBazaar",
+);
+reason(
+  "Signed, but the file was modified after signing: the signature no longer matches the file",
+  "Подписан, но файл изменён после подписи: подпись больше не совпадает с файлом",
+);
+reason(
+  "Executable module (PE image) in private executable memory, not backed by a file ({} region(s)): a sign of code injection",
+  "Исполняемый модуль (PE-образ) в частной исполняемой памяти без файла (областей: {1}): признак внедрения кода",
+);
+
+/** Описание совпадения на русском: только правила самого smoky. */
+export function descriptionRu(rule: string, description: string): string {
+  if (!rule.startsWith("SMOKY_")) return description;
+  // Признаки через «; » переводятся по одному: шаблон с подстановкой
+  // захватил бы всю строку. Ярлык: «признаки. Runs: команда»
+  const runs = description.indexOf(". Runs: ");
+  const head = runs >= 0 ? description.slice(0, runs) : description;
+  const parts = head.split("; ").map((p) => first(reasons, p) ?? p);
+  return parts.join("; ") + (runs >= 0 ? `. Запускает: ${description.slice(runs + 8)}` : "");
+}
+
+skipReason("link not followed", "ссылка не открывалась");
+skipReason("larger than {} MB", "больше {1} МБ");
+skipReason("scan timed out", "проверка не уложилась во время");
+skipReason("encrypted entry", "зашифрованный файл");
+skipReason("unpacked size over {} MB", "после распаковки больше {1} МБ");
+skipReason("compression ratio {}:1 — possible zip bomb", "степень сжатия {1}:1 — возможно, zip-бомба");
+skipReason("real unpacked size is larger than declared", "после распаковки больше, чем заявлено в архиве");
+skipReason("nested archive deeper than {}", "вложенный архив глубже {1} уровней");
+skipReason("nested archive: {}", "вложенный архив: {1}");
+skipReason("archive contents not checked: {}", "содержимое архива не проверено: {1}");
+skipReason("in archive: {} entr(ies) timed out", "в архиве: не уложились во время файлов — {1}");
+
+/** Причина пропуска файла на русском; ошибки системы — как есть. */
+export function skipReasonRu(text: string): string {
+  const m = /^in archive: (.*)$/s.exec(text);
+  if (m && !/ entr\(ies\) timed out$/.test(text)) return `в архиве: ${skipReasonRu(m[1])}`;
+  return first(skips, text) ?? text;
+}

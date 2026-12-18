@@ -44,7 +44,7 @@ import {
   type Verdict,
 } from "./api";
 import { formatBytes, formatDay, plural, useI18n, type I18n } from "./i18n";
-import { messageRu } from "./messages";
+import { descriptionRu, messageRu } from "./messages";
 import { useNav } from "./nav";
 import { useStore } from "./store";
 
@@ -631,7 +631,7 @@ export function DetectionItem({ d, quarantineId }: { d: Detection; quarantineId?
                 {t("scan.inArchive")} <code>{m.location}</code>
               </span>
             )}
-            {m.description && <span className="muted"> — {m.description}</span>}
+            {m.description && <span className="muted"> — {lang === "ru" ? descriptionRu(m.rule, m.description) : m.description}</span>}
           </div>
         ))}
         {state !== "done" && (

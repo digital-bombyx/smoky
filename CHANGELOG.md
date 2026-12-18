@@ -16,7 +16,7 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 
 ### Changed
 
-- Russian interface: finding messages are translated too ("Защита в реальном времени ОТКЛЮЧЕНА" instead of "Real-time protection is DISABLED"). Paths, rule names, Sigma rule titles and established terms (LOLBin, IFEO, C2) stay as they are; reports, the CLI and MCP keep English messages.
+- Russian interface: finding messages are translated too ("Защита в реальном времени ОТКЛЮЧЕНА" instead of "Real-time protection is DISABLED"). So are descriptions of smoky's own rules (heuristic reasons) and reasons for skipped files; two skip reasons the backend wrote in Russian are now English in the English interface. Paths, rule names, Sigma rule titles, descriptions of downloaded rules and established terms (LOLBin, IFEO, C2) stay as they are; reports, the CLI and MCP keep English messages.
 - More compact desktop interface. Settings sections, General included, and advanced diagnostic tools now expand in place on click. Overview now groups the latest system and file results, distinguishes warnings from alerts, and keeps rule updates in expandable rows. Both checks and individual reports remain accessible from Overview.
 
 ## [0.4.0] — 2026-12-17
