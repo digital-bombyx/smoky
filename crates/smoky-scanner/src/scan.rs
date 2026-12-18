@@ -390,7 +390,10 @@ fn scan_one(
     };
     let size = meta.len();
     if size > opts.max_file_size {
-        return skip(format!("larger than {} MB", opts.max_file_size / (1024 * 1024)));
+        return skip(format!(
+            "larger than {} MB",
+            opts.max_file_size / (1024 * 1024)
+        ));
     }
     if opts.cache.as_ref().is_some_and(|c| c.is_clean(path, &meta)) {
         return (Outcome::Cached(size), Vec::new());
