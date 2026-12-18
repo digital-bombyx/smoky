@@ -89,8 +89,8 @@
 `smoky-cli triage` 对系统做一次快照，并用一组启发式规则给每个进程打分：
 
 - **从哪里运行。** Temp、AppData、Downloads，可疑的父进程（Word、mshta、PowerShell…）。
-- **参数里有什么。** 基于熵的混淆检测、base64 数据块、`-enc`、IEX、下载行为。
-- **伪装成什么。** 冒充系统进程、与系统进程名只差一个字符的名称（`svhcost.exe`、`lsas.exe`）、已知恶意名称、隧道和代理工具。
+- **参数里有什么。** 基于熵的混淆检测、base64 数据块、`-enc`、IEX、下载行为、用空引号拆开的命令名（`p""owershell`）、把 curl 输出直接交给 shell、用 curl 访问 Telegram 机器人、直接下载到启动文件夹或从裸 IP 地址下载。
+- **伪装成什么。** 冒充系统进程（包括从 System32 以外启动的 WerFault、dllhost、rundll32、mshta、wscript 和 cmd）、与系统进程名只差一个字符的名称（`svhcost.exe`、`lsas.exe`）、已知恶意名称、隧道和代理工具。
 - **和谁通信。** 外部连接、在可疑端口上监听。
 - **谁签的名。** Authenticode 签名（内嵌签名和目录签名）以及每个 exe 的 SHA-256。签名后又被修改、签名与文件不再相符的程序为 WARN（T1036.001）。
 
@@ -99,7 +99,8 @@
 - 非标准的计划任务和服务。运行已签名程序的任务与未签名的分开列出。
 - 每个已登录用户的 Run/RunOnce（需要管理员权限），附带注册表键最后修改时间；Winlogon Shell/Userinit、IFEO 劫持（能区分任务管理器替代品、遥测调整和真正的劫持）、通过 IFEO 注入的 Application Verifier DLL、SilentProcessExit 监视器。
 - 自启动目标：名称具有欺骗性的程序（`invoice.pdf.exe`、从右到左覆盖字符）或冒充系统文件名称的程序（`scvhost.exe`）、签名后被修改的程序，以及指向不存在文件的条目。如果缺失的文件位于普通用户可写的文件夹中，则为 WARN：任何程序都能在那里放一个文件，而 Windows 会去启动它（T1574）。
-- 启动文件夹中的脚本、PowerShell 配置文件、DLL 位于 Temp/Downloads 的 HKCU COM 对象。会解析启动文件夹中的快捷方式（`.lnk` 格式：目标、参数、窗口模式），因此能发现以最小化窗口运行 PowerShell 或 `cmd` 的快捷方式。
+- ClickFix 和 FileFix：伪造的“我不是机器人”或“打开文档”页面诱使用户把命令粘贴到“运行”对话框（Win+R）或资源管理器地址栏。Windows 会记住这些命令；启动 PowerShell、mshta、curl 或 cmd 并带有下载、编码命令、隐藏窗口或伪造验证注释的命令为 ALERT（T1204.004）。
+- 启动文件夹中的脚本、PowerShell 配置文件、DLL 位于 Temp/Downloads 的 HKCU COM 对象、指向脚本或网址而不是文件的用户类型库（ALERT，T1546.015）。会解析启动文件夹中的快捷方式（`.lnk` 格式：目标、参数、窗口模式），因此能发现以最小化窗口运行 PowerShell 或 `cmd` 的快捷方式。
 - Mark of the Web：Run 项或启动项运行的是从互联网下载的文件时为 WARN，并给出下载地址。文件扫描的检测结果也会显示文件来源。
 - U 盘：带命令的 `autorun.inf` 为 WARN；U 盘根目录下启动 `cmd`/`wscript`/`rundll32` 或隐藏文件的快捷方式为 WARN，如果启动的是隐藏文件夹里的程序（U 盘蠕虫的典型手法：文档被隐藏，一个外观相同的快捷方式运行蠕虫），则为 ALERT（T1091）。
 - WMI 事件订阅，以及从更新服务器以外的地址下载的 BITS 任务。
@@ -116,7 +117,7 @@
 
 ### 🛡️ 系统防护
 
-- **Defender：** 实时防护、篡改防护、病毒库时效、排除项、允许的威胁（"在设备上允许"会放行以该名称检测到的所有文件；恶意软件名称为 ALERT）。如果安全中心里注册了第三方杀毒软件，Defender 关闭不会被标记。
+- **Defender：** 实时防护、篡改防护、病毒库时效、排除项、允许的威胁（"在设备上允许"会放行以该名称检测到的所有文件；恶意软件名称为 ALERT）。如果安全中心里注册了第三方杀毒软件，Defender 关闭不会被标记。禁止杀毒软件扫描开发驱动器（Dev Drive）为 WARN：其中的文件会绕过实时防护。
 - **事件日志，最近 24 小时：** 密码暴力破解、新建用户账户、安全日志被清除、关键事件汇总。
 - **用 Sigma 规则检查事件日志，最近 7 天：** 用 [SigmaHQ](https://github.com/SigmaHQ/sigma) Core 规则包（约 1100 条 high 和 critical 级规则）检查 Windows 事件日志（Security、System、PowerShell、Defender、任务计划程序、已安装时的 Sysmon 等）。即使程序事后清理了自己，也能发现已经发生过的事：编码的 PowerShell、黑客工具服务、被清除的日志、Defender 的检测记录。critical 规则为 ALERT，high 为 WARN；每条发现都会给出规则、作者和已知误报，并附最多 20 个事件。用 `update-sigma` 或概览页上的按钮下载规则；转换器来自 [Chainsaw](https://github.com/WithSecureLabs/chainsaw)。没有 Sysmon 时，进程类规则使用事件 4688，而 Windows 默认不记录它：汇总发现会说明你的日志缺少哪些记录，而"设置 → Windows 日志记录"可以一键开启这些记录（带命令行的进程创建、PowerShell 脚本块、计划任务审核；通过 UAC）。之前的设置会被保存，"恢复原样"会准确地还原它们。在规则文件的 `[sigma]` 中设置时间窗口并关闭吵闹的规则；`--no-sigma` 跳过这一步。
 - **关联规则：** 有些攻击只能从多个事件的组合中看出来，所以 smoky 自带了 [Sigma 关联规则](crates/smoky-sigma/rules/correlations.yml)：密码猜测（10 分钟内同一地址 20 次网络或 RDP 登录失败）以及随后的成功登录（ALERT）、密码喷洒（同一地址尝试 10 个用户名）、新账户被加入 Administrators 组、一小时内创建又删除的账户、安装服务后清除 Security 日志（ALERT）、Defender 检测到威胁后实时保护被关闭、几分钟内创建又删除的计划任务。引擎遵循 Sigma 关联规范（`event_count`、`value_count`、`temporal`、`temporal_ordered`、`group-by`、`aliases`、关联链），因此一旦下载的规则包中包含 SigmaHQ 关联规则，它们也能生效（Core 目前还没有）。和其他规则一样，可以在 `skip_ids` 中按 id 关闭。
@@ -234,8 +235,8 @@
 <p align="center"><img src="docs/images/architecture.zh-CN.svg" alt="smoky 架构：各入口调用 smoky-app，由它驱动 smoky-collectors、smoky-analysis 和 smoky-scanner" width="960"></p>
 
 - **smoky-core：** 共享类型：发现、严重级别、报告；解析 `.lnk` 快捷方式和 Mark of the Web，遮盖命令行中的敏感信息。
-- **smoky-collectors：** 通过 Windows API、WMI 和注册表读取系统信息，还包括内核驱动、所有配置文件中的浏览器扩展、可移动驱动器，以及 Sigma 规则需要的事件日志事件。只收集事实，不做判断。
-- **smoky-analysis：** 把事实变成发现：启发式、`rules/default.toml` 中的 MITRE 规则、与离线 IOC 列表（ThreatFox、Feodo Tracker、LOLDrivers）比对、与上次运行比较、文件完整性、覆盖范围报告、命中的 Sigma 规则生成的发现。
+- **smoky-collectors：** 通过 Windows API、WMI 和注册表读取系统信息，还包括内核驱动、加载到进程中的 DLL、所有配置文件中的浏览器扩展、可移动驱动器、“运行”对话框和资源管理器地址栏的历史，以及 Sigma 规则需要的事件日志事件。只收集事实，不做判断。
+- **smoky-analysis：** 把事实变成发现：启发式、`rules/default.toml` 中的 MITRE 规则、与离线 IOC 列表（ThreatFox、Feodo Tracker、LOLDrivers、MalwareBazaar 哈希）比对、与上次运行比较、文件完整性、覆盖范围报告、命中的 Sigma 规则生成的发现。
 - **smoky-sigma：** 用于事件日志的 Sigma 规则：把 SigmaHQ 的 YAML 转换为 tau-engine 规则（改编自 Chainsaw），把日志源映射到 Windows 日志、事件 ID 和字段名，并匹配事件。它不接触系统，所以在任何操作系统上都能测试。
 - **smoky-scanner：** YARA-X、编码存储的签名库及其更新、PE、脚本、快捷方式和压缩包启发式、干净文件缓存、隔离区、内存扫描、哈希信誉、IOC 源和 Sigma 规则更新、ClamAV（快速模式下用内置签名引擎，否则用 `clamd`，用 `freshclam` 更新其签名库）。如果设置了代理，所有下载都经过它。
 - **smoky-app：** 为所有入口把各部分连接起来：排查和扫描流程、进度、数据文件夹、设置、MCP 服务器。
@@ -403,6 +404,7 @@ pwsh -File .\scripts\build-portable.ps1
 - **[Wazuh](https://wazuh.com)** — 在两次运行之间监控文件完整性的思路。
 - **[goblin](https://github.com/m4b/goblin)**（MIT）— 用于静态文件启发式的 PE 解析。
 - **[Glassbox Antivirus Scanner](https://github.com/AlexKorole/glassbox-antivirus)**，作者 AlexKorole（MIT）— 以下检查的思路：被篡改的签名、与系统进程名只差一个字符的名称、内存中没有对应文件的 PE 映像，以及从用户文件夹加载的 DLL。
+- **[SOCFortress Wazuh-Rules](https://github.com/socfortress/Wazuh-Rules)** — ClickFix/FileFix、TypeLib、Dev Drive 检查以及近期攻击活动中命令行技巧的思路（这里的规则是重新编写的）。
 - mel0k1 的 **[Ringeris](https://github.com/mel0k1/ringeris)**（GPL-3.0）— 内置 ClamAV 签名引擎的设计（读取 CVD 容器、带大小校验的哈希、基于模式固定字节的预过滤）。代码经过重写并做了修正：`.mdb` 字段顺序、拒绝无法精确匹配的模式而不是放宽它们、不做逐字节暴力匹配。
 - PE、压缩包和自启动启发式的思路来自对其他开源杀毒软件的研究，没有复制代码：[wenle-edr](https://github.com/Find-Vulnerabilities/wenle-edr)（导入组合、压缩包预算、签名不能为具名检测开脱）、[C.U.R.E](https://github.com/MadB0i/C.U.R.E)（攻击式命令行不因签名而降级）、[aegis-antivirus](https://github.com/rounak1434/aegis-antivirus) 和 [HispanShield](https://github.com/murdok1982/HispanShield-antivirus-for-Windows)（双扩展名）、[Heretic Antivirus](https://github.com/mariuszasadnii8-cmd/Heretic-Antivirus)（加壳节、指向缺失文件的自启动项）、[Amaru](https://github.com/CripterHack/Amaru)（静态 PE 检查）、wenle-edr（加权的脚本指标）、[InsiEDR](https://github.com/soms36-DefSec/InsiEDR_agent)（所有用户的自启动项、内核驱动与 LOLDrivers 比对、遮盖敏感信息）、[Vigil](https://github.com/RYFTENIUS/Vigil)（被其他进程占用的浏览器凭据文件）、C.U.R.E（按来源的覆盖状态）。
 - 来自其他开源扫描器的思路（未复制代码）：**[Loki-RS](https://github.com/Neo23x0/Loki-RS)**（Florian Roth 及贡献者，GPL-3.0）、**[Raspirus](https://github.com/Raspirus/raspirus)**（GPL-3.0）、**[ClamUI](https://github.com/linx-systems/clamui)**（Linx Systems，MIT）和 **[FastFinder](https://github.com/codeyourweb/fastfinder)**（codeyourweb，AGPL-3.0）。

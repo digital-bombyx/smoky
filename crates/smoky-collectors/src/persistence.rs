@@ -10,7 +10,7 @@
 use chrono::{DateTime, Local};
 use smoky_core::snapshot::{
     AutorunEntry, ComEntry, ExtendedPersistence, IfeoEntry, PsProfile, ServiceInfo, StartupItem,
-    WinlogonInfo,
+    TypeLibEntry, WinlogonInfo,
 };
 use std::path::Path;
 
@@ -251,6 +251,63 @@ mod imp {
         out
     }
 
+    /// Строковые значения ключа HKCU, кроме служебных (`MRUList`).
+    fn mru(path: &str) -> Vec<String> {
+        let Some(k) = open(path) else {
+            return Vec::new();
+        };
+        let mut out: Vec<(String, String)> = k
+            .enum_values()
+            .flatten()
+            .filter(|(name, _)| !name.eq_ignore_ascii_case("MRUList"))
+            .filter_map(|(name, _)| Some((name.clone(), k.get_value::<String, _>(&name).ok()?)))
+            .collect();
+        out.sort();
+        out.into_iter().map(|(_, v)| clean_mru(&v)).collect()
+    }
+
+    pub fn run_mru() -> Vec<String> {
+        mru(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU")
+    }
+
+    pub fn typed_paths() -> Vec<String> {
+        mru(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\TypedPaths")
+    }
+
+    /// Пути всех библиотек типов в HKCU: `{guid}\{ver}\{lcid}\win32|win64`.
+    pub fn typelibs() -> Vec<TypeLibEntry> {
+        let Some(root) = open(r"HKCU\Software\Classes\TypeLib") else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for guid in root.enum_keys().flatten() {
+            let Ok(g) = root.open_subkey_with_flags(&guid, KEY_READ) else {
+                continue;
+            };
+            for ver in g.enum_keys().flatten() {
+                let Ok(v) = g.open_subkey_with_flags(&ver, KEY_READ) else {
+                    continue;
+                };
+                for lcid in v.enum_keys().flatten() {
+                    for arch in ["win32", "win64"] {
+                        if let Ok(path) = v
+                            .open_subkey_with_flags(format!(r"{lcid}\{arch}"), KEY_READ)
+                            .and_then(|k| k.get_value::<String, _>(""))
+                        {
+                            if !path.is_empty() {
+                                out.push(TypeLibEntry {
+                                    guid: guid.clone(),
+                                    path,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Все CLSID в HKCU с InprocServer32 или LocalServer32 (без
     /// ограничения количества: перехват мог оказаться и за 500-м ключом).
     pub fn com() -> Vec<ComEntry> {
@@ -294,6 +351,15 @@ mod imp {
         Vec::new()
     }
     pub fn com() -> Vec<ComEntry> {
+        Vec::new()
+    }
+    pub fn run_mru() -> Vec<String> {
+        Vec::new()
+    }
+    pub fn typed_paths() -> Vec<String> {
+        Vec::new()
+    }
+    pub fn typelibs() -> Vec<TypeLibEntry> {
         Vec::new()
     }
 }
@@ -600,7 +666,15 @@ pub fn extended() -> ExtendedPersistence {
         startup: startup_items(),
         ps_profiles: ps_profiles(),
         com: imp::com(),
+        run_mru: imp::run_mru(),
+        typed_paths: imp::typed_paths(),
+        typelibs: imp::typelibs(),
     }
+}
+
+/// Значение RunMRU кончается на `\1` (номер способа запуска).
+pub fn clean_mru(v: &str) -> String {
+    v.strip_suffix("\\1").unwrap_or(v).to_string()
 }
 
 #[cfg(test)]

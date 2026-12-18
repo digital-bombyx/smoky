@@ -176,6 +176,25 @@ pub struct ExtendedPersistence {
     pub startup: Vec<StartupItem>,
     pub ps_profiles: Vec<PsProfile>,
     pub com: Vec<ComEntry>,
+    /// Команды из окна «Выполнить» (Win+R), `Explorer\RunMRU`: туда
+    /// вставляют команду жертвы ClickFix.
+    #[serde(default)]
+    pub run_mru: Vec<String>,
+    /// Пути, набранные в адресной строке Проводника
+    /// (`Explorer\TypedPaths`): так работает FileFix.
+    #[serde(default)]
+    pub typed_paths: Vec<String>,
+    /// Библиотеки типов, зарегистрированные для пользователя
+    /// (`HKCU\Software\Classes\TypeLib`).
+    #[serde(default)]
+    pub typelibs: Vec<TypeLibEntry>,
+}
+
+/// Библиотека типов COM: GUID и путь (`…\{ver}\{lcid}\win32|win64`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TypeLibEntry {
+    pub guid: String,
+    pub path: String,
 }
 
 /// Служба Windows.
@@ -295,6 +314,10 @@ pub struct DefenseConfig {
     pub firewall_products: Vec<String>,
     /// Включённые правила, разрешающие входящие для конкретной программы.
     pub firewall_inbound_allow: Vec<FirewallRule>,
+    /// Антивирусу запрещено подключаться к дискам разработчика (Dev Drive):
+    /// `FilterManager\FltmgrDevDriveAllowAntivirusFilter` = 0.
+    #[serde(default)]
+    pub dev_drive_av_blocked: bool,
 }
 
 /// Событие журнала Windows: ID, время и поля `EventData`.

@@ -11,11 +11,13 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 - Injected modules in memory: a whole PE image in private executable memory, not backed by a file, is now a WARN during triage even without a YARA match (INFO in browsers and other JIT programs). The check also runs without the downloaded YARA database (#64).
 - DLL sideloading: triage lists DLLs loaded into processes and reports a signed program from Windows or Program Files that loads an unsigned DLL from a user-writable folder (WARN, T1574.002) (#64).
 - Offline MalwareBazaar hash list: with the abuse.ch key `update-ioc` downloads the full list of sample SHA-256 (resuming when the server cuts the download). Triage checks process and autostart programs against it, the file scan checks executables, scripts, shortcuts and ZIP archives; a match is ALERT (#65).
+- ClickFix and FileFix: commands pasted into the Run dialog or the Explorer address bar that download or hide code are ALERT. Per-user type libraries pointing to a script or a URL are ALERT, antivirus filtering switched off for Dev Drives is WARN. New command-line indicators (empty-quote splitting, curl piped into a shell, Telegram bot API, downloads into Startup or from a bare IP) and more system names checked for masquerading (#68).
 - README: a section on what smoky does and doesn't do — no real-time protection, no automatic cleanup, no sandbox, why a clean report isn't a guarantee (#66).
 
 ### Changed
 
-- More compact desktop interface. Settings and advanced diagnostic tools now expand in place. Overview now groups the latest system and file results, distinguishes warnings from alerts, and keeps rule updates in expandable rows. Both checks and individual reports remain accessible from Overview.
+- Russian interface: finding messages are translated too ("Защита в реальном времени ОТКЛЮЧЕНА" instead of "Real-time protection is DISABLED"). So are descriptions of smoky's own rules (heuristic reasons) and reasons for skipped files; two skip reasons the backend wrote in Russian are now English in the English interface. Paths, rule names, Sigma rule titles, descriptions of downloaded rules and established terms (LOLBin, IFEO, C2) stay as they are; reports, the CLI and MCP keep English messages.
+- More compact desktop interface. Settings sections, General included, and advanced diagnostic tools now expand in place on click. Overview now groups the latest system and file results, distinguishes warnings from alerts, and keeps rule updates in expandable rows. Both checks and individual reports remain accessible from Overview.
 
 ## [0.4.0] — 2026-12-17
 

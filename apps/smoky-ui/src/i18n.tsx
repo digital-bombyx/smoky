@@ -915,6 +915,17 @@ const categories: Record<string, { ru: string; what: [string, string]; todo?: [s
       "Если это не отладчик, который вы ставили, удалите ключ реестра и проверьте указанный файл.",
     ],
   },
+  "Lures (ClickFix)": {
+    ru: "Приманки (ClickFix)",
+    what: [
+      "A command was pasted into the Run dialog (Win+R) or the Explorer address bar, and it downloads or hides code. This is how ClickFix and FileFix work: a fake \"I am not a robot\" or \"open the document\" page asks you to paste and run a command.",
+      "В окно «Выполнить» (Win+R) или в адресную строку Проводника вставили команду, которая скачивает или прячет код. Так работают ClickFix и FileFix: поддельная страница «я не робот» или «откройте документ» просит вставить и выполнить команду.",
+    ],
+    todo: [
+      "If you don't remember running this, assume the computer is infected: disconnect it from the network, check the processes and autostart in this report, scan the system and change your passwords from another device.",
+      "Если вы не помните, что запускали это, считайте компьютер заражённым: отключите его от сети, проверьте процессы и автозапуск в этом отчёте, просканируйте систему и смените пароли с другого устройства.",
+    ],
+  },
   "COM Hijacking": {
     ru: "Перехват COM",
     what: ["A COM object points to a foreign file: a quiet way to autostart.", "COM-объект перенаправлен на посторонний файл: способ тихого автозапуска."],
@@ -1224,6 +1235,7 @@ const mitre: Record<string, [string, string]> = {
   T1490: ["Inhibit System Recovery", "Блокировка восстановления системы"],
   "T1070.004": ["File Deletion", "Удаление файлов (следов)"],
   "T1204.002": ["Malicious File", "Запуск вредоносного файла пользователем"],
+  "T1204.004": ["Malicious Copy and Paste", "Вставка вредоносной команды пользователем"],
   "T1564.001": ["Hidden Files and Directories", "Скрытые файлы и папки"],
   "T1564.003": ["Hidden Window", "Скрытое окно"],
   T1574: ["Hijack Execution Flow", "Перехват потока выполнения"],

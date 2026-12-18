@@ -56,6 +56,10 @@ system_sounding = [
     "taskmgr", "notepad", "calc",
     "wudfhost", "runtimebroker", "conhost", "taskhostw", "sihost",
     "ctfmon", "dwm", "services", "smss", "wininit", "audiodg", "spoolsv",
+    # Живут только в System32 и SysWOW64: копия под тем же именем в другой
+    # папке — маскировка (отчёты об ошибках и системные «запускалки»)
+    "werfault", "wermgr", "dllhost", "rundll32", "regsvr32", "mshta",
+    "wscript", "cscript", "cmd",
 ]
 
 # Подделки с одной опечаткой (svhcost, scvhost, lsas): имя на одну правку
@@ -143,6 +147,36 @@ points = 5
 pattern = 'CreateRemoteThread|VirtualAllocEx|WriteProcessMemory'
 reason = "Process-injection API in cmdline"
 points = 5
+
+# Имя команды разорвано пустыми кавычками (p""owershell, c""url): cmd
+# склеивает его обратно, а простой поиск по строке — нет
+[[processes.suspicious_args]]
+pattern = '[a-z]""[a-z]'
+reason = "Command name split by empty quotes to hide it"
+points = 4
+
+[[processes.suspicious_args]]
+pattern = '\bcurl(\.exe)?\b[^|]*\|\s*(cmd|powershell|pwsh|iex|sh|bash)\b'
+reason = "Output of curl piped straight into a shell"
+points = 5
+
+# Бот Telegram как канал управления или для выгрузки украденного
+[[processes.suspicious_args]]
+pattern = 'api\.telegram\.org/bot'
+reason = "Talks to a Telegram bot from the command line"
+points = 4
+
+[[processes.suspicious_args]]
+pattern = '(downloadfile|invoke-webrequest|\biwr\b|\bcurl\b|\bwget\b|start-bitstransfer|bitsadmin)[^\n]*\\start menu\\programs\\startup'
+reason = "Downloads a file straight into a Startup folder"
+points = 5
+
+# Адрес без доменного имени: сам по себе слабый признак (локальные
+# серверы разработки), но вместе с другими — довод
+[[processes.suspicious_args]]
+pattern = 'https?://\d{1,3}(\.\d{1,3}){3}([:/]|$)'
+reason = "Downloads from a bare IP address"
+points = 2
 
 [patterns]
 # Признаки для MITRE-контекста (Analysis.ps1)

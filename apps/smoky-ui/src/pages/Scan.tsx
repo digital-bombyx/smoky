@@ -13,6 +13,7 @@ import {
 } from "../api";
 import { DbStaleBanner, DetectionItem, ErrorLine, FindingList, LinkButton, LookupBar, Progress, problemsText } from "../components";
 import { filesWord, formatBytes, formatDuration, useI18n } from "../i18n";
+import { skipReasonRu } from "../messages";
 import { useStore } from "../store";
 
 /** Длинный путь: начало и конец видны, середина — «…». */
@@ -117,7 +118,7 @@ function ScanSummaryCard() {
           <div className="skipped" aria-label={t("scan.skippedTitle")}>
             {skipped.map((s) => (
               <div key={s.path} className="small">
-                <span className="mono path">{s.path}</span> <span className="muted">— {s.reason}</span>
+                <span className="mono path">{s.path}</span> <span className="muted">— {lang === "ru" ? skipReasonRu(s.reason) : s.reason}</span>
               </div>
             ))}
           </div>

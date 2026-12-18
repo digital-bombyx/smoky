@@ -390,7 +390,10 @@ fn scan_one(
     };
     let size = meta.len();
     if size > opts.max_file_size {
-        return skip(format!("больше {} МБ", opts.max_file_size / (1024 * 1024)));
+        return skip(format!(
+            "larger than {} MB",
+            opts.max_file_size / (1024 * 1024)
+        ));
     }
     if opts.cache.as_ref().is_some_and(|c| c.is_clean(path, &meta)) {
         return (Outcome::Cached(size), Vec::new());
@@ -429,7 +432,7 @@ fn scan_one(
     };
     let mut matches: Vec<RuleMatch> = match scanned {
         Ok(m) => m,
-        Err(yara_x::ScanError::Timeout) => return skip("таймаут сканирования".into()),
+        Err(yara_x::ScanError::Timeout) => return skip("scan timed out".into()),
         Err(e) => return skip(e.to_string()),
     };
     let p = path.display().to_string();

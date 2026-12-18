@@ -1,0 +1,483 @@
+// Тексты находок бэкенд пишет по-английски: отчёты, CLI и MCP читают их как
+// есть. Здесь они переводятся для окна и HTML-отчёта на русском. Пути, имена
+// правил и заголовки правил Sigma остаются как есть. Нет перевода — текст
+// показывается по-английски.
+//
+// Шаблон — английский текст сообщения из Rust, где `{}` — подставляемое
+// значение; в переводе `{1}`, `{2}` … — эти значения по порядку.
+
+type Ru = string | ((g: string[], tCat: (c: string) => string) => string);
+
+const rules: [RegExp, Ru][] = [];
+
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function add(en: string, ru: Ru) {
+  rules.push([new RegExp(`^${en.split("{}").map(esc).join("(.+?)")}$`, "s"), ru]);
+}
+
+function addRe(re: RegExp, ru: Ru) {
+  rules.push([re, ru]);
+}
+
+/** Значения, которые бэкенд подставляет в сообщения словами. */
+const values: Record<string, string> = {
+  "unknown date": "дата неизвестна",
+  "NLA required": "NLA обязательна",
+  "NLA NOT required — weaker": "NLA НЕ обязательна — защита слабее",
+  "Run dialog (Win+R)": "окно «Выполнить» (Win+R)",
+  "Explorer address bar": "адресную строку Проводника",
+  added: "добавлена",
+  modified: "изменена",
+  "executable module": "исполняемый модуль",
+  "Connection to a known botnet C2 server": "Подключение к известному серверу C2 ботнета",
+  "Connection to an address listed as a botnet C2 server (different port)":
+    "Подключение к адресу из списка серверов C2 ботнетов (другой порт)",
+};
+const v = (s: string) => values[s] ?? s;
+
+/** Дописанные к итогу проверки уточнения: заменяются по кусочкам. */
+function tails(s: string, pairs: [RegExp, string][]): string {
+  return pairs.reduce((acc, [re, to]) => acc.replace(re, to), s);
+}
+
+// ── Defender, брандмауэр, RDP, учётные записи ──
+add("Real-time protection is DISABLED", "Защита в реальном времени ОТКЛЮЧЕНА");
+add("Tamper Protection is DISABLED", "Защита от подделки (Tamper Protection) ОТКЛЮЧЕНА");
+add("Defender status unavailable — may be replaced or stopped", "Состояние Defender недоступно — возможно, его заменили или остановили");
+add(
+  "Defender real-time protection is off — registered antivirus could not be verified (no signed product exe): {}",
+  "Защита Defender в реальном времени выключена, а зарегистрированный антивирус подтвердить не удалось (нет подписанного exe продукта): {1}",
+);
+add("Antivirus signatures are {} days old — update Defender", "Сигнатурам антивируса {1} дн. — обновите Defender");
+add("Defender exclusions configured ({}) — verify each one is yours", "В Defender настроены исключения ({1}) — проверьте, что каждое добавили вы");
+add("Cannot read Defender preferences", "Не удалось прочитать настройки Defender");
+add(
+  "Defender is set to allow {} threat(s): {} — any file detected as these runs unhindered",
+  "Defender настроен пропускать угрозы ({1}): {2} — любой файл, опознанный как они, запустится беспрепятственно",
+);
+add(
+  "Antivirus is not allowed to scan Dev Drives: files on them skip real-time protection",
+  "Антивирусу запрещено проверять Dev Drive: файлы на них не защищаются в реальном времени",
+);
+add("All Windows Firewall profiles enabled", "Все профили брандмауэра Windows включены");
+add(
+  "Windows Firewall DISABLED ({}) and no third-party firewall detected — host is exposed",
+  "Брандмауэр Windows ОТКЛЮЧЁН ({1}), а стороннего брандмауэра нет — компьютер открыт для сети",
+);
+add("Windows Firewall disabled ({}) — third-party firewall active: {}", "Брандмауэр Windows отключён ({1}) — работает сторонний брандмауэр: {2}");
+add("Inbound-allow firewall rule(s) for programs in Temp/Downloads ({})", "Брандмауэр разрешает входящие подключения программам из Temp/Downloads ({1})");
+add("RDP is disabled", "RDP отключён");
+add("RDP is ENABLED ({})", (g) => `RDP ВКЛЮЧЁН (${v(g[1])})`);
+add("Built-in Administrator account (RID 500) is ENABLED", "Встроенная учётная запись Администратора (RID 500) ВКЛЮЧЕНА");
+add("New user account(s) created in last 24h ({})", "За последние 24 часа созданы учётные записи ({1})");
+add("Possible brute-force attack: {} failed logins in last 24h", "Возможен подбор пароля: неудачных входов за 24 часа — {1}");
+add("Security event log was cleared in last 24h ({})", "Журнал безопасности очищен за последние 24 часа ({1})");
+add("Security event log unavailable", "Журнал безопасности недоступен");
+
+// ── Автозапуск, задания, службы, IFEO, WMI ──
+add("Startup folders are empty", "Папки автозагрузки пусты");
+add("Executable/script directly in Startup folder ({})", "Программа или скрипт прямо в папке автозагрузки ({1})");
+add(
+  "Startup shortcuts run scripts, URLs or programs from temp folders ({})",
+  "Ярлыки автозагрузки запускают скрипты, ссылки или программы из временных папок ({1})",
+);
+add(
+  "Autostart entries point to missing files in user-writable folders ({}) — any program can plant a file there",
+  "Автозапуск ссылается на отсутствующие файлы в папках, открытых пользователю на запись ({1}) — любая программа может подложить туда файл",
+);
+add(
+  "Autostart programs modified after signing ({}) — the signature no longer matches the file",
+  "Программы в автозапуске изменены после подписи ({1}) — подпись больше не совпадает с файлом",
+);
+add("Autostart programs with deceptive file names ({})", "Программы в автозапуске с обманными именами файлов ({1})");
+add("Autostart programs with names imitating system files ({})", "Программы в автозапуске с именами под системные файлы ({1})");
+add("Autostart runs files downloaded from the internet ({})", "Автозапуск запускает файлы, скачанные из интернета ({1})");
+add("Scheduled tasks with suspicious command lines ({})", "Задания планировщика с подозрительной командной строкой ({1})");
+add("Non-standard scheduled tasks found ({})", "Найдены нестандартные задания планировщика ({1})");
+add("No suspicious services found", "Подозрительных служб не найдено");
+add("Suspicious services detected ({})", "Найдены подозрительные службы ({1})");
+add("Winlogon Shell/Userinit are default", "Winlogon Shell/Userinit — стандартные");
+add("Winlogon Shell/Userinit modified — persistence via logon process", "Winlogon Shell/Userinit изменены — закрепление через процесс входа в систему");
+add("No IFEO debugger hijacks found", "Перехватов через отладчик IFEO не найдено");
+add(
+  "IFEO debugger hijack for {} executable(s) — arbitrary code runs instead of target",
+  "Перехват через отладчик IFEO ({1}) — вместо программы запускается чужой код",
+);
+add("IFEO debugger set on SECURITY/ANALYSIS tool(s) ({}) — defense sabotage", "Отладчик IFEO назначен средствам защиты и анализа ({1}) — саботаж защиты");
+add(
+  "IFEO redirects security/analysis tool(s) to a program in Program Files ({}) — likely a Task Manager replacement, verify",
+  "IFEO перенаправляет средства защиты и анализа на программу из Program Files ({1}) — скорее всего, это замена Диспетчера задач, проверьте",
+);
+add("IFEO taskkill entries for non-telemetry target(s) ({}) — verify", "Записи IFEO завершают программы, не связанные с телеметрией ({1}) — проверьте");
+add(
+  "Application Verifier DLL injected via IFEO into {} — loads on every start of the process",
+  "DLL Application Verifier внедрена через IFEO в {1} — загружается при каждом запуске процесса",
+);
+add(
+  "WMI event subscriptions detected — common persistence mechanism ({} objects)",
+  "Найдены подписки на события WMI — частый способ закрепления (объектов: {1})",
+);
+add("No active BITS jobs", "Активных заданий BITS нет");
+add(
+  "BITS job(s) with non-update-CDN source ({}) — used for stealthy download/persistence",
+  "Задания BITS качают не с серверов обновлений ({1}) — так скрытно скачивают файлы и закрепляются",
+);
+add("Per-user COM object(s) loading DLL from Temp/Downloads ({})", "COM-объекты пользователя загружают DLL из Temp/Downloads ({1})");
+add("Type library {} points to a script instead of a file: {}", "Библиотека типов {1} указывает не на файл, а на скрипт: {2}");
+add("Signed programs load unsigned DLLs from user-writable folders ({})", "Подписанные программы загружают неподписанные DLL из папок, открытых пользователю на запись ({1})");
+add("Command pasted into the {} downloads or hides code: {}", (g) => `Команда, вставленная в ${v(g[1])}, скачивает или прячет код: ${g[2]}`);
+
+// ── Процессы, драйверы, память, сеть ──
+add("{} — suspicious activity detected (Risk: {}, Score: {})", "{1} — подозрительная активность (риск: {2}, баллы: {3})");
+add(
+  "Minor heuristic hits on {} process(es) — likely benign, review only if other alerts correlate",
+  "Слабые эвристические срабатывания на процессах ({1}) — скорее всего, безобидно; смотреть, только если рядом есть другие тревоги",
+);
+add("Known malicious kernel driver loaded: {}", "Загружен известный вредоносный драйвер ядра: {1}");
+add(
+  "Known vulnerable kernel driver loaded (BYOVD): {} — legitimate tuning and monitoring tools ship some of these, but attackers load them to disable security software",
+  "Загружен известный уязвимый драйвер ядра (BYOVD): {1} — такие есть в легальных утилитах настройки и мониторинга, но злоумышленники загружают их, чтобы отключить защиту",
+);
+add("Known malware sample (MalwareBazaar): {} — {}", "Известный образец вредоносного ПО (MalwareBazaar): {1} — {2}");
+addRe(
+  /^(.+) \(PID (\d+)\) — (.+?)(?: \(\+(\d+) more\))? in executable memory without a file$/s,
+  (g) => `${g[1]} (PID ${g[2]}) — ${v(g[3])}${g[4] ? ` (+${g[4]} ещё)` : ""} в исполняемой памяти без файла`,
+);
+addRe(/^Scanned executable memory of (\d+) process\(es\), ([\d.]+) MB — (\d+) hit\(s\)(.*)$/s, (g) =>
+  `Проверена исполняемая память процессов: ${g[1]}, ${g[2]} МБ — совпадений: ${g[3]}` +
+  tails(g[4], [
+    [/, no access to (\d+)/, ", нет доступа: $1"],
+    [/, (\d+) region\(s\) not fully scanned \(timeout or error\)/, ", не до конца проверено областей: $1 (тайм-аут или ошибка)"],
+  ]),
+);
+add(
+  "Process memory checked for injected modules only: the YARA database isn't downloaded (smoky-cli update-rules)",
+  "Память процессов проверена только на внедрённые модули: база YARA не скачана (smoky-cli update-rules)",
+);
+add("Process memory not scanned: {}", "Память процессов не проверена: {1}");
+add("No suspicious named pipes found", "Подозрительных именованных каналов не найдено");
+add("Suspicious named pipes detected — possible C2 framework ({} pipes)", "Найдены подозрительные именованные каналы — возможен фреймворк C2 (каналов: {1})");
+add("No suspicious DNS entries found", "Подозрительных записей DNS не найдено");
+add("DGA-like DNS entries detected — possible C2 beaconing ({} entries)", "В кэше DNS есть домены, похожие на DGA — возможна связь с сервером C2 (записей: {1})");
+add("DNS cache contains known botnet C2 domains: {} ({} entries)", "В кэше DNS есть известные домены C2 ботнетов: {1} (записей: {2})");
+add("{}: {} ({} connections)", (g) => `${v(g[1])}: ${g[2]} (подключений: ${g[3]})`);
+add(
+  "Connections and DNS were not checked against abuse.ch threat feeds: the feeds aren't downloaded (smoky-cli update-ioc)",
+  "Подключения и DNS не сверены со списками угроз abuse.ch: списки не скачаны (smoky-cli update-ioc)",
+);
+add("abuse.ch threat feeds are {} days old: update them (smoky-cli update-ioc)", "Спискам угроз abuse.ch {1} дн.: обновите их (smoky-cli update-ioc)");
+add("No suspicious recent LOLBin executions in Prefetch", "В Prefetch нет подозрительных недавних запусков LOLBin");
+add("High-risk LOLBin execution in last 24h ({} items)", "Запуски опасных LOLBin за последние 24 часа (записей: {1})");
+
+// ── Браузеры, съёмные диски, ИИ ──
+add(
+  "A non-browser process has the browser's password or cookie files open: {} — infostealers read them; backup and sync tools may too",
+  "Файлы паролей или cookie браузера открыты не браузером: {1} — их читают стилеры, но могут и программы резервного копирования и синхронизации",
+);
+add("Browser extensions installed ({})", "Установлено расширений браузера: {1}");
+add("Browser extensions force-installed by policy from a non-store address ({})", "Расширения браузера принудительно установлены политикой не из магазина ({1})");
+add(
+  "Browser extensions force-installed by policy from the store ({}) — usually set by an administrator",
+  "Расширения браузера принудительно установлены политикой из магазина ({1}) — обычно так настраивает администратор",
+);
+add("Browser extensions from outside the store with dangerous permissions ({})", "Расширения браузера не из магазина с опасными разрешениями ({1})");
+add("Browser extensions to review: outside the store or with broad access ({})", "Расширения браузера, которые стоит проверить: не из магазина или с широким доступом ({1})");
+add("Removable drives checked ({})", "Проверено съёмных дисков: {1}");
+add("autorun.inf on a removable drive launches a program ({})", "autorun.inf на съёмном диске запускает программу ({1})");
+add(
+  "USB worm pattern: a shortcut on a removable drive runs a program from a hidden folder ({})",
+  "Признак USB-червя: ярлык на съёмном диске запускает программу из скрытой папки ({1})",
+);
+add("Shortcuts on a removable drive run system tools or hidden files ({})", "Ярлыки на съёмном диске запускают системные утилиты или скрытые файлы ({1})");
+add(
+  "Text addressed to an AI assistant found in system data ({}): possible prompt injection against AI tools that read this report",
+  "В данных системы найден текст, обращённый к ИИ-ассистенту ({1}): возможна prompt injection против ИИ-инструментов, которые читают этот отчёт",
+);
+
+// ── Сравнение с прошлой проверкой и защищённые файлы ──
+add("Baseline created — next scan will report what changed", "Снимок системы создан — следующая проверка покажет, что изменилось");
+add("Baseline comparison skipped — run as administrator", "Сравнение с прошлой проверкой пропущено — запустите проверку от имени администратора");
+add("Baseline file unreadable — recreated. If you didn't touch it, that's odd.", "Снимок системы не читался и создан заново. Если вы его не трогали, это странно.");
+add("No changes since last scan ({})", (g) => `С прошлой проверки (${v(g[1])}) ничего не изменилось`);
+add("Changes since last scan ({}) in: {}", (g, tCat) => `Изменения с прошлой проверки (${v(g[1])}): ${g[2].split(", ").map(tCat).join(", ")}`);
+add("New persistence/config items since last scan ({}): {}", (g) => `Новое в автозапуске и настройках с прошлой проверки (${v(g[1])}): ${g[2]}`);
+add("File integrity baseline created: {} file(s) hashed", "Снимок защищённых файлов создан, посчитаны хэши файлов: {1}");
+add(
+  "File integrity state unreadable — recreated. If you didn't touch it, that's odd.",
+  "Снимок защищённых файлов не читался и создан заново. Если вы его не трогали, это странно.",
+);
+add("No changes in {} protected file(s) since last scan ({})", (g) => `Защищённые файлы (${g[1]}) не изменились с прошлой проверки (${v(g[2])})`);
+add("{} protected file(s) removed since {}", (g) => `Удалены защищённые файлы (${g[1]}) с ${v(g[2])}`);
+add(
+  "{} protected file(s) became unreadable since {} — changes cannot be verified",
+  (g) => `Защищённые файлы (${g[1]}) перестали читаться с ${v(g[2])} — изменения не проверить`,
+);
+add(
+  "{} protected file(s) changed since {}, all with a trusted signature ({}) — usually an update",
+  (g) => `Защищённые файлы (${g[1]}) изменились с ${v(g[2])}, у всех доверенная подпись (${g[3]}) — обычно это обновление`,
+);
+add(
+  "Accessibility program replaced with a copy of {}: {} — logon-screen backdoor",
+  "Программа специальных возможностей заменена копией {1}: {2} — бэкдор на экране входа",
+);
+add(
+  "Accessibility program {}, not trusted: {} — classic logon-screen backdoor",
+  (g) => `Программа специальных возможностей ${v(g[1])} без доверенной подписи: ${g[2]} — классический бэкдор на экране входа`,
+);
+add(
+  "Accessibility program {} with a valid signature: {} — verify it is a Windows update",
+  (g) => `Программа специальных возможностей ${v(g[1])} с действительной подписью: ${g[2]} — проверьте, что это обновление Windows`,
+);
+
+// ── Проверка файлов, ClamAV, MalwareBazaar, карантин ──
+addRe(/^Scanned (\d+) file\(s\), ([\d.]+) MB — (\d+) detection\(s\)(.*)$/s, (g) =>
+  `Проверено файлов: ${g[1]}, ${g[2]} МБ — обнаружений: ${g[3]}` +
+  tails(g[4], [
+    [/, (\d+) skipped/, ", пропущено: $1"],
+    [/, (\d+) unchanged since the last clean check/, ", без изменений с прошлой чистой проверки: $1"],
+    [/ — cancelled, results are incomplete/, " — проверка отменена, результаты неполные"],
+  ]),
+);
+add(
+  "Executables, scripts, shortcuts and ZIP archives checked against {} known malware hashes (MalwareBazaar, offline)",
+  "Программы, скрипты, ярлыки и ZIP-архивы сверены с хэшами известного вредоносного ПО (MalwareBazaar, офлайн): {1}",
+);
+add("ClamAV also checked {} file(s): {} detection(s) — {}", "ClamAV дополнительно проверил файлов: {1}, обнаружений: {2} — {3}");
+add(
+  "ClamAV signatures checked by the built-in engine: {} loaded, {} not supported (logical signatures, bytecode) — {}",
+  "Сигнатуры ClamAV проверены встроенным движком: загружено {1}, не поддерживается {2} (логические сигнатуры, байт-код) — {3}",
+);
+add("Built-in ClamAV engine unavailable, using clamd: {}", "Встроенный движок ClamAV недоступен, работает clamd: {1}");
+add("ClamAV failed: {}", "Ошибка ClamAV: {1}");
+add("{} match(es) ignored as known false positives (community list)", "Пропущено совпадений — известных ложных срабатываний (список сообщества): {1}");
+add("{} moved to quarantine (id {})", "{1} перемещён в карантин (id {2})");
+add("Failed to quarantine: {}", "Не удалось поместить в карантин: {1}");
+add("{} trusted file(s) skipped", "Пропущено доверенных файлов: {1}");
+
+// ── Журналы событий (Sigma) ──
+const sigmaTail: [RegExp, string][] = [
+  [/^ and 1 correlation/, ", корреляций: 1"],
+  [/^ and (\d+) correlations/, ", корреляций: $1"],
+];
+const sigmaRest: [RegExp, string][] = [
+  [/^no matches/, "совпадений нет"],
+  [/^1 rule matched/, "сработало правил: 1"],
+  [/^(\d+) rules matched/, "сработало правил: $1"],
+  [/; computers: /, "; компьютеры: "],
+  [/ and (\d+) more/, " и ещё $1"],
+  [/; the Security log needs administrator rights/, "; для журнала Security нужны права администратора"],
+  [/; not logged: /, "; не записываются: "],
+  [/process creation \(no Sysmon, and event 4688 is not audited\)/, "запуск процессов (нет Sysmon, а аудит события 4688 выключен)"],
+  [/command lines in event 4688/, "командные строки в событии 4688"],
+  [/PowerShell script blocks \(only those PowerShell itself finds suspicious\)/, "блоки скриптов PowerShell (пишутся только те, что сам PowerShell считает подозрительными)"],
+  [/ \(the app turns this on in Settings → Windows logging\)/, " (приложение включает это в Настройки → Журналирование Windows)"],
+];
+addRe(
+  /^Checked (\d+) events from (\d+) event logs over (\d+) days with (\d+) Sigma rules((?: and \d+ correlations?)?) \(SigmaHQ (.+?)\): (.*)$/s,
+  (g) =>
+    `Проверено событий: ${g[1]} (журналов: ${g[2]}, за ${g[3]} дн.), правил Sigma: ${g[4]}${tails(g[5], sigmaTail)} (SigmaHQ ${g[6]}): ` +
+    tails(g[7], sigmaRest),
+);
+addRe(
+  /^Checked (\d+) events from (\d+) of (\d+) \.evtx files with (\d+) Sigma rules((?: and \d+ correlations?)?) \(SigmaHQ (.+?)\): (.*)$/s,
+  (g) =>
+    `Проверено событий: ${g[1]} (файлов .evtx: ${g[2]} из ${g[3]}), правил Sigma: ${g[4]}${tails(g[5], sigmaTail)} (SigmaHQ ${g[6]}): ` +
+    tails(g[7], sigmaRest),
+);
+add(
+  "Sigma rules are not downloaded, event logs were not checked: download them on the Overview page or with smoky-cli update-sigma",
+  "Правила Sigma не скачаны, журналы событий не проверены: скачайте их на странице «Обзор» или командой smoky-cli update-sigma",
+);
+add("{} Sigma rule(s) turned off as known false positives (community list)", "Отключено правил Sigma — известных ложных срабатываний (список сообщества): {1}");
+
+// ── Полнота проверки ──
+addRe(/^Checked (\d+) of (\d+) sources(?: \((.+?)\))?(: run the check as administrator for full coverage)?$/s, (g) => {
+  let s = `Проверено источников: ${g[1]} из ${g[2]}`;
+  if (g[3]) {
+    const parts = g[3].split(", ").map((p) =>
+      tails(p, [
+        [/^(\d+) partially$/, "частично: $1"],
+        [/^(\d+) without access$/, "без доступа: $1"],
+        [/^(\d+) failed$/, "с ошибкой: $1"],
+      ]),
+    );
+    s += ` (${parts.join(", ")})`;
+  }
+  if (g[4]) s += ": для полной проверки запустите её от имени администратора";
+  return s;
+});
+
+// ── Целостность самого smoky ──
+add("smoky's own files differ from release v{}: {}", "Файлы самого smoky отличаются от релиза v{1}: {2}");
+add(
+  "smoky's own files were not checked: release v{} has no published file hashes",
+  "Файлы самого smoky не проверены: для релиза v{1} не опубликованы хэши файлов",
+);
+add(
+  "smoky's own files were not checked: none of the published files are next to the program",
+  "Файлы самого smoky не проверены: рядом с программой нет ни одного опубликованного файла",
+);
+add(
+  "smoky's own files were not checked: the list of published hashes isn't downloaded (turn on update checks or run smoky-cli self-check)",
+  "Файлы самого smoky не проверены: список опубликованных хэшей не скачан (включите проверку обновлений или выполните smoky-cli self-check)",
+);
+add(
+  "smoky's own files were not checked: this copy is built from source, and only releases publish file hashes",
+  "Файлы самого smoky не проверены: эта копия собрана из исходников, а хэши файлов публикуются только для релизов",
+);
+add("smoky's own files were not checked: {}", "Файлы самого smoky не проверены: {1}");
+add("{} were removed since the last check", "{1}: удалены с прошлой проверки");
+add("{} changed since the last check without an update", "{1}: изменились с прошлой проверки без обновления");
+add("{} shrank by more than half in an update: {} → {} files", "{1}: при обновлении файлов стало меньше вдвое и более: было {2}, стало {3}");
+add("No changes to smoky's files ({}) or rule packages ({})", "Файлы smoky ({1}) и пакеты правил ({2}) не изменились");
+add("No changes to smoky's files ({})", "Файлы smoky ({1}) не изменились");
+add("No changes to smoky's rule packages ({})", "Пакеты правил ({1}) не изменились");
+add(
+  "User rules file {} is not applied with administrator rights — put rules.toml next to smoky.exe instead",
+  "Файл правил пользователя {1} не применяется при запуске с правами администратора — положите rules.toml рядом с smoky.exe",
+);
+add(
+  "Portable copy: smoky runs from a folder that programs without administrator rights can change. For the strongest protection of the check itself, use the installer (Program Files)",
+  "Портативная копия: smoky запущен из папки, которую могут менять программы без прав администратора. Чтобы саму проверку было труднее подменить, поставьте smoky установщиком (Program Files)",
+);
+
+/** Найденный файл: «путь — правило», дальше по желанию «in …», «(+N more)»,
+ *  «— signed by …». Шаблон общий, поэтому только для «File Scan» и последним. */
+const DETECTION = /^(.+) — (\S+?)(?: in (.+?))?(?: \(\+(\d+) more\))?(?: — signed by (.+))?$/s;
+
+function fill(ru: Ru, m: RegExpExecArray, tCat: (c: string) => string): string {
+  const g = [...m].map((x) => x ?? "");
+  return typeof ru === "function" ? ru(g, tCat) : ru.replace(/\{(\d)\}/g, (_, i: string) => g[Number(i)] ?? "");
+}
+
+/** Сообщение находки на русском; без перевода — как есть. */
+export function messageRu(category: string, message: string, tCat: (c: string) => string): string {
+  for (const [re, ru] of rules) {
+    const m = re.exec(message);
+    if (m) return fill(ru, m, tCat);
+  }
+  const m = category === "File Scan" ? DETECTION.exec(message) : null;
+  if (m) {
+    return fill(
+      (g) => `${g[1]} — ${g[2]}${g[3] ? ` в ${g[3]}` : ""}${g[4] ? ` (+${g[4]} ещё)` : ""}${g[5] ? ` — подписан: ${g[5]}` : ""}`,
+      m,
+      tCat,
+    );
+  }
+  return message;
+}
+
+// ── Описания правил smoky и причины пропуска файлов ──
+// Описание эвристики — найденные признаки через «; »; признаки берутся из
+// `rules/default.toml` (scripts.indicators, pe.capabilities) и из кода
+// сканера. Описания чужих правил (YARA Forge, ClamAV) не переводятся.
+
+const reasons: [RegExp, Ru][] = [];
+const reason = (en: string, ru: Ru) => reasons.push([compile(en), ru]);
+const skips: [RegExp, Ru][] = [];
+const skipReason = (en: string, ru: Ru) => skips.push([compile(en), ru]);
+
+function compile(en: string): RegExp {
+  return new RegExp(`^${en.split("{}").map(esc).join("(.+?)")}$`, "s");
+}
+
+function first(list: [RegExp, Ru][], text: string): string | null {
+  for (const [re, ru] of list) {
+    const m = re.exec(text);
+    if (m) return fill(ru, m, (c) => c);
+  }
+  return null;
+}
+
+// Скрипты (scripts.indicators)
+reason("Downloads data from the internet", "Скачивает данные из интернета");
+reason("Runs code built at run time (Invoke-Expression, eval)", "Выполняет код, собранный во время работы (Invoke-Expression, eval)");
+reason("Decodes Base64 or embedded encoded data", "Декодирует Base64 или встроенные закодированные данные");
+reason("Loads code into memory (reflection, Win32 API)", "Загружает код в память (reflection, Win32 API)");
+reason("Tampers with AMSI (antivirus script scanning)", "Вмешивается в AMSI (проверку скриптов антивирусом)");
+reason("Disables Microsoft Defender or adds exclusions", "Отключает Microsoft Defender или добавляет исключения");
+reason("Deletes shadow copies or disables recovery", "Удаляет теневые копии или отключает восстановление");
+reason("Mentions credential dumping (Mimikatz, LSASS, SAM)", "Упоминает кражу учётных данных (Mimikatz, LSASS, SAM)");
+reason("Starts hidden windows", "Запускает скрытые окна");
+reason("Builds strings from character codes (obfuscation)", "Собирает строки из кодов символов (обфускация)");
+reason(
+  "Runs decoded or character-built code (eval of atob/unescape/fromCharCode)",
+  "Выполняет декодированный или собранный из символов код (eval от atob/unescape/fromCharCode)",
+);
+reason("Sets up autostart (Run key, scheduled task, Startup folder)", "Настраивает автозапуск (ключ Run, задание планировщика, папка автозагрузки)");
+reason("Starts programs", "Запускает программы");
+reason("Deletes itself after running", "Удаляет себя после запуска");
+reason("Downloads and runs code in memory", "Скачивает и выполняет код в памяти");
+reason("Decodes and runs hidden code", "Декодирует и выполняет скрытый код");
+reason("Downloads and loads code into memory", "Скачивает и загружает код в память");
+reason("Downloads and starts a program", "Скачивает и запускает программу");
+// Ярлыки
+reason("Shortcut launches a command interpreter with arguments", "Ярлык запускает интерпретатор команд с аргументами");
+reason("Interpreter window is minimized and not activated", "Окно интерпретатора свёрнуто и не активируется");
+reason("Arguments are padded with whitespace to hide the command", "Аргументы дополнены пробелами, чтобы спрятать команду");
+// Программы (PE и pe.capabilities)
+reason("Malformed import table", "Повреждённая таблица импорта");
+reason("Packed or protected: {}", "Упакован или защищён: {1}");
+reason("Writable and executable section: {}", "Секция доступна на запись и исполнение: {1}");
+reason("Entry point outside of all sections", "Точка входа вне всех секций");
+reason("Entry point in non-code section {}", "Точка входа в секции без кода {1}");
+reason("Entry point in the last section {}", "Точка входа в последней секции {1}");
+reason("High-entropy code section: {}", "Секция кода с высокой энтропией: {1}");
+reason("Large encrypted or compressed overlay: {} KB, entropy {}", "Большой зашифрованный или сжатый оверлей: {1} КБ, энтропия {2}");
+reason("Tiny import table ({} functions) resolving APIs at run time", "Крошечная таблица импорта (функций: {1}), API ищутся во время работы");
+reason("Process injection APIs (alloc + write + remote thread/APC)", "API внедрения в процесс (выделение + запись + удалённый поток/APC)");
+reason("Process hollowing APIs (unmap + set context + resume)", "API подмены процесса (unmap + set context + resume)");
+reason(
+  "Keylogger APIs (low-level keyboard hook + foreground window + key translation)",
+  "API кейлоггера (низкоуровневый перехват клавиатуры + активное окно + перевод клавиш)",
+);
+reason("Process memory dump API (MiniDumpWriteDump) with process access", "API дампа памяти процесса (MiniDumpWriteDump) с доступом к процессам");
+reason("Ransomware shape (crypto + file enumeration + move or delete)", "Набор API шифровальщика (криптография + перебор файлов + перемещение или удаление)");
+reason("Several anti-debugging checks", "Несколько проверок на отладчик");
+// Имена файлов
+reason("Right-to-left override character in file name ({})", "Символ смены направления текста (RLO) в имени файла ({1})");
+reason("Double extension: .{} disguised as .{}", "Двойное расширение: .{1} под видом .{2}");
+// Готовые описания
+reason(
+  "Known malware sample: the file's SHA-256 is in the MalwareBazaar database",
+  "Известный образец вредоносного ПО: SHA-256 файла есть в базе MalwareBazaar",
+);
+reason(
+  "Signed, but the file was modified after signing: the signature no longer matches the file",
+  "Подписан, но файл изменён после подписи: подпись больше не совпадает с файлом",
+);
+reason(
+  "Executable module (PE image) in private executable memory, not backed by a file ({} region(s)): a sign of code injection",
+  "Исполняемый модуль (PE-образ) в частной исполняемой памяти без файла (областей: {1}): признак внедрения кода",
+);
+
+/** Описание совпадения на русском: только правила самого smoky. */
+export function descriptionRu(rule: string, description: string): string {
+  if (!rule.startsWith("SMOKY_")) return description;
+  // Признаки через «; » переводятся по одному: шаблон с подстановкой
+  // захватил бы всю строку. Ярлык: «признаки. Runs: команда»
+  const runs = description.indexOf(". Runs: ");
+  const head = runs >= 0 ? description.slice(0, runs) : description;
+  const parts = head.split("; ").map((p) => first(reasons, p) ?? p);
+  return parts.join("; ") + (runs >= 0 ? `. Запускает: ${description.slice(runs + 8)}` : "");
+}
+
+skipReason("link not followed", "ссылка не открывалась");
+skipReason("larger than {} MB", "больше {1} МБ");
+skipReason("scan timed out", "проверка не уложилась во время");
+skipReason("encrypted entry", "зашифрованный файл");
+skipReason("unpacked size over {} MB", "после распаковки больше {1} МБ");
+skipReason("compression ratio {}:1 — possible zip bomb", "степень сжатия {1}:1 — возможно, zip-бомба");
+skipReason("real unpacked size is larger than declared", "после распаковки больше, чем заявлено в архиве");
+skipReason("nested archive deeper than {}", "вложенный архив глубже {1} уровней");
+skipReason("nested archive: {}", "вложенный архив: {1}");
+skipReason("archive contents not checked: {}", "содержимое архива не проверено: {1}");
+skipReason("in archive: {} entr(ies) timed out", "в архиве: не уложились во время файлов — {1}");
+
+/** Причина пропуска файла на русском; ошибки системы — как есть. */
+export function skipReasonRu(text: string): string {
+  const m = /^in archive: (.*)$/s.exec(text);
+  if (m && !/ entr\(ies\) timed out$/.test(text)) return `в архиве: ${skipReasonRu(m[1])}`;
+  return first(skips, text) ?? text;
+}
