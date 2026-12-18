@@ -802,7 +802,13 @@ mod tests {
     fn sigma_section_defaults() {
         let r = Rules::builtin();
         assert_eq!(r.sigma.window_days, 7);
-        let custom = DEFAULT_RULES.split("\n[sigma]").next().unwrap().to_string();
+        // trim_end: при CRLF (checkout на Windows) перед `\n` остаётся `\r`
+        let custom = DEFAULT_RULES
+            .split("\n[sigma]")
+            .next()
+            .unwrap()
+            .trim_end()
+            .to_string();
         let r = Rules::parse(&custom).unwrap();
         assert_eq!(r.sigma.window_days, 7);
     }
