@@ -4,6 +4,11 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+### Added
+
+- Tampered signatures: a signed program modified after signing (the signature no longer matches the file) is now a WARN in system checks, autostart targets and file scans, instead of counting as plain unsigned (#63).
+- Lookalike names: processes and autostart programs named one typo away from a system process (`svhcost.exe`, `lsas.exe`) outside System32 are now a WARN (#63).
+
 ### Changed
 
 - More compact desktop interface. Settings and advanced diagnostic tools now expand in place. Overview now groups the latest system and file results, distinguishes warnings from alerts, and keeps rule updates in expandable rows. Both checks and individual reports remain accessible from Overview.

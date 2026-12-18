@@ -337,6 +337,40 @@ pub fn correlate(
             }
         }
 
+        // Подделка с опечаткой (svhcost.exe) — вне System32
+        let mut is_lookalike = false;
+        if !pr.system.contains(&base) {
+            if let Some(target) =
+                smoky_core::filename::lookalike(&base, &pr.lookalike_targets, &pr.system_sounding)
+            {
+                if let Some(path) = paths
+                    .iter()
+                    .find(|p| !is_store(p) && !is_system_location(p, system_root))
+                {
+                    is_lookalike = true;
+                    score += 4;
+                    reasons.push(format!(
+                        "Name imitates system process {target}.exe: {name} from {path}"
+                    ));
+                }
+            }
+        }
+
+        // Подпись есть, но файл изменили после подписания
+        let tampered: Vec<&str> = sigs
+            .iter()
+            .filter(|(_, s)| s.is_tampered())
+            .map(|(p, _)| p.as_str())
+            .collect();
+        let is_tampered = !tampered.is_empty();
+        if is_tampered {
+            score += 4;
+            reasons.push(format!(
+                "Signed, but the file was modified after signing: {}",
+                tampered.join(", ")
+            ));
+        }
+
         let linked_ports: Vec<u16> = dedup_u16(
             pids.iter()
                 .filter_map(|p| susp_listen_by_pid.get(p))
@@ -420,6 +454,11 @@ pub fn correlate(
                 mitre_hits.push(rule.id.clone());
             }
         }
+        for (hit, id) in [(is_lookalike, "T1036.005"), (is_tampered, "T1036.001")] {
+            if hit && !mitre_hits.iter().any(|m| m == id) {
+                mitre_hits.push(id.to_string());
+            }
+        }
 
         // Сильные индикаторы не объясняются легитимным софтом
         // и не подавляются наличием подписи
@@ -428,6 +467,8 @@ pub fn correlate(
         let has_strong_artifact = is_known_bad
             || has_lolbin_remote
             || is_masquerade
+            || is_lookalike
+            || is_tampered
             || is_tunnel_tool
             || has_cred_access
             || has_injection_api
@@ -910,6 +951,59 @@ mod tests {
         let f = correlate(&s, &Rules::builtin(), &files(&[good]));
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].severity, Severity::Alert);
+    }
+
+    #[test]
+    fn lookalike_name_outside_system32_is_reported() {
+        let bad = r"C:\ProgramData\svhcost.exe";
+        let s = snap(vec![proc(10, 4, "svhcost.exe", bad, bad)]);
+        let f = correlate(&s, &Rules::builtin(), &files(&[]));
+        let hit = f
+            .iter()
+            .find(|f| f.message.starts_with("svhcost.exe"))
+            .expect("finding");
+        assert_ne!(hit.severity, Severity::Info);
+        assert!(hit.mitre.contains(&"T1036.005".to_string()));
+        let data = serde_json::to_string(&hit.data).unwrap();
+        assert!(data.contains("imitates system process svchost.exe"));
+
+        // Тот же файл в System32 — не подделка по имени
+        let good = r"C:\Windows\System32\svhcost.exe";
+        let s = snap(vec![proc(10, 4, "svhcost.exe", good, "svhcost.exe")]);
+        let f = correlate(&s, &Rules::builtin(), &files(&[good]));
+        assert!(!serde_json::to_string(&f).unwrap().contains("imitates"));
+    }
+
+    struct Tampered(&'static str);
+
+    impl FileInspector for Tampered {
+        fn signature(&self, path: &str) -> SignatureInfo {
+            SignatureInfo {
+                status: if path == self.0 {
+                    smoky_core::snapshot::SIG_HASH_MISMATCH
+                } else {
+                    "NotSigned"
+                }
+                .into(),
+                signer: String::new(),
+                trusted: false,
+            }
+        }
+        fn sha256(&self, _path: &str) -> Option<String> {
+            None
+        }
+    }
+
+    #[test]
+    fn tampered_signature_is_reported() {
+        let exe = r"C:\Program Files\Vendor\app.exe";
+        let s = snap(vec![proc(10, 4, "app.exe", exe, exe)]);
+        let f = correlate(&s, &Rules::builtin(), &Tampered(exe));
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_ne!(f[0].severity, Severity::Info);
+        assert!(f[0].mitre.contains(&"T1036.001".to_string()));
+        let data = serde_json::to_string(&f[0].data).unwrap();
+        assert!(data.contains("modified after signing"));
     }
 
     #[test]

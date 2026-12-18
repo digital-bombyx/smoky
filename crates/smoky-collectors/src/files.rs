@@ -116,6 +116,9 @@ mod win {
     const CRYPT_E_NO_REVOCATION_CHECK: i32 = 0x80092012u32 as i32;
     const CRYPT_E_REVOCATION_OFFLINE: i32 = 0x80092013u32 as i32;
     const CERT_E_REVOKED: i32 = 0x800B010Cu32 as i32;
+    /// Подпись есть, но хэш файла с ней не сходится: файл изменили после
+    /// подписания.
+    const TRUST_E_BAD_DIGEST: i32 = 0x80096010u32 as i32;
     /// BCRYPT_SHA256_ALGORITHM
     const SHA256_ALG: windows::core::PCWSTR = windows::core::w!("SHA256");
 
@@ -198,6 +201,7 @@ mod win {
                 0 => "Valid".into(),
                 _ if unchecked => "Valid (revocation not checked)".into(),
                 CERT_E_REVOKED => "Revoked".into(),
+                TRUST_E_BAD_DIGEST => smoky_core::snapshot::SIG_HASH_MISMATCH.into(),
                 _ => format!("Invalid (0x{:08X})", status as u32),
             },
             signer,

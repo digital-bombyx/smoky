@@ -323,6 +323,21 @@ pub fn name_match(name: &str, location: &str) -> Option<RuleMatch> {
     })
 }
 
+/// Совпадение для PE, изменённого после подписания.
+pub fn tampered_match() -> RuleMatch {
+    RuleMatch {
+        rule: "SMOKY_Tampered_Signature".into(),
+        namespace: "smoky-heuristics".into(),
+        description: "Signed, but the file was modified after signing: the signature no longer matches the file".into(),
+        author: "smoky".into(),
+        // WARN, не ALERT: некоторые установщики дописывают данные после
+        // подписания
+        score: 60,
+        reference: "MITRE ATT&CK T1036.001".into(),
+        location: String::new(),
+    }
+}
+
 fn is_shortcut(name: &str) -> bool {
     name.len() > 4 && name[name.len() - 4..].eq_ignore_ascii_case(".lnk")
 }
@@ -402,6 +417,11 @@ fn scan_one(
         matches.extend(name_match(file_name(&p), ""));
         if let Some(d) = pe_data.as_ref().filter(|_| is_pe) {
             matches.extend(crate::pe::heuristic_match(d, &HEURISTIC_RULES.pe));
+            // Подпись проверяется только у подписанных PE: WinVerifyTrust на
+            // каждом файле был бы долгим
+            if crate::pe::has_certificate(d) && files.signature(&p).is_tampered() {
+                matches.push(tampered_match());
+            }
         }
         if let Some(d) = pe_data.as_ref().filter(|_| is_script) {
             matches.extend(crate::script::heuristic_match(
@@ -877,6 +897,52 @@ reason = "r"
         assert_eq!(f.len(), 3);
         assert!(f[0].message.contains("Evil_High (+1 more)"));
         assert!(f[2].message.contains("2 detection(s), 1 skipped"));
+    }
+
+    #[test]
+    fn tampered_signature_is_detected() {
+        struct Tampered;
+        impl FileInspector for Tampered {
+            fn signature(&self, _path: &str) -> SignatureInfo {
+                SignatureInfo {
+                    status: smoky_core::snapshot::SIG_HASH_MISMATCH.into(),
+                    signer: String::new(),
+                    trusted: false,
+                }
+            }
+            fn sha256(&self, _path: &str) -> Option<String> {
+                None
+            }
+        }
+        let d = std::env::temp_dir().join(format!("smoky-scan-tamper-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let mut pe = crate::pe::tests::packed_injector();
+        let dd = 0x80 + 24 + 96 + 4 * 8;
+        pe[dd + 4..dd + 8].copy_from_slice(&0x100u32.to_le_bytes());
+        std::fs::write(d.join("signed.exe"), &pe).unwrap();
+        // Без таблицы сертификатов подпись не проверяется вовсе
+        std::fs::write(d.join("plain.exe"), crate::pe::tests::packed_injector()).unwrap();
+        let s = scan(
+            std::slice::from_ref(&d),
+            &rules(),
+            &ScanOptions::default(),
+            &Tampered,
+            &|_, _, _| {},
+        );
+        let tampered: Vec<&str> = s
+            .detections
+            .iter()
+            .filter(|det| {
+                det.matches
+                    .iter()
+                    .any(|m| m.rule == "SMOKY_Tampered_Signature")
+            })
+            .map(|det| det.path.as_str())
+            .collect();
+        assert_eq!(tampered.len(), 1, "{:#?}", s.detections);
+        assert!(tampered[0].ends_with("signed.exe"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

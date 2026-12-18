@@ -323,16 +323,25 @@ pub struct ServiceInfo {
     pub state: String,
 }
 
+/// Статус подписи файла, изменённого после подписания (TRUST_E_BAD_DIGEST).
+pub const SIG_HASH_MISMATCH: &str = "HashMismatch";
+
 /// Результат проверки Authenticode-подписи.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SignatureInfo {
-    /// `Valid`, `NotSigned`, `Invalid`, `FileNotFound`, `Error`
+    /// `Valid`, `NotSigned`, `HashMismatch`, `Revoked`, `Invalid (0x…)`,
+    /// `FileNotFound`, `Error`
     pub status: String,
     pub signer: String,
     pub trusted: bool,
 }
 
 impl SignatureInfo {
+    /// Подпись есть, но файл изменили после подписания.
+    pub fn is_tampered(&self) -> bool {
+        self.status == SIG_HASH_MISMATCH
+    }
+
     pub fn not_found() -> Self {
         Self {
             status: "FileNotFound".into(),

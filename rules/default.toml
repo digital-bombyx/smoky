@@ -58,6 +58,17 @@ system_sounding = [
     "ctfmon", "dwm", "services", "smss", "wininit", "audiodg", "spoolsv",
 ]
 
+# Подделки с одной опечаткой (svhcost, scvhost, lsas): имя на одну правку
+# от этих (буква лишняя, пропущена, заменена или две соседние переставлены).
+# Только важные процессы с длинными именами: у notepad и services есть
+# настоящие тёзки (notepad2.exe, service.exe), у коротких — случайные
+# совпадения. Файлы из System32 и имена из system_sounding не проверяются.
+lookalike_targets = [
+    "svchost", "lsass", "csrss", "winlogon", "wininit", "spoolsv", "explorer",
+    "conhost", "taskhostw", "runtimebroker", "sihost", "ctfmon", "audiodg",
+    "wudfhost",
+]
+
 # Свои заведомо известные инструменты — исключаются из анализа целиком.
 # Проверяется только имя процесса, путь не сверяется.
 user_whitelist = []

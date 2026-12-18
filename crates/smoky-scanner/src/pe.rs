@@ -275,6 +275,37 @@ pub fn heuristic_match(data: &[u8], rules: &PeRules) -> Option<RuleMatch> {
     })
 }
 
+/// Есть ли в PE таблица сертификатов (встроенная подпись Authenticode).
+/// Дешёвая проверка по заголовкам: подпись проверяется только у таких
+/// файлов, а не у каждого PE.
+pub fn has_certificate(data: &[u8]) -> bool {
+    let u16_at = |o: usize| data.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32_at = |o: usize| {
+        data.get(o..o + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    if !data.starts_with(b"MZ") {
+        return false;
+    }
+    let Some(pe) = u32_at(0x3c).map(|v| v as usize) else {
+        return false;
+    };
+    if data.get(pe..pe + 4) != Some(&b"PE\0\0"[..]) {
+        return false;
+    }
+    // Опциональный заголовок — после сигнатуры (4) и COFF-заголовка (20);
+    // каталоги данных — со смещения 96 (PE32) или 112 (PE32+), запись
+    // таблицы сертификатов — пятая (индекс 4), по 8 байт на запись
+    let opt = pe + 24;
+    let dirs = match u16_at(opt) {
+        Some(0x10b) => opt + 96,
+        Some(0x20b) => opt + 112,
+        _ => return false,
+    };
+    let count = u32_at(dirs - 4).unwrap_or(0);
+    count > 4 && u32_at(dirs + 4 * 8 + 4).is_some_and(|size| size > 0)
+}
+
 fn raw(data: &[u8], offset: u32, size: u32) -> Option<&[u8]> {
     let start = offset as usize;
     let end = start.checked_add(size as usize)?.min(data.len());
@@ -472,6 +503,20 @@ pub(crate) mod tests {
                 "CreateRemoteThread",
             ],
         )
+    }
+
+    #[test]
+    fn certificate_table_is_detected() {
+        assert!(!has_certificate(&plain_code()));
+        let mut pe = packed_injector();
+        assert!(!has_certificate(&pe));
+        // Запись 4 каталога данных: таблица сертификатов
+        let dd = 0x80 + 24 + 96 + 4 * 8;
+        pe[dd..dd + 4].copy_from_slice(&0x2000u32.to_le_bytes());
+        pe[dd + 4..dd + 8].copy_from_slice(&0x100u32.to_le_bytes());
+        assert!(has_certificate(&pe));
+        assert!(!has_certificate(b"MZ"));
+        assert!(!has_certificate(&pe[..0x90]));
     }
 
     #[test]
