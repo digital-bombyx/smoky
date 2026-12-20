@@ -390,6 +390,9 @@ pwsh -File .\scripts\build-portable.ps1
 - **代码签名。** SignPath Foundation 暂时拒绝了申请：它只为已经广为人知的项目签名，并邀请我们以后再申请。Star、Fork、提及和介绍 smoky 的文章正好能帮上忙。见 [CODE_SIGNING.md](CODE_SIGNING.md)。
 - **winget**（`winget install smoky`）：清单已提交，正在等待 winget-pkgs 维护者审核。
 - **[awesome-forensics](https://github.com/cugu/awesome-forensics)**：该列表只接受创建满 60 天的仓库，因此 smoky 将于 2027 年 2 月提交。
+- **[AlternativeTo](https://alternativeto.net)**：已于 2026 年 12 月 10 日提交；审核队列很长，没有预计时间。
+- **[OpenSourceAlternative.to](https://opensourcealternative.to)**：已于 2026 年 12 月 20 日提交；审核需要六个月或更久。
+- **[OpenAlternative](https://openalternative.co)**：接受 50 个以上 Star 的仓库，创建不满六个月的仓库则需要 250 个以上。smoky 将于 2027 年 6 月满六个月。
 
 ## 🙏 致谢
 
