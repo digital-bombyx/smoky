@@ -28,6 +28,7 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 
 ### Changed
 
+- `update-ioc` explains the errors of abuse.ch: 403 means the key wasn't accepted, 429 that the lists were downloaded too often.
 - Shortened forms of `-WindowStyle Hidden` (`-w h`, `-win hidden`) are recognised in command lines and scripts.
 - `cmd.exe` started by a browser to run an extension's native messaging host (password managers and the like) no longer counts as started by a risky parent.
 - The built-in rules (`rules/default.toml`) and the registry keys of the new checks are stored encoded in the exe and decoded at start, like the YARA database. Together, the UAC bypass keys, antivirus domains and shadow copy commands made browsers flag the build as malware.
