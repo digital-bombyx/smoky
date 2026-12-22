@@ -5,13 +5,18 @@ import { File, Files, FilePlus, FolderPlus, Loader2, Play, ShieldCheck, ShieldX,
 import {
   counts,
   detectionsOf,
+  gapsOf,
+  inQuarantine,
   isDetection,
+  isIncomplete,
   maxSeverity,
+  openFindings,
   quarantinedOf,
   skippedOf,
+  splitTrusted,
   type Report,
 } from "../api";
-import { DbStaleBanner, DetectionItem, ErrorLine, FindingList, LinkButton, LookupBar, Progress, problemsText } from "../components";
+import { DbStaleBanner, DetectionItem, ErrorLine, FindingList, GapsNote, LinkButton, LookupBar, Progress, problemsText } from "../components";
 import { filesWord, formatBytes, formatDuration, useI18n } from "../i18n";
 import { skipReasonRu } from "../messages";
 import { useStore } from "../store";
@@ -48,33 +53,33 @@ export function ScanFindings({ report, reportPath }: { report: Report; reportPat
 
 function ScanSummaryCard() {
   const { t, lang, num } = useI18n();
-  const { scan, db } = useStore();
+  const { scan, settings, quarantine } = useStore();
   const [showSkipped, setShowSkipped] = useState(false);
   const r = scan.result;
   if (!r) return null;
+  // Доверенные файлы и файлы в карантине угрозой уже не считаются
   const detections = detectionsOf(r.report);
-  const moved = Object.keys(quarantinedOf(r.report)).length;
-  const sev = maxSeverity(detections);
-  const c = counts(detections);
+  const moved = detections.filter((d) => inQuarantine(d, quarantine)).length;
+  const sev = maxSeverity(openFindings(r.report.findings, settings, quarantine).filter(isDetection));
+  const c = counts(detectionsOf({ findings: splitTrusted(r.report.findings, settings).shown }));
   const skipped = skippedOf(r.report);
+  const gaps = { ...gapsOf(r.report), cancelled: r.cancelled };
+  // Отмену и «ничего не проверено» объясняет сам итог
+  const shownGaps = { ...gaps, cancelled: false, nothing: false };
+  const partly = isIncomplete(gaps);
 
-  let icon = <ShieldCheck size={24} />;
-  let cls = "clean";
-  let title = t("scan.clean");
-  if (r.cancelled) {
-    icon = <TriangleAlert size={24} />;
-    cls = "warn";
-    title = t("scan.cancelledTitle");
-  } else if (sev === "ALERT" || sev === "WARN") {
-    icon = sev === "ALERT" ? <ShieldX size={24} /> : <TriangleAlert size={24} />;
-    cls = sev === "ALERT" ? "bad" : "warn";
-    const parts = [problemsText(c, lang)];
-    if (moved) parts.push(t("scan.movedPart", { n: num(moved) }));
-    title = t("scan.found", { parts: parts.join(", ") });
-  } else if (db?.builtin_only) {
-    cls = "warn";
-    icon = <TriangleAlert size={24} />;
-  }
+  const found = c.ALERT > 0 || c.WARN > 0;
+  const parts = [problemsText(c, lang)];
+  if (moved) parts.push(t("scan.movedPart", { n: num(moved) }));
+  const cls = sev === "ALERT" ? "bad" : sev === "WARN" || partly ? "warn" : "clean";
+  const icon = sev === "ALERT" ? <ShieldX size={24} /> : cls === "warn" ? <TriangleAlert size={24} /> : <ShieldCheck size={24} />;
+  const title = r.cancelled
+    ? t("scan.cancelledTitle")
+    : found
+      ? t("scan.found", { parts: parts.join(", ") })
+      : r.files_scanned === 0
+        ? t("scan.nothing")
+        : t(partly ? "scan.cleanPartly" : "scan.clean");
 
   return (
     <div className="card big-result" role="status">
@@ -90,16 +95,17 @@ function ScanSummaryCard() {
               : t("scan.cancelledTextNoTotal")}
           </div>
         )}
-        {r.cancelled && (c.ALERT > 0 || c.WARN > 0) && (
+        {r.cancelled && found && (
           <div className="small" style={{ marginTop: 4 }}>
-            {t("scan.found", { parts: problemsText(c, lang) })}
+            {t("scan.found", { parts: parts.join(", ") })}
           </div>
         )}
-        {!r.cancelled && db?.builtin_only && (
-          <div className="small" style={{ color: "var(--warn)", marginTop: 4 }}>
-            {t("scan.builtinOnly")}
+        {!r.cancelled && r.files_scanned === 0 && (
+          <div className="small" style={{ marginTop: 4 }}>
+            {t(r.skipped > 0 ? "scan.nothingSkipped" : "scan.nothingEmpty")}
           </div>
         )}
+        <GapsNote gaps={shownGaps} />
         {!r.cancelled && sev === "WARN" && <div className="small muted" style={{ marginTop: 4 }}>{t("scan.warnNote")}</div>}
         <div className="muted small" style={{ marginTop: 4 }}>
           {t("scan.scanned", {
@@ -114,7 +120,7 @@ function ScanSummaryCard() {
             </>
           )}
         </div>
-        {showSkipped && skipped.length > 0 && (
+        {(showSkipped || r.files_scanned === 0) && skipped.length > 0 && (
           <div className="skipped" aria-label={t("scan.skippedTitle")}>
             {skipped.map((s) => (
               <div key={s.path} className="small">
@@ -160,8 +166,8 @@ function ScanProgress() {
 }
 
 export function Scan() {
-  const { t } = useI18n();
-  const { info, scan, addTargets, setTargets, setScanQuarantine, runScan, cancelScan } = useStore();
+  const { t, lang, num } = useI18n();
+  const { info, scan, addTargets, setTargets, setScanQuarantine, runScan, runQueued, cancelScan } = useStore();
   const [over, setOver] = useState(false);
   const [dropBusy, setDropBusy] = useState(false);
   const running = scan.running;
@@ -272,6 +278,16 @@ export function Scan() {
             )}
           </div>
 
+          {scan.queued.length > 0 && (
+            <div className="row small" role="status" title={scan.queued.join("\n")}>
+              {t(running ? "scan.queued" : "scan.queuedReady", { n: num(scan.queued.length), files: filesWord(scan.queued.length, lang) })}
+              {!running && (
+                <button className="btn sm" onClick={runQueued}>
+                  {t("scan.queuedRun")}
+                </button>
+              )}
+            </div>
+          )}
           {running && <ScanProgress />}
           <ErrorLine text={scan.error} />
         </div>

@@ -507,6 +507,11 @@ button.link:hover {
 .spin {
   animation: spin 1s linear infinite;
 }
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -806,6 +811,14 @@ pre.data {
 .big-result h2 {
   margin: 0;
   font-size: 18px;
+}
+
+.gaps {
+  margin-top: 6px;
+}
+.gaps ul {
+  margin: 2px 0 0;
+  padding-left: 18px;
 }
 
 .log {
@@ -1166,4 +1179,7 @@ pre.data {
 }
 @media (prefers-reduced-motion: reduce) {
   .btn, .progress > div, .dropzone { transition: none; }
+  /* Крутилку заменяет медленное мигание: видно, что работа идёт */
+  .spin { animation: pulse 2s ease-in-out infinite; }
+  .progress.indeterminate > div { width: 100% !important; animation: pulse 2s ease-in-out infinite; }
 }

@@ -2,6 +2,7 @@
 // того, что приходит с бэкенда: коды ошибок, категории находок, шаги
 // триажа, названия техник MITRE.
 import { createContext, useContext, useState, type ReactNode } from "react";
+import { messageWindow, serviceRu } from "./messages";
 
 export type Lang = "en" | "ru";
 
@@ -48,6 +49,29 @@ const en = {
   "overview.statusUnknown": "Ready to check",
   "overview.statusUnknownText": "Check running programs, startup items and security settings. This usually takes about a minute.",
   "overview.statusDb": "The YARA rule database is out of date: file scans may miss new threats.",
+  "overview.statusPartly": "No problems found, but not everything was checked",
+  "overview.statusPartlyText": "The latest check was cut short or couldn't see some of the data. Open its report to see what was left out.",
+  "overview.handled": "{n} trusted or in quarantine",
+  "overview.cancelled": "cancelled",
+  "overview.partly": "incomplete",
+
+  "missing.yara": "YARA rules",
+  "missing.sigma": "Sigma rules",
+  "missing.lists": "abuse.ch threat lists",
+  "missing.text": "Not downloaded yet: {list}. Checks work without them, but see less.",
+  "missing.download": "Download what's missing",
+  "missing.busy": "Downloading…",
+
+  "gaps.title": "Not checked:",
+  "gaps.cancelled": "part of the files: the scan was cancelled",
+  "gaps.nothing": "none of the files: the folder is empty or its files couldn't be read",
+  "gaps.clamav": "files with ClamAV: {error}",
+  "gaps.sigma": "Windows event logs: the Sigma rules weren't downloaded",
+  "gaps.lists": "connections and DNS against the abuse.ch threat lists: the lists weren't downloaded",
+  "gaps.yara": "with the full set of YARA rules: it wasn't downloaded, only the built-in rules ran",
+  "gaps.sources": "no access: {list}",
+  "gaps.openClamav": "Open ClamAV settings",
+  "gaps.ready": "Everything needed is downloaded now: run the check again.",
 
   "db.builtin": "Not downloaded: built-in rules only",
   "db.rules": "rules",
@@ -64,6 +88,20 @@ const en = {
   "db.core": "core: fewer false positives",
   "db.extended": "extended: more rules",
   "db.full": "full: all rules, more noise",
+  "db.checked": "Last checked for updates {date}",
+  "db.fresh": "Already up to date.",
+  "db.lists": "abuse.ch threat lists",
+  "db.listsHint": "Addresses, domains and hashes of known malware. They are updated together with the YARA rules, or separately here.",
+  "db.listsDate": "Updated {date}",
+  "db.listsNone": "Not downloaded",
+  "db.listsFailed": "Last update failed",
+  "db.listsPartial": "Some lists weren't updated",
+  "db.listsUpdate": "Update lists",
+  "db.listsKept": "{error}. Entries from earlier: {n}",
+  "db.listsNoKey": "Without a key only Feodo Tracker and LOLDrivers are downloaded. A free abuse.ch key adds ThreatFox, URLhaus and MalwareBazaar.",
+  "db.listsAddKey": "Add a key",
+  "db.listsKey": "abuse.ch rejected the key. Copy the Auth-Key again; if it is correct, try a proxy in Settings → Network.",
+  "db.listsWait": "abuse.ch asks to wait: the lists were downloaded too often. The previous lists still work, try again later.",
   "db.sigma": "Sigma rules",
   "db.sigmaHint": "SigmaHQ Core rules for checking Windows event logs.",
   "db.sigmaNone": "Not downloaded",
@@ -99,6 +137,7 @@ const en = {
   "triage.todoAlert": "What to do: open each alert below, it explains what was found and what to do. If you don't recognise a program, scan its file and check it online.",
   "triage.todoWarn": "What to do: look through the warnings below. They are not necessarily threats, but are worth checking.",
   "triage.todoClean": "Nothing to do. Informational entries below are for reference.",
+  "triage.verdictPartly": "No problems found, but not everything was checked",
   "logs.title": "Event logs from another computer",
   "logs.text": "Check .evtx files with the Sigma rules: logs copied from a computer you are helping, or archived logs of this one. All events of each file are read, without the 7-day window. Administrator rights are not needed.",
   "logs.files": "Choose .evtx files",
@@ -155,7 +194,13 @@ const en = {
   "scan.cancelledText": "Only part of the files was checked ({done} of {total}). The result says nothing about the rest.",
   "scan.cancelledTextNoTotal": "Only part of the files was checked. The result says nothing about the rest.",
   "scan.clean": "No threats found",
-  "scan.builtinOnly": "Checked with built-in rules only: the YARA rule database isn't downloaded, so most malware won't be detected.",
+  "scan.cleanPartly": "No threats found, but not everything was checked",
+  "scan.nothing": "Nothing was checked",
+  "scan.nothingEmpty": "There are no files in what you selected.",
+  "scan.nothingSkipped": "All files were skipped. The list below says why.",
+  "scan.queued": "Waiting for this scan to finish: {n} {files} from Explorer",
+  "scan.queuedReady": "From Explorer, not checked yet: {n} {files}",
+  "scan.queuedRun": "Check them now",
   "scan.found": "Found {parts}",
   "scan.movedPart": "{n} moved to quarantine",
   "scan.warnNote": "Warnings often fire on legitimate tools (admin utilities, packers). A false positive is possible: check the hash online if unsure.",
@@ -234,6 +279,9 @@ const en = {
   "reports.confirmDeleteText": "The report file will be deleted. This can't be undone.",
   "reports.nothing": "Nothing found",
   "reports.clean": "no problems",
+  "reports.cleanPartly": "no problems found, but not everything was checked",
+  "reports.partly": "not everything was checked",
+  "reports.cancelled": "cancelled",
   "reports.saveHtml": "Save as HTML",
   "reports.saveHtmlHint": "One file that opens in any browser, easy to send. It contains the computer name, user names, paths and command lines: send it only to someone you trust.",
   "reports.savedHtml": "Saved",
@@ -251,6 +299,7 @@ const en = {
   "html.WARN": "Warnings",
   "html.INFO": "Information",
   "html.clean": "No problems found.",
+  "html.cleanPartly": "No problems found, but not everything was checked.",
   "html.trusted": "Marked as trusted by the user",
   "html.privacy": "This report contains the computer name, user names, file paths and command lines. Passwords and tokens in command lines are masked. Hidden characters are shown as [U+XXXX].",
   "html.made": "Made with smoky {v}",
@@ -426,6 +475,8 @@ const en = {
   "err.file_missing": "File not found: {0}",
   "err.no_keys": "No MalwareBazaar or VirusTotal key: add one in Settings.",
   "err.no_ai_app": "Program not found on this computer.",
+  "err.ai_partial_on": "Connected: {1}. Couldn't connect {2}",
+  "err.ai_partial_off": "Disconnected: {1}. Couldn't disconnect {2}",
   "err.busy_clamav": "The ClamAV database is already being downloaded.",
   "err.bad_proxy": "Invalid proxy: {0}",
   "err.no_bundled_clamav": "This copy of smoky has no built-in ClamAV.",
@@ -486,6 +537,29 @@ const ru: Record<Key, string> = {
   "overview.statusUnknown": "Всё готово к проверке",
   "overview.statusUnknownText": "Проверьте запущенные программы, автозагрузку и настройки защиты. Обычно это занимает около минуты.",
   "overview.statusDb": "База правил YARA устарела: проверка файлов может пропустить новые угрозы.",
+  "overview.statusPartly": "Проблем не найдено, но проверено не всё",
+  "overview.statusPartlyText": "Последнюю проверку прервали, или часть данных ей была недоступна. Что осталось непроверенным, написано в отчёте.",
+  "overview.handled": "в доверенном или карантине: {n}",
+  "overview.cancelled": "прервана",
+  "overview.partly": "неполная",
+
+  "missing.yara": "правила YARA",
+  "missing.sigma": "правила Sigma",
+  "missing.lists": "списки угроз abuse.ch",
+  "missing.text": "Ещё не скачаны: {list}. Проверки работают и без них, но видят меньше.",
+  "missing.download": "Скачать недостающее",
+  "missing.busy": "Скачиваю…",
+
+  "gaps.title": "Не проверено:",
+  "gaps.cancelled": "часть файлов: проверку прервали",
+  "gaps.nothing": "ни одного файла: папка пуста или файлы не удалось прочитать",
+  "gaps.clamav": "файлы через ClamAV: {error}",
+  "gaps.sigma": "журналы событий Windows: правила Sigma не были скачаны",
+  "gaps.lists": "подключения и DNS по спискам угроз abuse.ch: списки не были скачаны",
+  "gaps.yara": "полный набор правил YARA: он не был скачан, работали только встроенные правила",
+  "gaps.sources": "нет доступа: {list}",
+  "gaps.openClamav": "Открыть настройки ClamAV",
+  "gaps.ready": "Всё нужное уже скачано: запустите проверку ещё раз.",
 
   "db.builtin": "Не скачана: только встроенные правила",
   "db.rules": "правил",
@@ -501,6 +575,20 @@ const ru: Record<Key, string> = {
   "db.package": "Набор правил",
   "db.core": "core: меньше ложных срабатываний",
   "db.extended": "extended: больше правил",
+  "db.checked": "Обновления проверялись {date}",
+  "db.fresh": "Уже последняя версия.",
+  "db.lists": "Списки угроз abuse.ch",
+  "db.listsHint": "Адреса, домены и хэши известных вредоносов. Обновляются вместе с правилами YARA или отдельно здесь.",
+  "db.listsDate": "Обновлены {date}",
+  "db.listsNone": "Не скачаны",
+  "db.listsFailed": "Не удалось обновить",
+  "db.listsPartial": "Обновлены не все",
+  "db.listsUpdate": "Обновить списки",
+  "db.listsKept": "{error}. Записей с прошлого раза: {n}",
+  "db.listsNoKey": "Без ключа скачиваются только Feodo Tracker и LOLDrivers. Бесплатный ключ abuse.ch добавит ThreatFox, URLhaus и MalwareBazaar.",
+  "db.listsAddKey": "Добавить ключ",
+  "db.listsKey": "abuse.ch не принял ключ. Скопируйте Auth-Key заново; если он верный, попробуйте задать прокси в «Настройки → Сеть».",
+  "db.listsWait": "abuse.ch просит подождать: списки скачивали слишком часто. Прежние списки работают, повторите позже.",
   "db.sigma": "Правила Sigma",
   "db.sigmaHint": "Правила SigmaHQ Core для проверки журналов событий Windows.",
   "db.sigmaNone": "Не скачаны",
@@ -537,6 +625,7 @@ const ru: Record<Key, string> = {
   "triage.todoAlert": "Что делать: раскройте каждую тревогу ниже, там сказано, что найдено и что делать. Если не узнаёте программу, проверьте её файл и хэш онлайн.",
   "triage.todoWarn": "Что делать: просмотрите предупреждения ниже. Это не обязательно угрозы, но их стоит проверить.",
   "triage.todoClean": "Ничего делать не нужно. Информационные записи ниже — для справки.",
+  "triage.verdictPartly": "Проблем не найдено, но проверено не всё",
   "logs.title": "Журналы с другого компьютера",
   "logs.text": "Проверить файлы .evtx правилами Sigma: журналы, скопированные с компьютера, которому вы помогаете, или архивные журналы этого. Читаются все события файла, без окна в 7 дней. Права администратора не нужны.",
   "logs.files": "Выбрать файлы .evtx",
@@ -593,7 +682,13 @@ const ru: Record<Key, string> = {
   "scan.cancelledText": "Проверена только часть файлов ({done} из {total}). Об остальных результат ничего не говорит.",
   "scan.cancelledTextNoTotal": "Проверена только часть файлов. Об остальных результат ничего не говорит.",
   "scan.clean": "Угроз не найдено",
-  "scan.builtinOnly": "Проверено только встроенными правилами: база правил YARA не скачана, большинство вредоносов так не найти.",
+  "scan.cleanPartly": "Угроз не найдено, но проверено не всё",
+  "scan.nothing": "Ничего не проверено",
+  "scan.nothingEmpty": "В выбранном нет файлов.",
+  "scan.nothingSkipped": "Все файлы пропущены. Причины — в списке ниже.",
+  "scan.queued": "Ждут конца этой проверки: {n} {files} из проводника",
+  "scan.queuedReady": "Из проводника, ещё не проверены: {n} {files}",
+  "scan.queuedRun": "Проверить сейчас",
   "scan.found": "Найдено: {parts}",
   "scan.movedPart": "{n} в карантине",
   "scan.warnNote": "Предупреждения часто срабатывают на легитимные программы (утилиты администратора, упаковщики). Возможно ложное срабатывание: при сомнениях проверьте хэш онлайн.",
@@ -672,6 +767,9 @@ const ru: Record<Key, string> = {
   "reports.confirmDeleteText": "Файл отчёта будет удалён. Это нельзя отменить.",
   "reports.nothing": "Ничего не найдено",
   "reports.clean": "без проблем",
+  "reports.cleanPartly": "проблем не найдено, но проверено не всё",
+  "reports.partly": "проверено не всё",
+  "reports.cancelled": "прервана",
   "reports.saveHtml": "Сохранить в HTML",
   "reports.saveHtmlHint": "Один файл, который открывается в любом браузере, — его удобно переслать. В нём имя компьютера, имена пользователей, пути и командные строки: отправляйте только тому, кому доверяете.",
   "reports.savedHtml": "Сохранено",
@@ -689,6 +787,7 @@ const ru: Record<Key, string> = {
   "html.WARN": "Внимание",
   "html.INFO": "Сведения",
   "html.clean": "Проблем не найдено.",
+  "html.cleanPartly": "Проблем не найдено, но проверено не всё.",
   "html.trusted": "Пользователь отметил как доверенное",
   "html.privacy": "В отчёте есть имя компьютера, имена пользователей, пути к файлам и командные строки. Пароли и токены в командных строках замаскированы. Скрытые символы показаны как [U+XXXX].",
   "html.made": "Сделано в smoky {v}",
@@ -864,6 +963,8 @@ const ru: Record<Key, string> = {
   "err.file_missing": "Файл не найден: {0}",
   "err.no_keys": "Нет ключа MalwareBazaar или VirusTotal: добавьте его в настройках.",
   "err.no_ai_app": "Программа на этом компьютере не найдена.",
+  "err.ai_partial_on": "Подключено: {1}. Не удалось подключить {2}",
+  "err.ai_partial_off": "Отключено: {1}. Не удалось отключить {2}",
   "err.busy_clamav": "База ClamAV уже скачивается.",
   "err.bad_proxy": "Неверный прокси: {0}",
   "err.no_bundled_clamav": "В этой копии smoky нет встроенного ClamAV.",
@@ -1227,8 +1328,33 @@ const categories: Record<string, { ru: string; what: [string, string]; todo?: [s
     what: ["The file matched signatures of known malware.", "Файл совпал с сигнатурами известных вредоносов."],
     todo: ["Move the file to quarantine, or check its hash online if unsure.", "Поместите файл в карантин или проверьте хэш онлайн, если сомневаетесь."],
   },
+  ClamAV: {
+    ru: "ClamAV",
+    what: [
+      "The second engine, ClamAV, didn't check these files. This is a failure of the check, not a threat; the YARA rules did run.",
+      "Второй движок, ClamAV, не проверил эти файлы. Это сбой проверки, а не угроза; правила YARA отработали.",
+    ],
+    todo: [
+      "Open Settings → ClamAV, update its database and run the scan again.",
+      "Откройте «Настройки → ClamAV», обновите базу и запустите проверку ещё раз.",
+    ],
+  },
   Quarantine: { ru: "Карантин", what: ["Quarantine actions.", "Действия с карантином."] },
 };
+
+/** Источники проверки, к которым не было доступа (раздел «Покрытие»). */
+const sourceNames: Record<string, string> = {
+  Processes: "процессы",
+  "Scheduled tasks": "задания планировщика",
+  Services: "службы",
+  Prefetch: "Prefetch",
+  "Security event log (24 h)": "журнал безопасности",
+  "Loaded drivers": "загруженные драйверы",
+};
+
+export function sourceRu(name: string): string {
+  return sourceNames[name] ?? name;
+}
 
 /** Шаги проверки системы (приходят с бэкенда по-английски). */
 const steps: Record<string, string> = {
@@ -1331,7 +1457,9 @@ type Params = Record<string, string | number>;
 
 function fill(s: string, params?: Params): string {
   if (!params) return s;
-  return s.replace(/\{(\w+)\}/g, (m, k: string) => (k in params ? String(params[k]) : m));
+  const text = s.replace(/\{(\w+)\}/g, (m, k: string) => (k in params ? String(params[k]) : m));
+  // Русская дата кончается на «г.»: точка предложения была бы второй
+  return text.replace(/( г\.)\.(?=\s|$)/g, "$1");
 }
 
 /** Русское склонение по числу: [один, два-четыре, пять]. */
@@ -1459,13 +1587,13 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 /** Переводы для языка без React: для отчёта в HTML и проверок. */
 export function translator(lang: Lang): Omit<I18n, "setLang"> {
   const t = (k: Key, params?: Params) => fill(dicts[lang][k] ?? en[k], params);
-  const te = (raw: string | null | undefined) => {
+  const te = (raw: string | null | undefined): string => {
     if (!raw) return "";
-    if (!raw.startsWith("@")) return raw;
+    if (!raw.startsWith("@")) return lang === "ru" ? serviceRu(raw) : messageWindow(raw);
     const [code, ...rest] = raw.slice(1).split("|");
     const key = `err.${code}` as Key;
     if (!(key in en)) return raw;
-    return t(key, { 0: rest.join("|") });
+    return t(key, { 0: te(rest.join("|")), 1: rest[0] ?? "", 2: te(rest.slice(1).join("|")) });
   };
   const li = lang === "ru" ? 1 : 0;
   return {

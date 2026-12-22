@@ -2,17 +2,18 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Activity, ArrowLeft, Check, FileDown, FileSearch, Loader2, ScrollText, Search, Trash2 } from "lucide-react";
-import { api, counts, errorText, type Report, type ReportEntry } from "../api";
-import { ConfirmDialog, Counts, ErrorLine, FindingList, LinkButton, problemsText } from "../components";
+import { api, counts, errorText, gapsOf, isIncomplete, openFindings, type Report, type ReportEntry } from "../api";
+import { ConfirmDialog, Counts, ErrorLine, FindingList, GapsNote, Handled, LinkButton, openCounts, verdictText } from "../components";
 import { formatDate, reportKindKey, useI18n } from "../i18n";
 import { reportHtml } from "../reportHtml";
 import { useStore } from "../store";
 import { ScanFindings } from "./Scan";
 
 function ReportTitle({ r }: { r: ReportEntry }) {
-  const { t, lang } = useI18n();
+  const i = useI18n();
+  const { t, lang } = i;
   const kind = t(reportKindKey(r.kind));
-  const summary = r.alerts || r.warns ? problemsText({ ALERT: r.alerts, WARN: r.warns }, lang) : t("reports.clean");
+  const summary = verdictText(openCounts(r), r, i);
   return (
     <>
       <span>
@@ -29,7 +30,7 @@ function ReportTitle({ r }: { r: ReportEntry }) {
 export function Reports({ openId }: { openId?: string }) {
   const i18n = useI18n();
   const { t, lang } = i18n;
-  const { reports, refreshReports, settings } = useStore();
+  const { reports, refreshReports, settings, quarantine } = useStore();
   const [savedTo, setSavedTo] = useState<string | null>(null);
 
   const saveHtml = async (entry: ReportEntry, report: Report) => {
@@ -117,7 +118,8 @@ export function Reports({ openId }: { openId?: string }) {
 
   if (open) {
     const title = t(reportKindKey(open.entry.kind));
-    const c = counts(open.report.findings);
+    const c = counts(openFindings(open.report.findings, settings, quarantine));
+    const gaps = gapsOf(open.report);
     return (
       <>
         <div className="page-head">
@@ -152,7 +154,7 @@ export function Reports({ openId }: { openId?: string }) {
             </div>
           )}
           <h1>
-            {title} · {c.ALERT || c.WARN ? problemsText(c, lang) : t("reports.clean")}
+            {title} · {verdictText(c, { cancelled: gaps.cancelled, incomplete: isIncomplete(gaps) }, i18n)}
           </h1>
           <p>
             {formatDate(open.report.started, lang)} · {open.report.system.computer_name} · smoky {open.report.smoky_version}
@@ -162,6 +164,11 @@ export function Reports({ openId }: { openId?: string }) {
           )}
         </div>
         <div className="stack">
+          {isIncomplete(gaps) && (
+            <div className="card">
+              <GapsNote gaps={gaps} />
+            </div>
+          )}
           {open.entry.kind === "file_scan" ? (
             <ScanFindings report={open.report} reportPath={open.entry.path} />
           ) : (
@@ -225,7 +232,8 @@ export function Reports({ openId }: { openId?: string }) {
                     <span className="grow stack" style={{ gap: 2 }}>
                       <ReportTitle r={r} />
                     </span>
-                    <Counts c={{ ALERT: r.alerts, WARN: r.warns, INFO: r.infos }} />
+                    <Handled r={r} />
+                    <Counts c={openCounts(r)} />
                   </button>
                   <button
                     className="btn sm ghost danger"

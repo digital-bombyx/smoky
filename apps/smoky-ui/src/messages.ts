@@ -223,7 +223,7 @@ addRe(/^Scanned executable memory of (\d+) process\(es\), ([\d.]+) MB — (\d+) 
 );
 add(
   "Process memory checked for injected modules only: the YARA database isn't downloaded (smoky-cli update-rules)",
-  "Память процессов проверена только на внедрённые модули: база YARA не скачана (smoky-cli update-rules)",
+  "Память процессов проверена только на внедрённые модули: база YARA не скачана (кнопка — на странице «Обзор»)",
 );
 add("Process memory not scanned: {}", "Память процессов не проверена: {1}");
 add("No suspicious named pipes found", "Подозрительных именованных каналов не найдено");
@@ -234,7 +234,7 @@ add("DNS cache contains known botnet C2 domains: {} ({} entries)", "В кэше 
 add("{}: {} ({} connections)", (g) => `${v(g[1])}: ${g[2]} (подключений: ${g[3]})`);
 add(
   "Connections and DNS were not checked against abuse.ch threat feeds: the feeds aren't downloaded (smoky-cli update-ioc)",
-  "Подключения и DNS не сверены со списками угроз abuse.ch: списки не скачаны (smoky-cli update-ioc)",
+  "Подключения и DNS не сверены со списками угроз abuse.ch: списки не скачаны (кнопка — на странице «Обзор»)",
 );
 add(
   "Programs signed with a certificate that was used to sign malware (abuse.ch blocklist): {}",
@@ -254,7 +254,7 @@ add(
   "DNS cache contains sites that are spreading malware (URLhaus), possibly hacked ones: {}",
   "В кэше DNS есть сайты, раздающие вредоносы (URLhaus), — возможно, взломанные: {1}",
 );
-add("abuse.ch threat feeds are {} days old: update them (smoky-cli update-ioc)", "Спискам угроз abuse.ch {1} дн.: обновите их (smoky-cli update-ioc)");
+add("abuse.ch threat feeds are {} days old: update them (smoky-cli update-ioc)", "Спискам угроз abuse.ch {1} дн.: обновите их на странице «Обзор»");
 add("No suspicious recent LOLBin executions in Prefetch", "В Prefetch нет подозрительных недавних запусков LOLBin");
 add("High-risk LOLBin execution in last 24h ({} items)", "Запуски опасных LOLBin за последние 24 часа (записей: {1})");
 
@@ -336,8 +336,9 @@ add(
   "ClamAV signatures checked by the built-in engine: {} loaded, {} not supported (logical signatures, bytecode) — {}",
   "Сигнатуры ClamAV проверены встроенным движком: загружено {1}, не поддерживается {2} (логические сигнатуры, байт-код) — {3}",
 );
-add("Built-in ClamAV engine unavailable, using clamd: {}", "Встроенный движок ClamAV недоступен, работает clamd: {1}");
-add("ClamAV failed: {}", "Ошибка ClamAV: {1}");
+add("Built-in ClamAV engine unavailable, using clamd: {}", (g) => `Встроенный движок ClamAV недоступен, работает clamd: ${serviceRu(g[1])}`);
+add("ClamAV failed: {}", (g) => `ClamAV не проверил файлы: ${serviceRu(g[1])}`);
+add("The scan is incomplete: not everything was checked", "Проверка неполная: проверено не всё");
 add("Matches in smoky's own Sigma rules ignored: {} file(s) — the rules quote signs of malware", "Пропущены совпадения в правилах Sigma самой smoky, файлов: {1} — в правилах перечислены признаки вредоносов");
 add("{} match(es) ignored as known false positives (community list)", "Пропущено совпадений — известных ложных срабатываний (список сообщества): {1}");
 add("{} moved to quarantine (id {})", "{1} перемещён в карантин (id {2})");
@@ -376,7 +377,7 @@ addRe(
 );
 add(
   "Sigma rules are not downloaded, event logs were not checked: download them on the Overview page or with smoky-cli update-sigma",
-  "Правила Sigma не скачаны, журналы событий не проверены: скачайте их на странице «Обзор» или командой smoky-cli update-sigma",
+  "Правила Sigma не скачаны, журналы событий не проверены: скачайте их на странице «Обзор»",
 );
 add("{} Sigma rule(s) turned off as known false positives (community list)", "Отключено правил Sigma — известных ложных срабатываний (список сообщества): {1}");
 
@@ -400,7 +401,7 @@ addRe(/^Checked (\d+) of (\d+) sources(?: \((.+?)\))?(: run the check as adminis
 // ── Целостность самого smoky ──
 add(
   "The saved list of smoky's file hashes was changed: its signature doesn't match (run smoky-cli self-check to download it again)",
-  "Сохранённый список хэшей файлов smoky изменён: его подпись не сходится (smoky-cli self-check скачает его заново)",
+  "Сохранённый список хэшей файлов smoky изменён: его подпись не сходится. Включите проверку обновлений на странице «О программе» и запустите проверку ещё раз: список скачается заново",
 );
 add(
   "The list of file hashes in release v{} isn't signed with smoky's key: the release may have been replaced",
@@ -417,7 +418,7 @@ add(
 );
 add(
   "smoky's own files were not checked: the list of published hashes isn't downloaded (turn on update checks or run smoky-cli self-check)",
-  "Файлы самого smoky не проверены: список опубликованных хэшей не скачан (включите проверку обновлений или выполните smoky-cli self-check)",
+  "Файлы самого smoky не проверены: список опубликованных хэшей не скачан (включите проверку обновлений на странице «О программе» и запустите проверку ещё раз)",
 );
 add(
   "smoky's own files were not checked: this copy is built from source, and only releases publish file hashes",
@@ -615,6 +616,94 @@ skipReason("nested archive deeper than {}", "вложенный архив гл�
 skipReason("nested archive: {}", "вложенный архив: {1}");
 skipReason("archive contents not checked: {}", "содержимое архива не проверено: {1}");
 skipReason("in archive: {} entr(ies) timed out", "в архиве: не уложились во время файлов — {1}");
+
+// ── Ход загрузок и ошибки служб ──
+// Бэкенд отдаёт их окну по-английски (`use_english_texts` в smoky-scanner),
+// командной строке — по-русски.
+
+const services: [RegExp, Ru][] = [];
+const service = (en: string, ru: Ru) => services.push([compile(en), ru]);
+service("IOC: ThreatFox, URLhaus, CSCB and MalwareBazaar skipped, no abuse.ch key", "ThreatFox, URLhaus, CSCB и MalwareBazaar пропущены: нет ключа abuse.ch");
+service(
+  "IOC: abuse.ch rejected the key. Check the Auth-Key in the smoky settings (Online check)",
+  "abuse.ch не принял ключ. Проверьте Auth-Key в настройках («Онлайн-проверка»)",
+);
+service(
+  "IOC: abuse.ch asks to wait: the lists were downloaded too often. The previous lists are kept",
+  "abuse.ch просит подождать: списки скачивали слишком часто. Прежние списки сохранены",
+);
+service("IOC: {}: error: {}", (g) => `${g[1]}: ошибка: ${serviceRu(g[2])}`);
+service("IOC: {}: {} indicators", "{1}: индикаторов — {2}");
+service("IOC: {}...", "Скачиваю {1}…");
+service("IOC: {}", (g) => serviceRu(g[1]));
+service("{} is already the latest version, nothing to download", "Уже последняя версия ({1}), скачивать нечего");
+service("Downloading {}...", "Скачиваю {1}…");
+service("SHA-256 matches the one published in the release", "SHA-256 совпадает с опубликованным в релизе");
+service("The release publishes no SHA-256, checking with reference files", "В релизе нет SHA-256, проверяю на контрольных файлах");
+service("Compiling the rules...", "Компилирую правила…");
+service("Sigma rules installed: {}", "Установлено правил Sigma: {1}");
+service("network: {}", (g) => `ошибка сети: ${serviceRu(g[1])}`);
+service("archive: {}", (g) => `ошибка в архиве: ${serviceRu(g[1])}`);
+service("integrity: {}", (g) => `проверка целостности не пройдена: ${serviceRu(g[1])}`);
+service("unknown package {}: expected core, extended, full", "неизвестный пакет {1}: допустимы core, extended, full");
+service("{} is missing", "нет файла {1}");
+service("package {} is older than the installed {} — refusing to roll back", "пакет {1} старше установленного {2}, старая версия не ставится");
+service("package flags core Windows files: {}", "правила срабатывают на системные файлы Windows: {1}");
+service("{}: sha256 {}, published {}", "{1}: SHA-256 {2}, а опубликован {3}");
+service("{}: release {} publishes no SHA-256", "{1}: в релизе {2} нет SHA-256");
+service("{}: the download kept breaking off ({} of {} bytes)", "{1}: загрузка обрывается ({2} из {3} байт)");
+service("{}: the file is too large", "{1}: файл слишком большой");
+service("only {} hashes in the download, the previous list is kept", "в загрузке только {1} хэшей, оставлен прежний список");
+service("the abuse.ch key has unexpected characters", "в ключе abuse.ch недопустимые символы");
+service("no addresses in the download", "в загрузке нет адресов");
+service("invalid report id: {}", "неверный номер отчёта: {1}");
+service("MalwareBazaar: unexpected answer", "MalwareBazaar: непонятный ответ");
+service("report is too large", "отчёт слишком большой");
+service("no answer", "нет ответа");
+// ClamAV
+service(
+  "the ClamAV database is not downloaded yet: Settings → ClamAV → Download database (or smoky-cli update-clamav)",
+  "база ClamAV ещё не скачана («Настройки → ClamAV»)",
+);
+service("ClamAV database is not downloaded", "база ClamAV не скачана");
+service("{}: ClamAV is not bundled here", "{1}: в этой копии нет ClamAV");
+service("no free local port: {}", "нет свободного локального порта: {1}");
+service("clamd did not load its database in {} s", "clamd не загрузил базу за {1} с");
+service("clamd exited ({})", "clamd завершился ({1})");
+service("clamd exited ({}) {}", "clamd завершился ({1}): {2}");
+service("freshclam exited with {}", "freshclam завершился с кодом {1}");
+service("{}: not clamscan", "{1}: это не clamscan");
+service("clamscan reported detections that could not be parsed", "clamscan сообщил о находках, но разобрать их не удалось");
+service(
+  "{} — the ClamAV CDN refused the download (region block or rate limit): set a proxy in Settings → Network",
+  "{1} — сервер ClamAV отказал в загрузке (блокировка по стране или слишком частые запросы): задайте прокси в «Настройки → Сеть»",
+);
+// Общее: код ответа и адрес перед ошибкой
+service("http status: {}", "сервер ответил кодом {1}");
+services.push([/^(https?:\/\/\S+): (.+)$/s, (g) => `${g[1]}: ${serviceRu(g[2])}`]);
+
+/** Строка хода или ошибка на русском; без перевода — как есть. */
+export function serviceRu(text: string): string {
+  return first(services, text) ?? text;
+}
+
+/** Английский текст для окна: в установленной копии нет smoky-cli, вместо
+ *  команды называем страницу. В отчётах и командной строке текст прежний. */
+export function messageWindow(text: string): string {
+  if (!text.includes("smoky-cli")) return text;
+  return text
+    .replace(/ \(or smoky-cli [\w-]+\)/g, "")
+    .replace(/ or with smoky-cli [\w-]+/g, "")
+    .replace(/ \(smoky-cli update-(?:rules|ioc|sigma)\)/g, " (update on the Overview page)")
+    .replace(
+      /\(turn on update checks or run smoky-cli self-check\)/g,
+      "(turn on update checks on the About page and run the check again)",
+    )
+    .replace(
+      /\(run smoky-cli self-check to download it again\)/g,
+      "(turn on update checks on the About page and run the check again to download it)",
+    );
+}
 
 /** Причина пропуска файла на русском; ошибки системы — как есть. */
 export function skipReasonRu(text: string): string {

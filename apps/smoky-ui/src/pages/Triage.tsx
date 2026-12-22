@@ -17,15 +17,12 @@ import {
 import {
   api,
   counts,
-  errorText,
-  on,
+  gapsOf,
+  isIncomplete,
   splitTrusted,
   type ExportLog,
-  type ExportResult,
-  type RunResult,
-  type TriageProgress,
 } from "../api";
-import { ErrorLine, FindingList, Progress, problemsText } from "../components";
+import { ErrorLine, FindingList, GapsNote, Progress, problemsText } from "../components";
 import { formatBytes, formatDate, useI18n } from "../i18n";
 import { reportHtml } from "../reportHtml";
 import { useStore } from "../store";
@@ -38,6 +35,8 @@ export function Triage() {
   const result = triage.result;
   // Доверенные находки в итог не входят
   const c = result ? counts(splitTrusted(result.report.findings, settings).shown) : null;
+  const gaps = result ? gapsOf(result.report) : null;
+  const partly = !!gaps && isIncomplete(gaps);
 
   return (
     <>
@@ -91,16 +90,21 @@ export function Triage() {
         {result && c && (
           <>
             <div className="card big-result" role="status">
-              <div className={`icon ${c.ALERT ? "bad" : c.WARN ? "warn" : "clean"}`} aria-hidden>
-                {c.ALERT ? <ShieldX size={24} /> : c.WARN ? <TriangleAlert size={24} /> : <ShieldCheck size={24} />}
+              <div className={`icon ${c.ALERT ? "bad" : c.WARN || partly ? "warn" : "clean"}`} aria-hidden>
+                {c.ALERT ? <ShieldX size={24} /> : c.WARN || partly ? <TriangleAlert size={24} /> : <ShieldCheck size={24} />}
               </div>
               <div>
                 <h2>
-                  {c.ALERT || c.WARN ? t("triage.verdictBad", { parts: problemsText(c, lang) }) : t("triage.verdictClean")}
+                  {c.ALERT || c.WARN
+                    ? t("triage.verdictBad", { parts: problemsText(c, lang) })
+                    : t(partly ? "triage.verdictPartly" : "triage.verdictClean")}
                 </h2>
-                <div className="small" style={{ marginTop: 4 }}>
-                  {c.ALERT ? t("triage.todoAlert") : c.WARN ? t("triage.todoWarn") : t("triage.todoClean")}
-                </div>
+                {(c.ALERT > 0 || c.WARN > 0 || !partly) && (
+                  <div className="small" style={{ marginTop: 4 }}>
+                    {c.ALERT ? t("triage.todoAlert") : c.WARN ? t("triage.todoWarn") : t("triage.todoClean")}
+                  </div>
+                )}
+                {gaps && <GapsNote gaps={gaps} />}
                 <div className="muted small" style={{ marginTop: 4 }}>
                   {formatDate(result.report.started, lang)} · {result.report.system.computer_name}
                 </div>
@@ -120,19 +124,10 @@ export function Triage() {
 /** Файлы журналов .evtx (с другого компьютера или архивные) — правилами Sigma. */
 function EvtxCard() {
   const { t, lang } = useI18n();
-  const { settings, refreshReports } = useStore();
-  const [running, setRunning] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
-  const [progress, setProgress] = useState<TriageProgress | null>(null);
-  const [result, setResult] = useState<RunResult | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-
-  useEffect(() => {
-    const unl = on.logsProgress(setProgress);
-    return () => {
-      unl.then((f) => f());
-    };
-  }, []);
+  const { settings, logs, runLogs, cancelLogs } = useStore();
+  const { running, cancelling, progress, result, error: err } = logs;
+  // Вернулись на страницу, пока идёт работа или есть ошибка, — раздел открыт
+  const [wasActive] = useState(running || !!err);
 
   const pick = async (directory: boolean) => {
     const sel = await open(
@@ -140,27 +135,13 @@ function EvtxCard() {
     ).catch(() => null);
     if (!sel) return;
     const paths = Array.isArray(sel) ? sel : [sel];
-    if (!paths.length) return;
-    setRunning(true);
-    setCancelling(false);
-    setProgress(null);
-    setResult(null);
-    setErr(null);
-    try {
-      setResult(await api.scanEventLogs(paths));
-    } catch (e) {
-      const m = errorText(e);
-      if (m !== "@triage_cancelled") setErr(m);
-    } finally {
-      setRunning(false);
-      refreshReports();
-    }
+    if (paths.length) runLogs(paths);
   };
 
   const c = result ? counts(splitTrusted(result.report.findings, settings).shown) : null;
   return (
     <>
-      <details className="card disclosure">
+      <details className="card disclosure" open={wasActive}>
         <summary>
           <ScrollText size={16} aria-hidden /> {t("logs.title")}
           <ChevronDown size={16} aria-hidden />
@@ -178,10 +159,7 @@ function EvtxCard() {
             {running && (
               <button
                 className="btn"
-                onClick={() => {
-                  setCancelling(true);
-                  api.cancelLogScan().catch(() => {});
-                }}
+                onClick={cancelLogs}
                 disabled={cancelling}
               >
                 {cancelling ? <Loader2 size={13} className="spin" /> : <Square size={13} />}
@@ -227,28 +205,16 @@ const EXPORT_DAYS = [1, 7, 30, 0] as const;
 function ExportCard() {
   const i18n = useI18n();
   const { t, lang } = i18n;
-  const { info, reports, refreshReports, settings, triage } = useStore();
+  const { info, reports, refreshReports, settings, triage, exporting, runExport, cancelExport } = useStore();
   const [days, setDays] = useState<number>(7);
-  const [running, setRunning] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
-  const [progress, setProgress] = useState<TriageProgress | null>(null);
-  const [result, setResult] = useState<ExportResult | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-
-  useEffect(() => {
-    const unl = on.exportProgress(setProgress);
-    return () => {
-      unl.then((f) => f());
-    };
-  }, []);
+  const { running, cancelling, progress, result, error: err } = exporting;
+  const [wasActive] = useState(running || !!err || !!result);
   // Список отчётов обновляется и после новой проверки системы
   useEffect(refreshReports, [refreshReports, triage.result]);
 
   const latest = reports?.find((r) => r.kind === "triage") ?? null;
 
   const run = async () => {
-    setErr(null);
-    setResult(null);
     const date = new Date().toISOString().slice(0, 10);
     const computer = (info?.computer_name || "pc").replace(/[^A-Za-z0-9_-]/g, "_");
     const to = await save({
@@ -256,23 +222,15 @@ function ExportCard() {
       filters: [{ name: "ZIP", extensions: ["zip"] }],
     }).catch(() => null);
     if (!to) return;
-    setRunning(true);
-    setCancelling(false);
-    setProgress(null);
-    try {
+    runExport(async () => {
       // HTML собирает окно — тем же кодом, что «Сохранить в HTML» в «Отчётах»
       let html: string | null = null;
       if (latest) {
         const report = await api.reportLoad(latest.id);
         html = reportHtml(report, "triage", i18n, settings);
       }
-      setResult(await api.exportForSpecialist(to, days, latest?.id ?? null, html));
-    } catch (e) {
-      const m = errorText(e);
-      if (m !== "@export_cancelled") setErr(m);
-    } finally {
-      setRunning(false);
-    }
+      return api.exportForSpecialist(to, days, latest?.id ?? null, html);
+    });
   };
 
   const stepName = (w: string) =>
@@ -294,7 +252,7 @@ function ExportCard() {
     .join(", ");
 
   return (
-    <details className="card disclosure">
+    <details className="card disclosure" open={wasActive}>
       <summary>
         <Package size={16} aria-hidden /> {t("export.title")}
         <ChevronDown size={16} aria-hidden />
@@ -325,10 +283,7 @@ function ExportCard() {
           {running && (
             <button
               className="btn"
-              onClick={() => {
-                setCancelling(true);
-                api.cancelExport().catch(() => {});
-              }}
+              onClick={cancelExport}
               disabled={cancelling}
             >
               {cancelling ? <Loader2 size={13} className="spin" /> : <Square size={13} />}

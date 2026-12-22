@@ -2,14 +2,16 @@
 // ресурсов, со строгим CSP. Все строки из отчёта — данные с проверяемой
 // машины (их мог написать вредонос), поэтому экранируются, а скрытые
 // символы (RLO и прочие) показываются как [U+XXXX].
-import { counts, nothingFoundLast, type Finding, type Settings, splitTrusted, type Report, type ReportKind, type Severity } from "./api";
-import { findingText, problemsText } from "./components";
+import { counts, gapsOf, isIncomplete, nothingFoundLast, type Finding, type Settings, splitTrusted, type Report, type ReportKind, type Severity } from "./api";
+import { findingText, gapTexts, verdictText } from "./components";
 import { formatDate, reportKindKey, type I18n } from "./i18n";
 
-type Tr = Pick<I18n, "t" | "tCat" | "explain" | "tMitre" | "num" | "lang">;
+type Tr = Pick<I18n, "t" | "te" | "tCat" | "explain" | "tMitre" | "num" | "lang">;
 
+// Невидимые и меняющие порядок символы — кодами: в исходнике их самих не
+// видно. Табуляция и переводы строк остаются.
 const HIDDEN =
-  /[؜​-‏‪-‮⁠-⁤⁦-⁩﻿\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]|[\u{E0000}-\u{E007F}]/gu;
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u00AD\u061C\u115F\u1160\u180E\u200B-\u200F\u2028-\u202E\u2060-\u2064\u2066-\u2069\u3164\uFE00-\uFE0F\uFEFF]|[\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
 
 /** Скрытые символы — видимыми, как в ответах MCP. */
 export function defang(s: string): string {
@@ -83,7 +85,9 @@ export function reportHtml(
   const { shown, trusted } = splitTrusted(report.findings, settings);
   const c = counts(shown);
   const kindTitle = t(reportKindKey(kind));
-  const verdict = c.ALERT || c.WARN ? problemsText(c, lang) : t("reports.clean");
+  const gaps = gapsOf(report);
+  const partly = isIncomplete(gaps);
+  const verdict = verdictText(c, { cancelled: gaps.cancelled, incomplete: partly }, tr);
   const date = formatDate(report.started, lang);
   const s = report.system;
 
@@ -100,7 +104,7 @@ export function reportHtml(
   const body = [
     section("ALERT", bySev("ALERT"), tr, true),
     section("WARN", bySev("WARN"), tr, true),
-    c.ALERT || c.WARN ? "" : `<p class="clean">${esc(t("html.clean"))}</p>`,
+    c.ALERT || c.WARN ? "" : `<p class="clean">${esc(t(partly ? "html.cleanPartly" : "html.clean"))}</p>`,
     section("INFO", bySev("INFO"), tr, false),
     trusted.length > 0
       ? `<section><details><summary><h2 class="INFO">${esc(t("html.trusted"))} <span class="n">${esc(tr.num(trusted.length))}</span></h2></summary>\n${trusted.map((f) => findingHtml(f, tr)).join("\n")}</details></section>`
@@ -126,6 +130,7 @@ export function reportHtml(
 <p class="counts"><span class="pill ALERT">${esc(t("sev.ALERT"))} ${esc(tr.num(c.ALERT))}</span> <span class="pill WARN">${esc(t("sev.WARN"))} ${esc(tr.num(c.WARN))}</span> <span class="pill INFO">${esc(t("sev.INFO"))} ${esc(tr.num(c.INFO))}</span></p>
 <dl class="meta">${meta.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
 <p class="note">${esc(t("html.intro"))}</p>
+${partly ? `<div class="gaps"><b>${esc(t("gaps.title"))}</b><ul>${gapTexts(gaps, tr).map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
 ${body}
 <footer><p>${esc(t("html.privacy"))}</p><p>${esc(t("html.made", { v: report.smoky_version }))} · <a href="https://github.com/digital-bombyx/smoky" rel="noreferrer noopener">github.com/digital-bombyx/smoky</a></p></footer>
 </main>
@@ -156,6 +161,7 @@ summary{cursor:pointer;margin-bottom:12px}
 .meta{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;margin:0 0 16px;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:10px}
 .meta dt{color:var(--muted)}.meta dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .note{color:var(--muted);margin:0}
+.gaps{margin-top:16px}.gaps ul{margin:4px 0 0;padding-left:20px;overflow-wrap:anywhere}
 .clean{margin-top:24px;font-size:17px}
 .finding{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--info);border-radius:10px;padding:12px 16px;margin-bottom:10px;break-inside:avoid}
 .finding.ALERT{border-left-color:var(--alert)}.finding.WARN{border-left-color:var(--warn)}

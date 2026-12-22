@@ -1,12 +1,11 @@
 // Настройки: язык и меню проводника, онлайн-проверка хэшей, ClamAV, сеть,
 // ИИ-ассистент, доверенное. Всё сохраняется сразу.
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ChevronDown, CircleCheck, CircleHelp, CircleX, Eye, EyeOff, Loader2, Trash2 } from "lucide-react";
 import {
   api,
   errorText,
-  on,
   type AuditStatus,
   type ClamInfo,
   type KeyService,
@@ -478,28 +477,14 @@ function ClamavSettings() {
 /** Загрузка и обновление базы встроенного ClamAV через freshclam. */
 function ClamDbUpdate({ hasDb, onDone }: { hasDb: boolean; onDone: (f: ClamInfo | null) => void }) {
   const { t } = useI18n();
-  const [busy, setBusy] = useState(false);
-  const [line, setLine] = useState("");
-  const [note, setNote] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const run = async () => {
-    setBusy(true);
-    setErr(null);
-    setNote(null);
-    setLine("");
-    const un = await on.clamavLog(setLine);
-    try {
-      onDone(await api.clamavUpdate());
-      setNote(t("settings.clamDbUpdated"));
-    } catch (e) {
-      const m = errorText(e);
-      if (m !== "cancelled") setErr(m);
-    } finally {
-      un();
-      setBusy(false);
-      setLine("");
-    }
-  };
+  const { clamDb, updateClamDb: run } = useStore();
+  const { busy, line, done, error: err, info } = clamDb;
+  const note = done ? t("settings.clamDbUpdated") : null;
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+  useEffect(() => {
+    if (info) onDoneRef.current(info);
+  }, [info]);
   return (
     <div className="stack" style={{ gap: 4 }}>
       <div className="row" style={{ gap: 8 }}>
@@ -668,7 +653,7 @@ function ScheduleSettings() {
               )}
             </div>
           )}
-          {last?.error && <div className="error-text small">{last.error}</div>}
+          <ErrorLine text={last?.error} />
           <div className="muted small">{t("settings.scheduleUac")}</div>
         </>
       )}
@@ -821,9 +806,11 @@ function McpSettings() {
       else await api.mcpDisconnect(app);
       if (app === "claude") setNote(t(on ? "settings.aiRestart" : "settings.aiOffRestart"));
       else setNote(t(on ? "settings.aiLocalOn" : "settings.aiLocalOff"));
-      await refresh();
     } catch (e) {
       setErr(errorText(e));
+    } finally {
+      // Часть могла и подключиться: галочка показывает то, что есть
+      await refresh();
     }
   };
   const copy = async (text: string, done: string) => {
