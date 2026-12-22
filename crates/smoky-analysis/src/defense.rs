@@ -163,6 +163,19 @@ pub fn defender(
     let mut out = Vec::new();
 
     match &d.defender {
+        // Запись в Центре безопасности остаётся и после того, как файлы
+        // антивируса удалены: без проверки exe защиты может не быть совсем
+        None if !other_av.is_empty() && !av_verified => out.push(
+            Finding::new(
+                "Defender",
+                Severity::Warn,
+                format!(
+                    "Defender is not active — registered antivirus could not be verified (no signed product exe): {}",
+                    other_av.join(", ")
+                ),
+            )
+            .with_mitre(mitre(&["T1562.001"])),
+        ),
         None if !other_av.is_empty() => out.push(info(
             "Defender",
             format!(
@@ -773,6 +786,15 @@ mod tests {
         let f = defender(&s, &r, &AllSigned);
         assert_eq!(f[0].severity, Severity::Info);
         assert!(f[0].message.contains("Kaspersky"));
+
+        // Defender не отвечает: подтверждённый антивирус — INFO, а если
+        // от него осталась только запись (файлы удалены) — WARN
+        s.defense.defender = None;
+        let f = defender(&s, &r, &AllSigned);
+        assert_eq!(f[0].severity, Severity::Info);
+        let f = defender(&s, &r, &NoFiles);
+        assert_eq!(f[0].severity, Severity::Warn);
+        assert!(f[0].message.contains("could not be verified"));
 
         // Устаревшие базы и исключения — WARN
         s.defense.av_products.clear();
