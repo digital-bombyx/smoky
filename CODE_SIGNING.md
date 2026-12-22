@@ -21,7 +21,7 @@ Since 0.6.0 the checksums are signed with smoky's own Ed25519 key. This is separ
 2. Check the signature with OpenSSL 3 (Git for Windows includes it): `openssl pkeyutl -verify -rawin -pubin -inkey release-key.pub.pem -in SHA256SUMS.txt -sigfile SHA256SUMS.txt.sig`. It must print `Signature Verified Successfully`.
 3. Compare `Get-FileHash .\smoky-<version>-setup-x64.exe` with the line in `SHA256SUMS.txt`.
 
-`smoky-<version>-files.sha256`, the list the self-check uses, is signed the same way. The private key is a secret of this repository's GitHub Actions, and only the release job that signs reads it. So the signature protects against a changed file, not against a takeover of the repository itself.
+`smoky-<version>-files.sha256`, the list the self-check uses, is signed the same way. The private key is a secret of this repository's GitHub Actions, and only the release job that signs reads it. So the signature protects against a changed file, not against a takeover of the repository itself. Nor does it prove that the build was clean: the release job signs the hashes of whatever the build job produced, so a compromised dependency or build tool would end up in signed files. To limit that, the build job runs without the key and without write access to the repository, and dependency versions are pinned in `Cargo.lock` and `package-lock.json`.
 
 ## Team roles
 

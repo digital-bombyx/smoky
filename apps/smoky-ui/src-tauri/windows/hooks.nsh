@@ -16,6 +16,6 @@
 
 !macro NSIS_HOOK_PREUNINSTALL
   ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --unregister-shell'
-  nsExec::Exec 'schtasks.exe /Delete /TN "\smoky\Scheduled check" /F'
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "\smoky\Scheduled check" /F'
   Pop $0
 !macroend
