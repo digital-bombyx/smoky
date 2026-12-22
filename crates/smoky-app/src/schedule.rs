@@ -99,6 +99,10 @@ const DAYS: [&str; 7] = [
 ];
 
 /// XML задания для `schtasks /Create /XML`.
+///
+/// Запуск по требованию выключен: сама smoky им не пользуется, а задание с
+/// правами администратора любая программа пользователя запускала бы без
+/// UAC. Пропущенному запуску (`StartWhenAvailable`) это не мешает.
 pub fn task_xml(exe: &Path, user_sid: &str, plan: &Plan) -> Result<String, String> {
     plan.validate()?;
     if !valid_sid(user_sid) {
@@ -145,7 +149,7 @@ pub fn task_xml(exe: &Path, user_sid: &str, plan: &Plan) -> Result<String, Strin
       <StopOnIdleEnd>false</StopOnIdleEnd>
       <RestartOnIdle>false</RestartOnIdle>
     </IdleSettings>
-    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <AllowStartOnDemand>false</AllowStartOnDemand>
     <Enabled>true</Enabled>
     <Hidden>false</Hidden>
     <RunOnlyIfIdle>false</RunOnlyIfIdle>
@@ -313,11 +317,32 @@ fn alert_keys(r: &Report) -> HashSet<String> {
     out
 }
 
-/// ALERT из `cur`, которых не было среди ALERT в `prev` и которым
+/// Ключи ALERT прошлого триажа — в защищённом каталоге состояния: отчёты
+/// лежат в папке пользователя, и подложенный «прошлый» отчёт со своими
+/// ALERT отменил бы уведомление.
+const ALERTS_FILE: &str = "alerts.json";
+
+/// Запомнить ALERT отчёта для следующей проверки по расписанию.
+pub fn save_alerts(state: &Path, r: &Report) {
+    let keys: std::collections::BTreeSet<String> = alert_keys(r).into_iter().collect();
+    if let Ok(json) = serde_json::to_string(&keys) {
+        let _ = smoky_scanner::store::write_atomic(&state.join(ALERTS_FILE), json.as_bytes());
+    }
+}
+
+/// `None` — файла ещё нет (или он битый).
+fn load_alerts(state: &Path) -> Option<HashSet<String>> {
+    serde_json::from_slice(&std::fs::read(state.join(ALERTS_FILE)).ok()?).ok()
+}
+
+/// ALERT из `cur`, ключей которых нет в `before` и которым
 /// пользователь не доверяет. У групповой находки новая — если новый хоть
 /// один её элемент.
-pub fn new_alerts(prev: Option<&Report>, cur: &Report, trusted: &HashSet<String>) -> Vec<String> {
-    let before = prev.map(alert_keys).unwrap_or_default();
+pub fn new_alerts(
+    before: &HashSet<String>,
+    cur: &Report,
+    trusted: &HashSet<String>,
+) -> Vec<String> {
     let fresh = |k: &String| !trusted.contains(k) && !before.contains(k);
     cur.findings
         .iter()
@@ -345,7 +370,13 @@ pub fn run() -> LastRun {
     let started = Local::now();
     let settings = Settings::load();
     let trusted: HashSet<String> = settings.trusted.iter().map(|t| t.key.clone()).collect();
-    let prev = latest_triage(&crate::paths::scans_dir());
+    // Без защищённого каталога и при первом запуске новой версии — по
+    // последнему отчёту, как раньше
+    let before = crate::paths::state_trusted()
+        .then(|| load_alerts(&crate::paths::state_dir()))
+        .flatten()
+        .or_else(|| latest_triage(&crate::paths::scans_dir()).map(|r| alert_keys(&r)))
+        .unwrap_or_default();
     let mut last = LastRun {
         started: Some(started),
         ..Default::default()
@@ -358,7 +389,7 @@ pub fn run() -> LastRun {
                 .and_then(|p| p.file_name())
                 .map(|n| n.to_string_lossy().into_owned());
             last.alerts = r.report.count(Severity::Alert);
-            last.new_alerts = new_alerts(prev.as_ref(), &r.report, &trusted);
+            last.new_alerts = new_alerts(&before, &r.report, &trusted);
         }
         Err(e) => last.error = Some(e.to_string()),
     }
@@ -372,12 +403,17 @@ pub fn run() -> LastRun {
 
 // ------------------------------------------------- задание в Планировщике
 
+#[cfg(windows)]
+fn schtasks() -> PathBuf {
+    smoky_scanner::store::guard::system_dir().join("schtasks.exe")
+}
+
 /// Задание есть в Планировщике (`schtasks /Query`, права не нужны).
 #[cfg(windows)]
 pub fn task_exists() -> bool {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    std::process::Command::new("schtasks.exe")
+    std::process::Command::new(schtasks())
         .args(["/Query", "/TN", TASK_NAME])
         .creation_flags(CREATE_NO_WINDOW)
         .stdout(std::process::Stdio::null())
@@ -410,7 +446,7 @@ pub fn install_task(user_sid: &str, plan: &Plan) -> Result<(), String> {
     let mut bytes = vec![0xFF, 0xFE];
     bytes.extend(xml.encode_utf16().flat_map(u16::to_le_bytes));
     std::fs::write(&file, bytes).map_err(|e| format!("{}: {e}", file.display()))?;
-    let out = std::process::Command::new("schtasks.exe")
+    let out = std::process::Command::new(schtasks())
         .arg("/Create")
         .arg("/TN")
         .arg(TASK_NAME)
@@ -438,7 +474,7 @@ pub fn remove_task() -> Result<(), String> {
     if !task_exists() {
         return Ok(());
     }
-    let out = std::process::Command::new("schtasks.exe")
+    let out = std::process::Command::new(schtasks())
         .args(["/Delete", "/TN", TASK_NAME, "/F"])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
@@ -504,6 +540,7 @@ mod tests {
         assert!(x.contains("<RunLevel>HighestAvailable</RunLevel>"));
         assert!(x.contains("<LogonType>InteractiveToken</LogonType>"));
         assert!(x.contains("<StartWhenAvailable>true</StartWhenAvailable>"));
+        assert!(x.contains("<AllowStartOnDemand>false</AllowStartOnDemand>"));
         assert!(x.contains(r"<Command>C:\Program Files\smoky &amp; co\smoky.exe</Command>"));
         assert!(x.contains("<Arguments>--scheduled-check</Arguments>"));
         let d = task_xml(
@@ -584,16 +621,27 @@ mod tests {
         ]);
         let trusted: HashSet<String> = ["finding:Network|Trusted thing #".to_owned()].into();
         assert_eq!(
-            new_alerts(Some(&prev), &cur, &trusted),
+            new_alerts(&alert_keys(&prev), &cur, &trusted),
             ["IFEO debugger hijack: 2 entries"]
         );
 
         // В группе появился новый элемент
         let cur2 = report(vec![svc(json!([{"name": "old"}, {"name": "new"}]))]);
-        assert_eq!(new_alerts(Some(&prev), &cur2, &HashSet::new()).len(), 1);
+        assert_eq!(
+            new_alerts(&alert_keys(&prev), &cur2, &HashSet::new()).len(),
+            1
+        );
 
         // Первая проверка: всё недоверенное — новое
-        assert_eq!(new_alerts(None, &cur, &trusted).len(), 3);
+        assert_eq!(new_alerts(&HashSet::new(), &cur, &trusted).len(), 3);
+
+        // Ключи переживают запись на диск
+        let d = std::env::temp_dir().join(format!("smoky-alr-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(load_alerts(&d).is_none());
+        save_alerts(&d, &prev);
+        assert_eq!(load_alerts(&d).unwrap(), alert_keys(&prev));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

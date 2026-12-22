@@ -3,7 +3,9 @@
 use crate::{AppError, Result};
 use chrono::{DateTime, Local};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use smoky_core::{Report, Severity};
+use smoky_scanner::store::guard;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -59,8 +61,28 @@ impl Summary {
 
 const SUMMARY_FILE: &str = "summary.json";
 
-/// Сохранить отчёт, вернуть путь к `scan.json`.
-pub fn save(scans: &Path, kind: Kind, report: &Report) -> Result<PathBuf> {
+/// Сохранённый отчёт.
+#[derive(Debug, Clone)]
+pub struct Saved {
+    /// Путь к `scan.json`.
+    pub path: PathBuf,
+    /// SHA-256 записанных байтов. Считается из памяти, а не по файлу: в
+    /// папке пользователя его могли подменить сразу после записи.
+    pub sha256: String,
+}
+
+/// Записать файл отчёта в только что созданный каталог. С правами
+/// администратора `dir` — настоящий путь: стал ссылкой — ошибка.
+fn write_new(dir: &Path, name: &str, data: &[u8]) -> std::io::Result<()> {
+    if crate::paths::elevated() {
+        guard::write_real(&dir.join(name), data)
+    } else {
+        smoky_scanner::store::write_atomic(&dir.join(name), data)
+    }
+}
+
+/// Сохранить отчёт.
+pub fn save(scans: &Path, kind: Kind, report: &Report) -> Result<Saved> {
     std::fs::create_dir_all(scans)
         .map_err(|e| AppError::Io(format!("{}: {e}", scans.display())))?;
     let base = format!(
@@ -68,29 +90,40 @@ pub fn save(scans: &Path, kind: Kind, report: &Report) -> Result<PathBuf> {
         kind.prefix(),
         report.started.format("%Y%m%d_%H%M%S")
     );
+    let root = if crate::paths::elevated() {
+        guard::real_dir(scans)
+    } else {
+        scans.to_path_buf()
+    };
     // Два запуска в одну секунду — не перезаписываем первый. create_dir, а
     // не проверка exists(): каталог создаётся атомарно, без гонки
     let mut n = 1;
-    let dir = loop {
-        let dir = if n == 1 {
-            scans.join(&base)
+    let id = loop {
+        let id = if n == 1 {
+            base.clone()
         } else {
-            scans.join(format!("{base}_{n}"))
+            format!("{base}_{n}")
         };
+        let dir = root.join(&id);
         match std::fs::create_dir(&dir) {
-            Ok(()) => break dir,
+            Ok(()) => break id,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => n += 1,
             Err(e) => return Err(AppError::Io(format!("{}: {e}", dir.display()))),
         }
     };
-    let path = dir.join("scan.json");
+    let dir = root.join(&id);
+    // Наружу — путь, каким его задали, без `\\?\`
+    let path = scans.join(&id).join("scan.json");
     let json = serde_json::to_string_pretty(report).map_err(|e| AppError::Io(e.to_string()))?;
-    smoky_scanner::store::write_atomic(&path, json.as_bytes())
+    write_new(&dir, "scan.json", json.as_bytes())
         .map_err(|e| AppError::Io(format!("{}: {e}", path.display())))?;
     if let Ok(sum) = serde_json::to_string(&Summary::of(report)) {
-        let _ = smoky_scanner::store::write_atomic(&dir.join(SUMMARY_FILE), sum.as_bytes());
+        let _ = write_new(&dir, SUMMARY_FILE, sum.as_bytes());
     }
-    Ok(path)
+    Ok(Saved {
+        path,
+        sha256: hex::encode(Sha256::digest(json.as_bytes())),
+    })
 }
 
 /// Краткие сведения об отчёте для списка.
@@ -203,7 +236,10 @@ mod tests {
         let r = report();
         let p1 = save(&dir, Kind::Triage, &r).unwrap();
         let p2 = save(&dir, Kind::Triage, &r).unwrap();
-        assert_ne!(p1, p2);
+        assert_ne!(p1.path, p2.path);
+        // Хэш — тех байтов, что на диске
+        let disk = std::fs::read(&p1.path).unwrap();
+        assert_eq!(p1.sha256, hex::encode(Sha256::digest(&disk)));
         save(&dir, Kind::FileScan, &r).unwrap();
         std::fs::create_dir_all(dir.join("junk")).unwrap();
 

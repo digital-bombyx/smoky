@@ -78,18 +78,27 @@ const NOTICE_KEY: &str = "_untrusted_data_notice";
 const MAX_FIELD_CHARS: usize = 2_000;
 
 /// Невидимые символы и символы смены направления текста (RLO и родня),
-/// теги Unicode (ими прячут текст от человека, но не от модели) и
-/// управляющие символы, кроме переводов строки и табуляции.
+/// теги Unicode и селекторы вариантов (ими прячут текст от человека, но не
+/// от модели), разделители строк U+2028/2029 и управляющие символы, кроме
+/// переводов строки и табуляции.
 fn is_hidden_char(c: char) -> bool {
     matches!(
         c,
-        '\u{061C}'
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
             | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{2069}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
             | '\u{FEFF}'
-            | '\u{E0000}'..='\u{E007F}'
+            | '\u{FFA0}'
+            | '\u{FFF0}'..='\u{FFFB}'
+            | '\u{E0000}'..='\u{E0FFF}'
     ) || (c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
 }
 
@@ -671,6 +680,10 @@ impl Server {
             "files_scanned": res.summary.files_scanned,
             "bytes_scanned": res.summary.bytes_scanned,
             "skipped": res.summary.skipped.len(),
+            // Совпадения, которых нет в detections: пользователь доверяет
+            // файлам или это правила самой smoky. Подробности — в отчёте
+            "trusted_skipped": res.trusted_skipped,
+            "own_rules_ignored": res.own_rules_ignored,
             "detections": detections,
             "notes": res.report.findings.iter().filter(|f| f.data.is_null()).map(|f| f.message.clone()).collect::<Vec<_>>(),
         }))
@@ -1214,6 +1227,12 @@ mod tests {
         assert_eq!(
             defang("a\u{200B}b\u{E0041}c\u{7}"),
             "a[U+200B]b[U+E0041]c[U+0007]"
+        );
+        // Селекторы вариантов, мягкий перенос, разделитель строк, пустые
+        // буквы хангыля
+        assert_eq!(
+            defang("a\u{FE01}\u{E0100}b\u{AD}c\u{2028}d\u{3164}\u{180E}"),
+            "a[U+FE01][U+E0100]b[U+00AD]c[U+2028]d[U+3164][U+180E]"
         );
         assert_eq!(defang("line1\r\nline2\tx"), "line1\r\nline2\tx");
         assert_eq!(defang("Счёт.pdf.exe"), "Счёт.pdf.exe");

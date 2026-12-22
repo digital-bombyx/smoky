@@ -523,14 +523,6 @@ fn zip_export_path(path: &str) -> Res<PathBuf> {
     Ok(p)
 }
 
-/// Каталог, который удаляется при выходе из области видимости.
-struct RemoveDir(PathBuf);
-impl Drop for RemoveDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// Выгрузка для специалиста: zip с отчётом триажа `report_id`, HTML из
 /// окна, журналами событий за `days` дней и хэшами файлов из находок.
 /// Журналы выгружает исполнитель с правами (журнал Security), остальное —
@@ -571,19 +563,15 @@ pub async fn export_for_specialist(
                 },
             );
         };
-        // Без прав журналы выгружает исполнитель через UAC во временный
-        // каталог окна; хэши сверяются при упаковке
-        let mut _cleanup = None;
+        // Без прав журналы выгружает исполнитель через UAC в каталог, куда
+        // пишет только администратор; хэши сверяются при упаковке. Каталог
+        // он удаляет, когда `_lease` закрыт: после упаковки или при ошибке
+        let mut _lease = None;
         let logs = if smoky_collectors::system::is_admin() {
             None
         } else {
-            let dir = std::env::temp_dir().join(format!(
-                "smoky-export-logs-{}",
-                uuid::Uuid::new_v4().simple()
-            ));
-            _cleanup = Some(RemoveDir(dir.clone()));
             let flag = cancel.clone();
-            let entries = crate::elevated::run_export_logs(&dir, days, &mut progress, &move || {
+            let (logs, lease) = crate::elevated::run_export_logs(days, &mut progress, &move || {
                 flag.load(Ordering::Relaxed)
             })
             .map_err(|e| {
@@ -593,7 +581,8 @@ pub async fn export_for_specialist(
                     e
                 }
             })?;
-            Some(smoky_app::export::PreparedLogs { dir, entries })
+            _lease = Some(lease);
+            Some(logs)
         };
         let opts = smoky_app::export::ExportOptions {
             out,

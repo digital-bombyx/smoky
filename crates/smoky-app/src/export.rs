@@ -20,6 +20,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use smoky_core::{Report, Severity};
+use smoky_scanner::store::guard::{self, TempDir};
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -143,12 +144,36 @@ pub struct ExportResult {
     pub manifest: Manifest,
 }
 
-/// Временный каталог, который удаляется в любом случае.
-struct TempDir(PathBuf);
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+/// Рабочий каталог выгрузки. С правами администратора — недоступный для
+/// записи остальным: по подменённому каталогу процесс с правами удалял бы
+/// и писал чужие файлы.
+fn work_dir() -> Result<TempDir> {
+    if crate::paths::elevated() {
+        return guard::admin_dir(None).map_err(|e| io(&guard::scratch_dir(), e));
     }
+    let dir = std::env::temp_dir().join(format!("smoky-export-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
+    Ok(TempDir(dir))
+}
+
+/// Журналы, выгруженные исполнителем с правами, и каталог с ними; каталог
+/// удаляется вместе со значением.
+pub struct WorkerLogs {
+    pub dir: TempDir,
+    pub entries: Vec<LogEntry>,
+}
+
+/// Выгрузить журналы для окна без прав: в каталог, куда пишет только
+/// администратор, а читать может ещё пользователь окна `reader` (SID).
+pub fn export_logs_for(
+    reader: &str,
+    days: u32,
+    cancelled: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(usize, usize, &str),
+) -> Result<WorkerLogs> {
+    let dir = guard::admin_dir(Some(reader)).map_err(|e| io(&guard::scratch_dir(), e))?;
+    let entries = export_logs(&dir.0.join("logs"), days, cancelled, progress)?;
+    Ok(WorkerLogs { dir, entries })
 }
 
 fn io(path: &Path, e: impl std::fmt::Display) -> AppError {
@@ -203,17 +228,16 @@ pub fn export_logs(
                 bytes: std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0),
                 sha256: Some(sha),
             },
-            Err((status, error)) => {
-                let _ = std::fs::remove_file(&target);
-                LogEntry {
-                    channel: (*channel).to_owned(),
-                    file: None,
-                    status,
-                    error,
-                    bytes: 0,
-                    sha256: None,
-                }
-            }
+            // Недописанный файл не удаляем: в архив попадают только журналы
+            // со статусом Exported, а каталог потом удаляется целиком
+            Err((status, error)) => LogEntry {
+                channel: (*channel).to_owned(),
+                file: None,
+                status,
+                error,
+                bytes: 0,
+                sha256: None,
+            },
         };
         logs.push(entry);
     }
@@ -237,10 +261,7 @@ pub fn export(
     };
     let total = log_steps + 3;
 
-    let tmp = TempDir(
-        std::env::temp_dir().join(format!("smoky-export-{}", uuid::Uuid::new_v4().simple())),
-    );
-    std::fs::create_dir_all(&tmp.0).map_err(|e| io(&tmp.0, e))?;
+    let tmp = work_dir()?;
     let mut notes = Vec::new();
 
     // Отчёт триажа
@@ -536,52 +557,44 @@ fn archive_files(dir: &Path, logs_dir: &Path, logs: &[LogEntry]) -> Result<Vec<A
 
 /// Упаковать в zip с `SHA256SUMS.txt`; вернуть размер архива. Хэш журнала
 /// считается по тем же байтам, что пишутся в архив, и сверяется с
-/// ожидаемым. Пишет во временный файл рядом и переименовывает:
-/// недописанный архив не остаётся под нужным именем.
+/// ожидаемым. Пишет в новый файл рядом и переименовывает: недописанный
+/// архив не остаётся ни под нужным именем, ни под временным.
 fn pack(dir: &Path, logs_dir: &Path, logs: &[LogEntry], out: &Path) -> Result<u64> {
     use zip::write::SimpleFileOptions;
     let files = archive_files(dir, logs_dir, logs)?;
-    let part = out.with_extension("zip.part");
-    let file = std::fs::File::create(&part).map_err(|e| io(&part, e))?;
-    let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(file));
+    let part = guard::NewFile::create(out).map_err(|e| io(out, e))?;
+    let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(part.file()));
     let options = SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
         .large_file(true);
     let mut sums = String::new();
-    let res = (|| -> Result<()> {
-        for (name, path, expected) in files {
-            zip.start_file(name.as_str(), options)
-                .map_err(|e| io(&part, e))?;
-            let mut f = std::fs::File::open(&path).map_err(|e| io(&path, e))?;
-            let mut h = Sha256::new();
-            let mut buf = vec![0u8; 1 << 16];
-            loop {
-                let n = f.read(&mut buf).map_err(|e| io(&path, e))?;
-                if n == 0 {
-                    break;
-                }
-                h.update(&buf[..n]);
-                zip.write_all(&buf[..n]).map_err(|e| io(&part, e))?;
+    for (name, path, expected) in files {
+        zip.start_file(name.as_str(), options)
+            .map_err(|e| io(out, e))?;
+        let mut f = std::fs::File::open(&path).map_err(|e| io(&path, e))?;
+        let mut h = Sha256::new();
+        let mut buf = vec![0u8; 1 << 16];
+        loop {
+            let n = f.read(&mut buf).map_err(|e| io(&path, e))?;
+            if n == 0 {
+                break;
             }
-            let sha = hex::encode(h.finalize());
-            if expected.is_some_and(|e| !e.eq_ignore_ascii_case(&sha)) {
-                return Err(AppError::Io(format!("@export_log_changed|{name}")));
-            }
-            sums.push_str(&format!("{sha}  {name}\n"));
+            h.update(&buf[..n]);
+            zip.write_all(&buf[..n]).map_err(|e| io(out, e))?;
         }
-        zip.start_file("SHA256SUMS.txt", options)
-            .map_err(|e| io(&part, e))?;
-        zip.write_all(sums.as_bytes()).map_err(|e| io(&part, e))?;
-        let mut w = zip.finish().map_err(|e| io(&part, e))?;
-        w.flush().map_err(|e| io(&part, e))?;
-        Ok(())
-    })();
-    if let Err(e) = res {
-        let _ = std::fs::remove_file(&part);
-        return Err(e);
+        let sha = hex::encode(h.finalize());
+        if expected.is_some_and(|e| !e.eq_ignore_ascii_case(&sha)) {
+            return Err(AppError::Io(format!("@export_log_changed|{name}")));
+        }
+        sums.push_str(&format!("{sha}  {name}\n"));
     }
-    let _ = std::fs::remove_file(out);
-    std::fs::rename(&part, out).map_err(|e| io(out, e))?;
+    zip.start_file("SHA256SUMS.txt", options)
+        .map_err(|e| io(out, e))?;
+    zip.write_all(sums.as_bytes()).map_err(|e| io(out, e))?;
+    let mut w = zip.finish().map_err(|e| io(out, e))?;
+    w.flush().map_err(|e| io(out, e))?;
+    drop(w);
+    part.commit().map_err(|e| io(out, e))?;
     Ok(std::fs::metadata(out).map(|m| m.len()).unwrap_or(0))
 }
 
