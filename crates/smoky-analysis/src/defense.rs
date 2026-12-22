@@ -645,6 +645,7 @@ mod tests {
                 status: "NotSigned".into(),
                 signer: String::new(),
                 trusted: false,
+                ..Default::default()
             }
         }
         fn sha256(&self, _: &str) -> Option<String> {
@@ -659,6 +660,7 @@ mod tests {
                 status: "Valid".into(),
                 signer: "CN=Vendor".into(),
                 trusted: true,
+                ..Default::default()
             }
         }
         fn sha256(&self, _: &str) -> Option<String> {

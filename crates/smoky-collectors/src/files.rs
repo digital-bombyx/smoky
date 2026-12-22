@@ -3,21 +3,31 @@
 
 use sha2::{Digest, Sha256};
 use smoky_analysis::FileInspector;
+use smoky_core::ioc::IocSet;
 use smoky_core::snapshot::SignatureInfo;
 use std::collections::HashMap;
 use std::io::Read;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Проверка файлов с кэшем по пути: одну и ту же программу
 /// (десятки экземпляров chrome.exe) проверяем один раз.
 #[derive(Default)]
 pub struct WinFiles {
     sig_cache: Mutex<HashMap<String, SignatureInfo>>,
+    iocs: Option<Arc<IocSet>>,
 }
 
 impl WinFiles {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Подписи сверяются с блок-листом сертификатов abuse.ch.
+    pub fn with_iocs(iocs: Arc<IocSet>) -> Self {
+        Self {
+            iocs: Some(iocs),
+            ..Self::default()
+        }
     }
 }
 
@@ -27,11 +37,14 @@ impl FileInspector for WinFiles {
         if let Some(s) = self.sig_cache.lock().unwrap().get(&key) {
             return s.clone();
         }
-        let info = if std::path::Path::new(path).is_file() {
+        let mut info = if std::path::Path::new(path).is_file() {
             verify(path)
         } else {
             SignatureInfo::not_found()
         };
+        if let Some(iocs) = &self.iocs {
+            info.apply_blocklist(iocs);
+        }
         self.sig_cache.lock().unwrap().insert(key, info.clone());
         info
     }
@@ -48,6 +61,10 @@ impl FileInspector for WinFiles {
             Ok(_) => true,
             Err(e) => e.kind() != std::io::ErrorKind::NotFound,
         }
+    }
+
+    fn zone(&self, path: &str) -> Option<smoky_core::motw::ZoneInfo> {
+        smoky_core::motw::read(path)
     }
 }
 
@@ -73,6 +90,7 @@ pub fn verify(_path: &str) -> SignatureInfo {
         status: "Unsupported".into(),
         signer: String::new(),
         trusted: false,
+        ..Default::default()
     }
 }
 
@@ -84,6 +102,7 @@ pub fn verify(path: &str) -> SignatureInfo {
 
 #[cfg(windows)]
 mod win {
+    use sha2::Digest;
     use smoky_core::snapshot::SignatureInfo;
     use std::ffi::c_void;
     use std::mem::size_of;
@@ -167,6 +186,7 @@ mod win {
                 status: "NotSigned".into(),
                 signer: String::new(),
                 trusted: false,
+                ..Default::default()
             };
         }
         to_info(status, data)
@@ -189,11 +209,8 @@ mod win {
         let unchecked =
             status == CRYPT_E_NO_REVOCATION_CHECK || status == CRYPT_E_REVOCATION_OFFLINE;
         let ok = status == 0 || unchecked;
-        let signer = if ok {
-            signer_name(&data)
-        } else {
-            String::new()
-        };
+        let (name, cert_sha256) = signer_cert(&data);
+        let signer = if ok { name } else { String::new() };
         data.dwStateAction = WTD_STATEACTION_CLOSE;
         run(&mut data);
         SignatureInfo {
@@ -206,34 +223,43 @@ mod win {
             },
             signer,
             trusted: ok,
+            cert_sha256,
+            ..Default::default()
         }
     }
 
-    fn signer_name(data: &WINTRUST_DATA) -> String {
-        // SAFETY: hWVTStateData выдан успешным WinVerifyTrust и ещё не закрыт;
-        // указатели проверяются на null перед разыменованием.
+    /// Имя подписанта (`CN=…`) и SHA-256 его сертификата.
+    fn signer_cert(data: &WINTRUST_DATA) -> (String, String) {
+        let none = || (String::new(), String::new());
+        // SAFETY: hWVTStateData выдан WinVerifyTrust и ещё не закрыт;
+        // указатели проверяются на null перед разыменованием, длина
+        // pbCertEncoded — из той же структуры.
         unsafe {
             let prov = WTHelperProvDataFromStateData(data.hWVTStateData);
             if prov.is_null() {
-                return String::new();
+                return none();
             }
             let sgnr = WTHelperGetProvSignerFromChain(prov, 0, false, 0);
             if sgnr.is_null() || (*sgnr).csCertChain == 0 || (*sgnr).pasCertChain.is_null() {
-                return String::new();
+                return none();
             }
             let cert = (*(*sgnr).pasCertChain).pCert;
             if cert.is_null() {
-                return String::new();
+                return none();
             }
             let mut buf = [0u16; 256];
             let n =
                 CertGetNameStringW(cert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, None, Some(&mut buf));
             let s = String::from_utf16_lossy(&buf[..(n as usize).saturating_sub(1)]);
-            if s.is_empty() {
-                s
+            let ctx = &*cert;
+            let sha = if ctx.pbCertEncoded.is_null() {
+                String::new()
             } else {
-                format!("CN={s}")
-            }
+                let der = std::slice::from_raw_parts(ctx.pbCertEncoded, ctx.cbCertEncoded as usize);
+                hex::encode(sha2::Sha256::digest(der))
+            };
+            let name = if s.is_empty() { s } else { format!("CN={s}") };
+            (name, sha)
         }
     }
 

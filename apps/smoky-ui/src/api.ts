@@ -124,7 +124,7 @@ export interface Detection {
     /** Где внутри архива сработало; нет — сам файл. */
     location?: string;
   }[];
-  signature?: { status: string; signer: string; trusted: boolean };
+  signature?: { status: string; signer: string; trusted: boolean; blocklisted?: string };
   /** Пометка «скачано из интернета» (Zone.Identifier). */
   zone?: { zone_id: number; host_url?: string; referrer_url?: string };
 }

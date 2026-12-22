@@ -107,6 +107,9 @@ pub struct ScanOptions {
     /// сверяется у файлов, которые и так читаются целиком (PE, скрипты,
     /// ярлыки, всё при движке ClamAV), и у ZIP-архивов.
     pub hashdb: Option<Arc<smoky_core::hashdb::HashDb>>,
+    /// Индикаторы abuse.ch: адреса URLhaus сверяются с тем, откуда скачан
+    /// исполняемый файл, скрипт, ярлык или архив.
+    pub iocs: Option<Arc<smoky_core::ioc::IocSet>>,
 }
 
 impl Default for ScanOptions {
@@ -121,6 +124,7 @@ impl Default for ScanOptions {
             cache: None,
             clam: None,
             hashdb: None,
+            iocs: None,
         }
     }
 }
@@ -361,6 +365,55 @@ pub fn tampered_match() -> RuleMatch {
     }
 }
 
+/// Совпадение для файла, подписанного сертификатом из блок-листа abuse.ch.
+pub fn blocklisted_match(malware: &str) -> RuleMatch {
+    RuleMatch {
+        rule: "SMOKY_Blocklisted_Certificate".into(),
+        namespace: "smoky-heuristics".into(),
+        description: format!(
+            "Signed with a certificate from the abuse.ch blocklist, used to sign malware: {malware}"
+        ),
+        author: "abuse.ch CSCB".into(),
+        // WARN, не ALERT: у украденного сертификата есть и настоящий
+        // владелец со своими программами
+        score: 70,
+        reference: "MITRE ATT&CK T1553.002".into(),
+        location: String::new(),
+    }
+}
+
+/// Совпадение по адресу, откуда скачан файл: полный адрес из URLhaus —
+/// ALERT, только сайт — WARN (часто это взломанный обычный сайт).
+pub fn download_match(
+    zone: &smoky_core::motw::ZoneInfo,
+    iocs: &smoky_core::ioc::IocSet,
+) -> Option<RuleMatch> {
+    let hits: Vec<_> = [&zone.host_url, &zone.referrer_url]
+        .into_iter()
+        .filter_map(|u| iocs.url(u))
+        .collect();
+    let hit = hits.iter().find(|h| h.exact).or(hits.first())?;
+    Some(RuleMatch {
+        rule: "SMOKY_Malware_Download_URL".into(),
+        namespace: "smoky-heuristics".into(),
+        description: if hit.exact {
+            format!(
+                "Downloaded from a known malware address (URLhaus): {}",
+                hit.host
+            )
+        } else {
+            format!(
+                "Downloaded from a site that spread malware (URLhaus), possibly a hacked one: {}",
+                hit.host
+            )
+        },
+        author: "abuse.ch URLhaus".into(),
+        score: if hit.exact { 90 } else { 60 },
+        reference: format!("https://urlhaus.abuse.ch/host/{}/", hit.host),
+        location: String::new(),
+    })
+}
+
 fn is_shortcut(name: &str) -> bool {
     name.len() > 4 && name[name.len() - 4..].eq_ignore_ascii_case(".lnk")
 }
@@ -451,8 +504,14 @@ fn scan_one(
             matches.extend(crate::pe::heuristic_match(d, &HEURISTIC_RULES.pe));
             // Подпись проверяется только у подписанных PE: WinVerifyTrust на
             // каждом файле был бы долгим
-            if crate::pe::has_certificate(d) && files.signature(&p).is_tampered() {
-                matches.push(tampered_match());
+            if crate::pe::has_certificate(d) {
+                let sig = files.signature(&p);
+                if sig.is_tampered() {
+                    matches.push(tampered_match());
+                }
+                if let Some(malware) = &sig.blocklisted {
+                    matches.push(blocklisted_match(malware));
+                }
             }
         }
         if let Some(d) = pe_data.as_ref().filter(|_| is_script) {
@@ -468,6 +527,15 @@ fn scan_one(
                 &HEURISTIC_RULES.scripts,
                 "",
             ));
+        }
+    }
+    if let Some(iocs) = opts
+        .iocs
+        .as_ref()
+        .filter(|_| is_pe || is_script || is_lnk || is_zip)
+    {
+        if let Some(z) = smoky_core::motw::read(&p) {
+            matches.extend(download_match(&z, iocs));
         }
     }
     // Точный хэш известного образца: для прочитанного в память — сразу,
@@ -887,6 +955,7 @@ reason = "r"
                 status: if self.0 { "Valid" } else { "NotSigned" }.into(),
                 signer: if self.0 { "CN=Good Corp" } else { "" }.into(),
                 trusted: self.0,
+                ..Default::default()
             }
         }
         fn sha256(&self, _path: &str) -> Option<String> {
@@ -1004,6 +1073,7 @@ reason = "r"
                     status: smoky_core::snapshot::SIG_HASH_MISMATCH.into(),
                     signer: String::new(),
                     trusted: false,
+                    ..Default::default()
                 }
             }
             fn sha256(&self, _path: &str) -> Option<String> {
@@ -1042,6 +1112,90 @@ reason = "r"
     }
 
     #[test]
+    fn blocklisted_certificate_is_warn_even_if_valid() {
+        struct Listed;
+        impl FileInspector for Listed {
+            fn signature(&self, _path: &str) -> SignatureInfo {
+                let mut iocs = smoky_core::ioc::IocSet::default();
+                iocs.certs.insert(
+                    "ab".repeat(32),
+                    smoky_core::ioc::IocInfo {
+                        malware: "CobaltStrike".into(),
+                        ..Default::default()
+                    },
+                );
+                let mut s = SignatureInfo {
+                    status: "Valid".into(),
+                    signer: "CN=Stolen Ltd".into(),
+                    trusted: true,
+                    cert_sha256: "ab".repeat(32),
+                    ..Default::default()
+                };
+                s.apply_blocklist(&iocs);
+                s
+            }
+            fn sha256(&self, _path: &str) -> Option<String> {
+                None
+            }
+        }
+        let d = std::env::temp_dir().join(format!("smoky-scan-cscb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let mut pe = crate::pe::tests::packed_injector();
+        let dd = 0x80 + 24 + 96 + 4 * 8;
+        pe[dd + 4..dd + 8].copy_from_slice(&0x100u32.to_le_bytes());
+        std::fs::write(d.join("signed.exe"), &pe).unwrap();
+        let s = scan(
+            std::slice::from_ref(&d),
+            &rules(),
+            &ScanOptions::default(),
+            &Listed,
+            &|_, _, _| {},
+        );
+        let _ = std::fs::remove_dir_all(&d);
+        let det = &s.detections[0];
+        let m = det
+            .matches
+            .iter()
+            .find(|m| m.rule == "SMOKY_Blocklisted_Certificate")
+            .expect("match");
+        assert!(m.description.ends_with("CobaltStrike"));
+        // Действительная подпись больше не снижает WARN до INFO
+        assert_ne!(det.severity, Severity::Info);
+        assert!(!det.signature.as_ref().unwrap().trusted);
+    }
+
+    #[test]
+    fn download_address_levels() {
+        let mut iocs = smoky_core::ioc::IocSet::default();
+        iocs.url_hosts.insert(
+            "evil.test".into(),
+            smoky_core::ioc::UrlHost {
+                urls: vec!["/a.exe".into()],
+                ..Default::default()
+            },
+        );
+        let zone = |host: &str, referrer: &str| smoky_core::motw::ZoneInfo {
+            zone_id: 3,
+            host_url: host.into(),
+            referrer_url: referrer.into(),
+        };
+        let level = |z| {
+            download_match(&z, &iocs).map(|m| detection_severity(std::slice::from_ref(&m), None))
+        };
+        assert_eq!(
+            level(zone("https://evil.test/a.exe", "")),
+            Some(Severity::Alert)
+        );
+        assert_eq!(
+            level(zone("https://cdn.test/x", "https://evil.test/page")),
+            Some(Severity::Warn)
+        );
+        assert_eq!(level(zone("https://ok.test/a.exe", "")), None);
+        assert_eq!(level(zone("about:internet", "")), None);
+    }
+
+    #[test]
     fn cancel_stops_early() {
         let d = dir("cancel");
         let flag = Arc::new(AtomicBool::new(true));
@@ -1077,6 +1231,7 @@ reason = "r"
             status: if trusted { "Valid" } else { "Revoked" }.into(),
             signer: signer.into(),
             trusted,
+            ..Default::default()
         };
         let ms = sig("CN=Microsoft Windows", true);
         let other = sig("CN=Good Corp", true);

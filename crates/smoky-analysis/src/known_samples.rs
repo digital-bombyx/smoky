@@ -83,6 +83,70 @@ pub fn check(
         .collect()
 }
 
+/// Запущенные программы и автозапуск, подписанные сертификатом из
+/// блок-листа abuse.ch. WARN, не ALERT: украденным сертификатом подписаны
+/// и настоящие программы его владельца. Системные каталоги автозапуска не
+/// смотрим: там подписи Microsoft, а проверка каждой стоит времени.
+pub fn blocklisted_certs(snapshot: &SystemSnapshot, files: &dyn FileInspector) -> Vec<Finding> {
+    #[derive(Serialize)]
+    struct Item {
+        path: String,
+        signer: String,
+        cert_sha256: String,
+        malware: String,
+        seen_as: Vec<String>,
+    }
+    let mut paths: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
+    let mut add = |path: &str, seen: String| {
+        paths
+            .entry(path.to_lowercase())
+            .or_insert_with(|| (path.to_string(), Vec::new()))
+            .1
+            .push(seen);
+    };
+    for p in &snapshot.processes {
+        if let Some(exe) = p.exe.as_deref().filter(|e| !e.is_empty()) {
+            add(exe, format!("process {} (PID {})", p.name, p.pid));
+        }
+    }
+    for (source, entry, exe) in crate::checks::autorun_exes(snapshot) {
+        if !crate::winpath::is_in_system_dirs(&exe, &snapshot.env.system_root) {
+            add(&exe, format!("{source} {entry}"));
+        }
+    }
+    let items: Vec<Item> = paths
+        .into_values()
+        .filter_map(|(path, seen_as)| {
+            let s = files.signature(&path);
+            let malware = s.blocklisted?;
+            Some(Item {
+                path,
+                signer: s.signer,
+                cert_sha256: s.cert_sha256,
+                malware,
+                seen_as,
+            })
+        })
+        .collect();
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let names: Vec<&str> = items
+        .iter()
+        .map(|i| i.path.rsplit('\\').next().unwrap_or(&i.path))
+        .collect();
+    vec![Finding::new(
+        CAT,
+        Severity::Warn,
+        format!(
+            "Programs signed with a certificate that was used to sign malware (abuse.ch blocklist): {}",
+            names.join(", ")
+        ),
+    )
+    .with_mitre(vec!["T1553.002".into()])
+    .with_data(&items)]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,6 +159,7 @@ mod tests {
                 status: "NotSigned".into(),
                 signer: String::new(),
                 trusted: false,
+                ..Default::default()
             }
         }
         fn sha256(&self, path: &str) -> Option<String> {
@@ -108,6 +173,41 @@ mod tests {
                 .repeat(32),
             )
         }
+    }
+
+    #[test]
+    fn blocklisted_certificate_is_warn() {
+        struct Certs;
+        impl FileInspector for Certs {
+            fn signature(&self, path: &str) -> SignatureInfo {
+                let bad = path.ends_with("stolen.exe");
+                SignatureInfo {
+                    status: "Valid".into(),
+                    signer: "CN=Some Ltd".into(),
+                    trusted: !bad,
+                    blocklisted: bad.then(|| "Lumma".into()),
+                    ..Default::default()
+                }
+            }
+            fn sha256(&self, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let mut s = SystemSnapshot::default();
+        for (pid, exe) in [(1, r"C:\App\stolen.exe"), (2, r"C:\App\ok.exe")] {
+            s.processes.push(ProcessInfo {
+                pid,
+                name: exe.rsplit('\\').next().unwrap().into(),
+                exe: Some(exe.into()),
+                ..Default::default()
+            });
+        }
+        let f = blocklisted_certs(&s, &Certs);
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].severity, Severity::Warn);
+        assert!(f[0].message.ends_with(": stolen.exe"), "{}", f[0].message);
+        s.processes.remove(0);
+        assert!(blocklisted_certs(&s, &Certs).is_empty());
     }
 
     #[test]

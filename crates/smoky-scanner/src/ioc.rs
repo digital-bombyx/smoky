@@ -10,15 +10,21 @@
 //! - **MalwareBazaar** — полный список SHA-256 образцов (тот же ключ),
 //!   сохраняется отдельно, в `malwarebazaar.bin`, для офлайн-сверки
 //!   хэшей при проверке файлов и триаже.
+//! - **CSCB** — сертификаты, которыми подписывали вредоносы (тот же ключ):
+//!   подпись таким сертификатом больше не считается доверенной.
+//! - **URLhaus** — адреса, с которых раздавали вредоносы за последние 30
+//!   дней (тот же ключ): сверяются с тем, откуда скачаны программы, и с
+//!   адресами в командах.
 //!
-//! Берутся только серверы управления (`botnet_cc`) с высокой
+//! Из ThreatFox и Feodo Tracker берутся только серверы управления (`botnet_cc`) с высокой
 //! уверенностью; адреса и домены больших платформ (GitHub, облака,
 //! мессенджеры), на которых вредонос лишь хранит файлы, отбрасываются:
 //! иначе совпадало бы обычное посещение этих сайтов.
 
 use crate::update::{agent, UpdateError};
 use chrono::Local;
-use smoky_core::ioc::{IocInfo, IocSet, IocSource};
+use smoky_core::ioc::{split_url, IocInfo, IocSet, IocSource, UrlHost};
+use std::collections::HashMap;
 use std::io::Read;
 use std::net::IpAddr;
 use std::path::Path;
@@ -36,6 +42,11 @@ pub const THREATFOX: &str = "ThreatFox";
 pub const LOLDRIVERS: &str = "LOLDrivers";
 pub const MALWAREBAZAAR: &str = "MalwareBazaar";
 const MALWAREBAZAAR_EXPORT: &str = "https://mb-api.abuse.ch/v2/files/exports";
+pub const CSCB: &str = "abuse.ch CSCB";
+/// API MalwareBazaar; блок-лист сертификатов — запрос `get_cscb`.
+const MALWAREBAZAAR_API: &str = "https://mb-api.abuse.ch/api/v1/";
+pub const URLHAUS: &str = "URLhaus";
+const URLHAUS_EXPORT: &str = "https://urlhaus-api.abuse.ch/v2/files/exports";
 /// Меньше — выгрузка явно битая (в полной сотни тысяч хэшей): старый
 /// список остаётся.
 const MIN_MALWAREBAZAAR: usize = 100_000;
@@ -101,6 +112,68 @@ pub fn shared_platform(domain: &str) -> bool {
     SHARED_PLATFORMS
         .iter()
         .any(|p| d == *p || d.ends_with(&format!(".{p}")))
+}
+
+/// Ещё площадки, где файлы выкладывает кто угодно. Для URLhaus: сам сайт
+/// ничего не значит, сравнивается только полный адрес. На ThreatFox не
+/// влияет — там поддомен такой площадки бывает сервером управления.
+const FILE_PLATFORMS: &[&str] = &[
+    "archive.org",
+    "sourceforge.net",
+    "jsdelivr.net",
+    "unpkg.com",
+    "npmjs.org",
+    "npmjs.com",
+    "pythonhosted.org",
+    "nuget.org",
+    "huggingface.co",
+    "codeberg.org",
+    "gitee.com",
+    "gofile.io",
+    "catbox.moe",
+    "pixeldrain.com",
+    "wetransfer.com",
+    "4shared.com",
+    "sendspace.com",
+    "box.com",
+    "filebin.net",
+    "transfer.sh",
+    "file.io",
+    "paste.ee",
+    "rentry.co",
+    "imgur.com",
+    "ibb.co",
+    "imagekit.io",
+    "cloudinary.com",
+    "wixstatic.com",
+    "wordpress.com",
+    "weebly.com",
+    "notion.so",
+    "notion.site",
+    "slack.com",
+    "slack-files.com",
+    "vercel.app",
+    "netlify.app",
+    "web.app",
+    "firebaseapp.com",
+    "herokuapp.com",
+    "onrender.com",
+    "supabase.co",
+    "backblazeb2.com",
+    "digitaloceanspaces.com",
+    "aliyuncs.com",
+    "myqcloud.com",
+    "yandexcloud.net",
+    "b-cdn.net",
+    "fastly.net",
+    "adobe.com",
+];
+
+fn file_platform(host: &str) -> bool {
+    shared_platform(host)
+        || FILE_PLATFORMS
+            .iter()
+            .any(|p| host == *p || host.ends_with(&format!(".{p}")))
 }
 
 /// Публичный адрес: частные, локальные и служебные сети индикатором не
@@ -310,6 +383,134 @@ pub fn parse_threatfox_csv(text: &str) -> ThreatFoxIocs {
     out
 }
 
+/// Разобрать ответ `get_cscb`: сертификаты, у которых отпечаток — SHA-256.
+pub fn parse_cscb(json: &[u8]) -> Result<Vec<(String, IocInfo)>, String> {
+    let v: serde_json::Value = serde_json::from_slice(json).map_err(|e| e.to_string())?;
+    if let Some(st) = v.get("query_status").and_then(|s| s.as_str()) {
+        if st != "ok" {
+            return Err(format!("the API answered: {st}"));
+        }
+    }
+    let list = v
+        .get("data")
+        .unwrap_or(&v)
+        .as_array()
+        .ok_or("unexpected answer format")?;
+    let mut out = Vec::new();
+    for c in list {
+        let get = |k: &str| c.get(k).and_then(|x| x.as_str()).unwrap_or_default().trim();
+        let sha = get("thumbprint").to_ascii_lowercase();
+        let delisted = c.get("cscb_listed").and_then(|x| x.as_bool()) == Some(false);
+        if delisted || smoky_core::hashdb::parse_hex(&sha).is_none() {
+            continue;
+        }
+        out.push((
+            sha,
+            IocInfo {
+                source: CSCB.into(),
+                malware: get("cscb_reason").to_string(),
+                threat: "code_signing".into(),
+                confidence: 100,
+                port: None,
+            },
+        ));
+    }
+    if out.is_empty() {
+        return Err("no certificates in the answer".into());
+    }
+    Ok(out)
+}
+
+/// Разобрать CSV-выгрузку URLhaus: адреса, сгруппированные по сайтам.
+/// Порядок столбцов — из закомментированного заголовка.
+pub fn parse_urlhaus_csv(text: &str) -> Result<HashMap<String, UrlHost>, String> {
+    let mut cols: Vec<String> = [
+        "id",
+        "dateadded",
+        "url",
+        "url_status",
+        "last_online",
+        "threat",
+        "tags",
+        "urlhaus_link",
+        "reporter",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let mut out: HashMap<String, UrlHost> = HashMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(comment) = line.strip_prefix('#') {
+            if comment.contains("url_status") {
+                cols = csv_fields(comment.trim());
+            }
+            continue;
+        }
+        let f = csv_fields(line);
+        let get = |name: &str| {
+            cols.iter()
+                .position(|c| c == name)
+                .and_then(|i| f.get(i))
+                .map(String::as_str)
+                .unwrap_or_default()
+        };
+        let url = get("url");
+        if !url.contains("://") {
+            continue;
+        }
+        let Some((host, tail)) = split_url(url) else {
+            continue;
+        };
+        if host.parse::<IpAddr>().is_ok_and(|ip| !public_ip(&ip)) {
+            continue;
+        }
+        let shared = file_platform(&host);
+        let e = out.entry(host).or_default();
+        e.shared = shared;
+        e.online |= get("url_status") == "online";
+        for tag in get("tags").split(',').map(str::trim) {
+            // Меток на сайт немного: длинный хвост в отчёте не нужен
+            if !tag.is_empty()
+                && tag != "None"
+                && e.tags.len() < 80
+                && !e.tags.split(", ").any(|t| t == tag)
+            {
+                if !e.tags.is_empty() {
+                    e.tags.push_str(", ");
+                }
+                e.tags.push_str(tag);
+            }
+        }
+        if !e.urls.contains(&tail) {
+            e.urls.push(tail);
+        }
+    }
+    if out.is_empty() {
+        return Err("no addresses in the download".into());
+    }
+    Ok(out)
+}
+
+/// Блок-лист сертификатов через API MalwareBazaar. Ключ — в заголовке.
+fn fetch_cscb(agent: &ureq::Agent, key: &str) -> Result<Vec<(String, IocInfo)>, String> {
+    let mut resp = agent
+        .post(MALWAREBAZAAR_API)
+        .header("Auth-Key", key)
+        .send_form([("query", "get_cscb")])
+        .map_err(|e| format!("{MALWAREBAZAAR_API}: {e}"))?;
+    let body = resp
+        .body_mut()
+        .with_config()
+        .limit(MAX_DOWNLOAD)
+        .read_to_vec()
+        .map_err(|e| format!("{MALWAREBAZAAR_API}: {e}"))?;
+    parse_cscb(&body)
+}
+
 fn download(agent: &ureq::Agent, url: &str, shown: &str) -> Result<Vec<u8>, UpdateError> {
     let mut resp = agent.get(url).call().map_err(|e| {
         UpdateError::Http(format!("{shown}: {}", redact(&e.to_string(), url, shown)))
@@ -472,6 +673,14 @@ pub struct Feed {
     pub domains: Vec<(String, IocInfo)>,
     /// SHA-256 драйверов (LOLDrivers).
     pub drivers: Vec<(String, IocInfo)>,
+    /// SHA-256 сертификатов (CSCB).
+    pub certs: Vec<(String, IocInfo)>,
+    /// Сайты и адреса (URLhaus).
+    pub url_hosts: HashMap<String, UrlHost>,
+}
+
+fn url_count(hosts: &HashMap<String, UrlHost>) -> usize {
+    hosts.values().map(|h| h.urls.len()).sum()
 }
 
 /// Собрать новый набор: по каждому фиду — свежие данные, а если фид не
@@ -484,7 +693,13 @@ pub fn merge(old: &IocSet, fresh: Vec<(&str, FeedResult)>) -> IocSet {
     for (name, res) in fresh {
         match res {
             Ok(feed) => {
-                let count = feed.ips.len() + feed.domains.len() + feed.drivers.len();
+                let count = feed.ips.len()
+                    + feed.domains.len()
+                    + feed.drivers.len()
+                    + feed.certs.len()
+                    + url_count(&feed.url_hosts);
+                set.certs.extend(feed.certs);
+                set.url_hosts.extend(feed.url_hosts);
                 for (k, v) in feed.ips {
                     set.ips.entry(k).or_insert(v);
                 }
@@ -513,6 +728,15 @@ pub fn merge(old: &IocSet, fresh: Vec<(&str, FeedResult)>) -> IocSet {
                 for (k, v) in old.drivers.iter().filter(|(_, v)| v.source == name) {
                     set.drivers.entry(k.clone()).or_insert_with(|| v.clone());
                     count += 1;
+                }
+                // Эти два списка — каждый из одного фида
+                if name == CSCB {
+                    set.certs = old.certs.clone();
+                    count = set.certs.len();
+                }
+                if name == URLHAUS {
+                    set.url_hosts = old.url_hosts.clone();
+                    count = url_count(&set.url_hosts);
                 }
                 set.sources.push(IocSource {
                     name: name.into(),
@@ -564,6 +788,22 @@ pub fn update(
                     }
                 });
             fresh.push((THREATFOX, tf));
+            log("IOC: URLhaus...");
+            let url = format!("{URLHAUS_EXPORT}/{key}/recent.csv");
+            let shown = format!("{URLHAUS_EXPORT}/<key>/recent.csv");
+            let uh = download_resumable(&agent, &url, &shown)
+                .and_then(|b| parse_urlhaus_csv(&String::from_utf8_lossy(&b)))
+                .map(|url_hosts| Feed {
+                    url_hosts,
+                    ..Default::default()
+                });
+            fresh.push((URLHAUS, uh));
+            log("IOC: abuse.ch CSCB...");
+            let cscb = fetch_cscb(&agent, key).map(|certs| Feed {
+                certs,
+                ..Default::default()
+            });
+            fresh.push((CSCB, cscb));
             log("IOC: MalwareBazaar...");
             malwarebazaar = Some(update_malwarebazaar(&agent, dir, key));
         }
@@ -571,7 +811,7 @@ pub fn update(
             THREATFOX,
             Err("the abuse.ch key has unexpected characters".into()),
         )),
-        None => log("IOC: ThreatFox и MalwareBazaar пропущены — нет ключа abuse.ch"),
+        None => log("IOC: ThreatFox, URLhaus, CSCB и MalwareBazaar пропущены — нет ключа abuse.ch"),
     }
 
     log("IOC: LOLDrivers...");
@@ -739,7 +979,63 @@ mod tests {
     }
 
     #[test]
+    fn cscb_json() {
+        let sha = "E7241394097402BF9E32C87CADA4BA5E0D1E9923F028683713C2F339F6F59FA9";
+        let j = format!(
+            r#"{{"query_status":"ok","data":[
+                {{"thumbprint":"{sha}","thumbprint_algorithm":"SHA256","subject_cn":"Elite Web Development Ltd.",
+                  "cscb_listed":true,"cscb_reason":"CobaltStrike"}},
+                {{"thumbprint":"{}","cscb_listed":false,"cscb_reason":"X"}},
+                {{"thumbprint":"abcd","cscb_listed":true,"cscb_reason":"X"}}]}}"#,
+            "a".repeat(64)
+        );
+        let c = parse_cscb(j.as_bytes()).unwrap();
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].0, sha.to_lowercase());
+        assert_eq!(c[0].1.malware, "CobaltStrike");
+        let e = parse_cscb(br#"{"query_status":"unknown_auth_key"}"#).unwrap_err();
+        assert!(e.contains("unknown_auth_key"));
+        assert!(parse_cscb(br#"{"query_status":"ok","data":[]}"#).is_err());
+    }
+
+    #[test]
+    fn urlhaus_csv() {
+        let csv = r#"################
+# abuse.ch URLhaus Database Dump (CSV - recent URLs)
+#
+# id,dateadded,url,url_status,last_online,threat,tags,urlhaus_link,reporter
+"3","2026-12-20 10:00:00","http://45.155.205.10:8080/bin.sh","online","2026-12-20","malware_download","elf,Mozi","https://urlhaus.abuse.ch/url/3/","x"
+"2","2026-12-20 10:00:00","https://Shop.evil-example.net/a.exe","offline","","malware_download","None","https://urlhaus.abuse.ch/url/2/","x"
+"1","2026-12-20 10:00:00","https://shop.evil-example.net/b.exe","online","","malware_download","Lumma","https://urlhaus.abuse.ch/url/1/","x"
+"0","2026-12-20 10:00:00","https://github.com/x/y/raw/a.exe","online","","malware_download","","https://urlhaus.abuse.ch/url/0/","x"
+"9","2026-12-20 10:00:00","http://192.168.0.1/a","online","","malware_download","","","x"
+"#;
+        let h = parse_urlhaus_csv(csv).unwrap();
+        assert_eq!(h.len(), 3, "{h:?}");
+        assert_eq!(h["45.155.205.10"].urls, [":8080/bin.sh"]);
+        assert_eq!(h["45.155.205.10"].tags, "elf, Mozi");
+        let shop = &h["shop.evil-example.net"];
+        assert_eq!(shop.urls.len(), 2);
+        assert!(shop.online && !shop.shared);
+        assert_eq!(shop.tags, "Lumma");
+        assert!(h["github.com"].shared);
+        assert_eq!(url_count(&h), 4);
+        assert!(parse_urlhaus_csv("# nothing").is_err());
+
+        // Фид не скачался — остаются прежние адреса
+        let old = IocSet {
+            url_hosts: h,
+            ..Default::default()
+        };
+        let set = merge(&old, vec![(URLHAUS, Err("503".into()))]);
+        assert_eq!(set.url_hosts, old.url_hosts);
+        assert_eq!(set.sources[0].count, 4);
+    }
+
+    #[test]
     fn platforms_and_keys() {
+        assert!(file_platform("ia800.us.archive.org"));
+        assert!(!shared_platform("ia800.us.archive.org"));
         assert!(shared_platform("raw.githubusercontent.com"));
         assert!(shared_platform("GitHub.com."));
         assert!(!shared_platform("notgithub.com"));

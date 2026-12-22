@@ -343,6 +343,7 @@ mod tests {
                 status: if trusted { "Valid" } else { "NotSigned" }.into(),
                 signer: if trusted { "Microsoft Windows" } else { "" }.into(),
                 trusted,
+                ..Default::default()
             }
         }
         fn sha256(&self, _: &str) -> Option<String> {
@@ -431,6 +432,7 @@ mod tests {
                 status: "Valid".into(),
                 signer: "Microsoft Windows".into(),
                 trusted: true,
+                ..Default::default()
             }
         }
         fn sha256(&self, path: &str) -> Option<String> {

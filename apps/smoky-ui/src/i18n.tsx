@@ -163,6 +163,7 @@ const en = {
   "scan.quarantined": "In quarantine",
   "scan.openQuarantine": "Open quarantine",
   "scan.signedBy": "Signed by",
+  "scan.badCert": "Signed with a blocklisted certificate:",
   "scan.unsigned": "Not signed",
   "scan.fromInternet": "Downloaded from the internet",
   "scan.openFolder": "Show in folder",
@@ -311,7 +312,7 @@ const en = {
   "settings.shellHint": "On Windows 11 it is under \"Show more options\".",
 
   "settings.repHint": "Keys are free. Only SHA-256 of found files is sent. Keys are encrypted with your Windows account (DPAPI): in portable mode on another computer they need to be entered again.",
-  "settings.repMb": "abuse.ch Auth-Key (MalwareBazaar, ThreatFox)",
+  "settings.repMb": "abuse.ch Auth-Key (MalwareBazaar, ThreatFox, URLhaus)",
   "settings.repVt": "VirusTotal API key",
   "settings.repGetKey": "Get a key",
   "settings.keySet": "Key set: ••••{last4}",
@@ -590,6 +591,7 @@ const ru: Record<Key, string> = {
   "scan.quarantined": "В карантине",
   "scan.openQuarantine": "Открыть карантин",
   "scan.signedBy": "Подписан",
+  "scan.badCert": "Подписан сертификатом из блок-листа:",
   "scan.unsigned": "Не подписан",
   "scan.fromInternet": "Скачан из интернета",
   "scan.openFolder": "Показать в папке",
@@ -738,7 +740,7 @@ const ru: Record<Key, string> = {
   "settings.shellHint": "В Windows 11 он в «Показать дополнительные параметры».",
 
   "settings.repHint": "Ключи бесплатные. Отправляется только SHA-256 найденного. Ключи шифруются вашей учётной записью Windows (DPAPI): в портативном режиме на другом компьютере их придётся ввести заново.",
-  "settings.repMb": "Auth-Key abuse.ch (MalwareBazaar, ThreatFox)",
+  "settings.repMb": "Auth-Key abuse.ch (MalwareBazaar, ThreatFox, URLhaus)",
   "settings.repVt": "Ключ API VirusTotal",
   "settings.repGetKey": "Получить ключ",
   "settings.keySet": "Ключ задан: ••••{last4}",
@@ -1173,12 +1175,12 @@ const categories: Record<string, { ru: string; what: [string, string]; todo?: [s
   "Threat Intel": {
     ru: "Индикаторы угроз",
     what: [
-      "A connection or DNS request matches a botnet command-and-control server from abuse.ch threat feeds.",
-      "Соединение или DNS-запрос совпадает с сервером управления ботнетом из фидов abuse.ch.",
+      "Something on this computer matches the abuse.ch threat lists: a connection or DNS request to a botnet command-and-control server, a program or command that uses an address malware was spread from, a known malware file, or a signature made with a certificate that was used to sign malware.",
+      "Что-то на этом компьютере совпало со списками угроз abuse.ch: соединение или DNS-запрос к серверу управления ботнетом, программа или команда с адресом, откуда раздавали вредоносы, известный вредоносный файл или подпись сертификатом, которым подписывали вредоносы.",
     ],
     todo: [
-      "Find the process with the connection, scan its file and check the hash online; if confirmed, disconnect from the network, end the process and remove the file.",
-      "Найдите процесс с этим соединением, проверьте его файл и хэш онлайн; если подтвердится, отключите компьютер от сети, завершите процесс и удалите файл.",
+      "Find the program in the finding's details, scan its file and check the hash online; if confirmed, disconnect from the network, end the process and remove the file. A match by site or certificate alone may be innocent: sites get hacked, and a stolen certificate also has a real owner with real programs.",
+      "Найдите программу в подробностях находки, проверьте её файл и хэш онлайн; если подтвердится, отключите компьютер от сети, завершите процесс и удалите файл. Совпадение только по сайту или сертификату может быть безобидным: сайты взламывают, а у украденного сертификата есть и настоящий владелец со своими программами.",
     ],
   },
   "Memory Scan": {
@@ -1296,6 +1298,7 @@ const mitre: Record<string, [string, string]> = {
   T1490: ["Inhibit System Recovery", "Блокировка восстановления системы"],
   "T1070.004": ["File Deletion", "Удаление файлов (следов)"],
   "T1204.002": ["Malicious File", "Запуск вредоносного файла пользователем"],
+  "T1189": ["Drive-by Compromise", "Заражение через сайт"],
   "T1204.004": ["Malicious Copy and Paste", "Вставка вредоносной команды пользователем"],
   "T1564.001": ["Hidden Files and Directories", "Скрытые файлы и папки"],
   "T1564.003": ["Hidden Window", "Скрытое окно"],
