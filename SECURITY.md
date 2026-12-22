@@ -27,7 +27,7 @@ In scope:
 - **Quarantine escapes:** a quarantined file that can run, restore to a different path than intended, or overwrite other files.
 - **The MCP server doing more than read-only access:** deleting, restoring or quarantining files, changing rules or settings, or returning the contents of files it scans.
 - **Leaks of the MalwareBazaar or VirusTotal keys**, or data sent anywhere other than what the README describes (the file's hash only).
-- **Tampering with downloads:** a YARA Forge package accepted despite a SHA-256 mismatch with the GitHub release, or a ClamAV database accepted without a valid signature.
+- **Tampering with downloads:** a YARA Forge package accepted despite a SHA-256 mismatch with the GitHub release, a ClamAV database accepted without a valid signature, or a list of smoky's file hashes accepted without a valid release signature.
 
 Not vulnerabilities (please open a regular issue):
 

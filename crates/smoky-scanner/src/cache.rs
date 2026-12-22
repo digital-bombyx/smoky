@@ -238,6 +238,10 @@ pub fn stamp(db_fingerprint: &str, opts: &crate::ScanOptions) -> String {
         Some(d) => h.update(d.fingerprint().as_bytes()),
         None => h.update(b"no-hashdb"),
     }
+    // Свежие списки abuse.ch — повод проверить чистые файлы снова
+    if let Some(i) = &opts.iocs {
+        h.update(format!("{:?}", i.updated).as_bytes());
+    }
     hex::encode(&h.finalize()[..16])
 }
 

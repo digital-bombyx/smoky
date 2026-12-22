@@ -1061,6 +1061,7 @@ mod tests {
                 status: if trusted { "Valid" } else { "NotSigned" }.into(),
                 signer: String::new(),
                 trusted,
+                ..Default::default()
             }
         }
         fn sha256(&self, _path: &str) -> Option<String> {
@@ -1080,6 +1081,7 @@ mod tests {
                     status: "NotSigned".into(),
                     signer: String::new(),
                     trusted: false,
+                    ..Default::default()
                 }
             }
         }
@@ -1160,6 +1162,7 @@ mod tests {
                     .into(),
                     signer: String::new(),
                     trusted: !path.ends_with("tool.exe"),
+                    ..Default::default()
                 }
             }
             fn sha256(&self, _path: &str) -> Option<String> {

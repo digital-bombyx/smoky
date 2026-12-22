@@ -575,7 +575,11 @@ export function DetectionItem({ d, quarantineId }: { d: Detection; quarantineId?
               {copied ? <Check size={12} /> : <Copy size={12} />}
             </button>
             {copied && <span aria-live="polite"> {t("scan.copied")}</span>} ·{" "}
-            {d.signature?.trusted ? `${t("scan.signedBy")} ${d.signature.signer}` : t("scan.unsigned")}
+            {d.signature?.trusted
+              ? `${t("scan.signedBy")} ${d.signature.signer}`
+              : d.signature?.blocklisted
+                ? `${t("scan.badCert")} ${d.signature.signer}`
+                : t("scan.unsigned")}
             {d.zone && d.zone.zone_id >= 3 && (
               <>
                 {" · "}

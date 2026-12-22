@@ -155,7 +155,10 @@ pub fn triage(
         &|| opts.cancelled(),
     )
     .ok_or(AppError::Cancelled)?;
-    let files = smoky_collectors::files::WinFiles::new();
+    // Списки abuse.ch нужны уже при разборе: подпись сертификатом из
+    // блок-листа не должна считаться доверенной ни в одной проверке
+    let iocs = std::sync::Arc::new(smoky_scanner::ioc::load(&paths::ioc_dir()));
+    let files = smoky_collectors::files::WinFiles::with_iocs(iocs.clone());
     let mut findings = smoky_analysis::analyze(&snapshot, &rules, &files);
 
     let scans = opts.out_dir.clone().unwrap_or_else(paths::scans_dir);
@@ -166,9 +169,10 @@ pub fn triage(
     std::fs::create_dir_all(&state)
         .map_err(|e| AppError::Io(format!("{}: {e}", state.display())))?;
     findings.extend(trust_findings(&rules_path));
-    findings.extend(smoky_analysis::ioc::check(
-        &snapshot,
-        &smoky_scanner::ioc::load(&paths::ioc_dir()),
+    findings.extend(smoky_analysis::ioc::check(&snapshot, &iocs));
+    findings.extend(smoky_analysis::urlhaus::check(&snapshot, &files, &iocs));
+    findings.extend(smoky_analysis::known_samples::blocklisted_certs(
+        &snapshot, &files,
     ));
     findings.extend(smoky_analysis::known_samples::check(
         &snapshot,
@@ -586,7 +590,8 @@ pub fn update_clamav(
 }
 
 /// Скачать индикаторы abuse.ch. Ключ — тот же, что для MalwareBazaar
-/// (общий Auth-Key abuse.ch); без него обновится только Feodo Tracker.
+/// (общий Auth-Key abuse.ch); без него обновятся только Feodo Tracker и
+/// LOLDrivers.
 pub fn update_ioc(
     log: &mut dyn FnMut(&str),
 ) -> std::result::Result<smoky_core::ioc::IocSet, String> {
@@ -687,7 +692,8 @@ pub fn scan_files(
     progress: ScanProgress<'_>,
 ) -> Result<ScanFilesResult> {
     let started = Local::now();
-    let files = smoky_collectors::files::WinFiles::new();
+    let iocs = std::sync::Arc::new(smoky_scanner::ioc::load(&paths::ioc_dir()));
+    let files = smoky_collectors::files::WinFiles::with_iocs(iocs.clone());
     // Дерево обходим один раз: YARA и ClamAV проверяют один и тот же список
     let mut skipped = Vec::new();
     let list = smoky_scanner::scan::collect_files(targets, &mut skipped);
@@ -732,6 +738,9 @@ pub fn scan_files(
         scan_opts.hashdb =
             smoky_core::hashdb::HashDb::open(&paths::ioc_dir().join(smoky_core::hashdb::FILE))
                 .map(std::sync::Arc::new);
+    }
+    if scan_opts.iocs.is_none() {
+        scan_opts.iocs = Some(iocs);
     }
     if let Some(h) = &scan_opts.hashdb {
         extra.push(Finding::new(

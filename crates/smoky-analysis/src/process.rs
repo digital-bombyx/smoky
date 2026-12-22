@@ -726,6 +726,7 @@ mod tests {
                     String::new()
                 },
                 trusted,
+                ..Default::default()
             }
         }
         fn sha256(&self, _path: &str) -> Option<String> {
@@ -1048,6 +1049,7 @@ mod tests {
                 .into(),
                 signer: String::new(),
                 trusted: false,
+                ..Default::default()
             }
         }
         fn sha256(&self, _path: &str) -> Option<String> {

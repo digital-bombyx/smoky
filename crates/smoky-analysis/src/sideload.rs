@@ -91,6 +91,7 @@ mod tests {
                 status: if trusted { "Valid" } else { "NotSigned" }.into(),
                 signer: String::new(),
                 trusted,
+                ..Default::default()
             }
         }
         fn sha256(&self, _path: &str) -> Option<String> {

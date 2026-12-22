@@ -224,6 +224,24 @@ add(
   "Connections and DNS were not checked against abuse.ch threat feeds: the feeds aren't downloaded (smoky-cli update-ioc)",
   "Подключения и DNS не сверены со списками угроз abuse.ch: списки не скачаны (smoky-cli update-ioc)",
 );
+add(
+  "Programs signed with a certificate that was used to sign malware (abuse.ch blocklist): {}",
+  "Программы подписаны сертификатом, которым подписывали вредоносы (блок-лист abuse.ch): {1}",
+);
+add("Programs downloaded from known malware addresses (URLhaus): {}", "Программы скачаны с известных вредоносных адресов (URLhaus): {1}");
+add(
+  "Programs downloaded from sites that spread malware (URLhaus), possibly hacked ones: {}",
+  "Программы скачаны с сайтов, раздававших вредоносы (URLhaus), — возможно, взломанных: {1}",
+);
+add("Commands use known malware addresses (URLhaus): {}", "В командах есть известные вредоносные адреса (URLhaus): {1}");
+add(
+  "Commands use sites that spread malware (URLhaus), possibly hacked ones: {}",
+  "В командах есть сайты, раздававшие вредоносы (URLhaus), — возможно, взломанные: {1}",
+);
+add(
+  "DNS cache contains sites that are spreading malware (URLhaus), possibly hacked ones: {}",
+  "В кэше DNS есть сайты, раздающие вредоносы (URLhaus), — возможно, взломанные: {1}",
+);
 add("abuse.ch threat feeds are {} days old: update them (smoky-cli update-ioc)", "Спискам угроз abuse.ch {1} дн.: обновите их (smoky-cli update-ioc)");
 add("No suspicious recent LOLBin executions in Prefetch", "В Prefetch нет подозрительных недавних запусков LOLBin");
 add("High-risk LOLBin execution in last 24h ({} items)", "Запуски опасных LOLBin за последние 24 часа (записей: {1})");
@@ -367,6 +385,14 @@ addRe(/^Checked (\d+) of (\d+) sources(?: \((.+?)\))?(: run the check as adminis
 });
 
 // ── Целостность самого smoky ──
+add(
+  "The saved list of smoky's file hashes was changed: its signature doesn't match (run smoky-cli self-check to download it again)",
+  "Сохранённый список хэшей файлов smoky изменён: его подпись не сходится (smoky-cli self-check скачает его заново)",
+);
+add(
+  "The list of file hashes in release v{} isn't signed with smoky's key: the release may have been replaced",
+  "Список хэшей файлов в релизе v{1} не подписан ключом smoky: релиз могли подменить",
+);
 add("smoky's own files differ from release v{}: {}", "Файлы самого smoky отличаются от релиза v{1}: {2}");
 add(
   "smoky's own files were not checked: release v{} has no published file hashes",
@@ -500,6 +526,15 @@ reason("Double extension: .{} disguised as .{}", "Двойное расшире�
 reason(
   "Known malware sample: the file's SHA-256 is in the MalwareBazaar database",
   "Известный образец вредоносного ПО: SHA-256 файла есть в базе MalwareBazaar",
+);
+reason(
+  "Signed with a certificate from the abuse.ch blocklist, used to sign malware: {}",
+  "Подписан сертификатом из блок-листа abuse.ch, которым подписывали вредоносы: {1}",
+);
+reason("Downloaded from a known malware address (URLhaus): {}", "Скачан с известного вредоносного адреса (URLhaus): {1}");
+reason(
+  "Downloaded from a site that spread malware (URLhaus), possibly a hacked one: {}",
+  "Скачан с сайта, раздававшего вредоносы (URLhaus), — возможно, взломанного: {1}",
 );
 reason(
   "Signed, but the file was modified after signing: the signature no longer matches the file",

@@ -15,6 +15,15 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 - A process connected to the address that a known C2 domain resolved to is now an ALERT naming the process (a WARN for browsers, whose shared CDN addresses also serve other sites). Before, such a domain in the DNS cache was only a WARN, with no process.
 - Command lines of running processes: deleting shadow copies or turning off recovery, and turning off Microsoft Defender (`Set-MpPreference -Disable… $true`, `sc stop WinDefend`).
 
+- Stolen and abused code signing certificates: with the abuse.ch key `update-ioc` downloads their [code signing certificate blocklist](https://bazaar.abuse.ch) (CSCB). A valid signature made with a listed certificate is no longer trusted, so it doesn't lower the level of findings, and the program itself is a WARN in the system check and the file scan. Not an ALERT: a stolen certificate also has a real owner with real programs.
+- Addresses that spread malware in the last 30 days, from [URLhaus](https://urlhaus.abuse.ch) (same key), compared offline with:
+  - where running programs, autostart entries and scanned files were downloaded from (Mark of the Web);
+  - addresses in the Run dialog and Explorer address bar history, process command lines, scheduled tasks and BITS jobs;
+  - names in the DNS cache.
+
+  A full address match is an ALERT, a match by site only is a WARN, since many listed sites are hacked ordinary ones. Shared platforms (GitHub, cloud storage and the like) are matched by full address only.
+- Release checksums are signed with Ed25519: `smoky-<version>-files.sha256` and `SHA256SUMS.txt` get a `.sig` file next to them. The self-check verifies the signature of its file list every time, so malware can't add its own hash to the copy saved on disk. How to check a download by hand: [CODE_SIGNING.md](CODE_SIGNING.md).
+
 ### Changed
 
 - Shortened forms of `-WindowStyle Hidden` (`-w h`, `-win hidden`) are recognised in command lines and scripts.

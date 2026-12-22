@@ -348,15 +348,23 @@ pub struct ServiceInfo {
 
 /// Статус подписи файла, изменённого после подписания (TRUST_E_BAD_DIGEST).
 pub const SIG_HASH_MISMATCH: &str = "HashMismatch";
+/// Статус действительной подписи, сертификат которой в блок-листе abuse.ch.
+pub const SIG_BLOCKLISTED: &str = "Blocklisted";
 
 /// Результат проверки Authenticode-подписи.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SignatureInfo {
-    /// `Valid`, `NotSigned`, `HashMismatch`, `Revoked`, `Invalid (0x…)`,
-    /// `FileNotFound`, `Error`
+    /// `Valid`, `NotSigned`, `HashMismatch`, `Revoked`, `Blocklisted`,
+    /// `Invalid (0x…)`, `FileNotFound`, `Error`
     pub status: String,
     pub signer: String,
     pub trusted: bool,
+    /// SHA-256 сертификата подписи (hex, нижний регистр).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cert_sha256: String,
+    /// Сертификат в блок-листе abuse.ch: какой вредонос им подписывали.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocklisted: Option<String>,
 }
 
 impl SignatureInfo {
@@ -365,11 +373,31 @@ impl SignatureInfo {
         self.status == SIG_HASH_MISMATCH
     }
 
+    /// Сверить сертификат с блок-листом abuse.ch. Подпись при этом верна,
+    /// но больше ничего не доказывает: доверие снимается. У изменённого
+    /// файла (`HashMismatch`) подпись чужая, по ней судить нельзя.
+    pub fn apply_blocklist(&mut self, iocs: &crate::ioc::IocSet) {
+        if self.cert_sha256.is_empty() || self.is_tampered() {
+            return;
+        }
+        let Some(info) = iocs.cert(&self.cert_sha256) else {
+            return;
+        };
+        self.blocklisted = Some(if info.malware.is_empty() {
+            "malware".into()
+        } else {
+            info.malware.clone()
+        });
+        if self.trusted {
+            self.trusted = false;
+            self.status = SIG_BLOCKLISTED.into();
+        }
+    }
+
     pub fn not_found() -> Self {
         Self {
             status: "FileNotFound".into(),
-            signer: String::new(),
-            trusted: false,
+            ..Default::default()
         }
     }
 }

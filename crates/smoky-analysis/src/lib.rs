@@ -18,6 +18,7 @@ pub mod process;
 pub mod settings;
 pub mod sideload;
 pub mod sigma;
+pub mod urlhaus;
 pub mod usb;
 pub mod winpath;
 
@@ -32,6 +33,10 @@ pub trait FileInspector {
     /// реализации переопределяют дешёвой проверкой без WinVerifyTrust.
     fn exists(&self, path: &str) -> bool {
         self.signature(path).status != "FileNotFound"
+    }
+    /// Пометка «скачано из интернета». По умолчанию — нет.
+    fn zone(&self, _path: &str) -> Option<smoky_core::motw::ZoneInfo> {
+        None
     }
 }
 
