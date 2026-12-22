@@ -131,6 +131,46 @@ add(
   "The .exe file association is changed: every program start goes through another command",
   "Ассоциация файлов .exe изменена: каждый запуск программы проходит через чужую команду",
 );
+add(
+  "DNS cache could not be read",
+  "Не удалось прочитать кэш DNS",
+);
+add(
+  "Named pipes could not be read",
+  "Не удалось прочитать список именованных каналов",
+);
+add(
+  "WMI event subscriptions could not be read",
+  "Не удалось прочитать подписки WMI",
+);
+add(
+  "BITS jobs could not be read",
+  "Не удалось прочитать задания BITS",
+);
+add(
+  "Hosts file could not be read",
+  "Не удалось прочитать файл hosts",
+);
+add(
+  "Hosts file location is changed in the registry: Windows reads it from {}",
+  "Расположение файла hosts изменено в реестре: Windows читает его из {1}",
+);
+add(
+  "Hosts file blocks bank or account domains ({}) — verify",
+  "Файл hosts блокирует домены банков или учётных записей ({1}) — проверьте",
+);
+add(
+  "Some registry keys could not be read: policies, UAC and file associations were checked only in part",
+  "Часть ключей реестра не прочиталась: политики, UAC и ассоциации файлов проверены не полностью",
+);
+add(
+  "The search for missing security updates didn't finish: their state is unknown",
+  "Поиск недостающих обновлений безопасности не завершился: их состояние неизвестно",
+);
+add(
+  "Windows has no record of a successful update check: missing security updates are unknown",
+  "У Windows нет данных об успешной проверке обновлений: неизвестно, каких обновлений безопасности не хватает",
+);
 add("Windows Update service is disabled", "Служба Windows Update отключена");
 add("Windows Update status is unavailable: the update agent didn't answer", "Состояние Windows Update неизвестно: агент обновлений не ответил");
 add(
@@ -615,6 +655,10 @@ skipReason("real unpacked size is larger than declared", "после распа�
 skipReason("nested archive deeper than {}", "вложенный архив глубже {1} уровней");
 skipReason("nested archive: {}", "вложенный архив: {1}");
 skipReason("archive contents not checked: {}", "содержимое архива не проверено: {1}");
+skipReason(
+  "too large for heuristics: some parts were checked by signatures only",
+  "слишком большой для эвристик: часть содержимого проверена только сигнатурами",
+);
 skipReason("in archive: {} entr(ies) timed out", "в архиве: не уложились во время файлов — {1}");
 
 // ── Ход загрузок и ошибки служб ──

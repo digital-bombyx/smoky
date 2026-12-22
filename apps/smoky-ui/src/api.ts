@@ -381,8 +381,9 @@ export function gapsOf(r: { findings: Finding[] }): Gaps {
       if (/not (checked|scanned|downloaded)|n't downloaded/.test(f.message)) g[NOT_DOWNLOADED[f.category]] = true;
     } else if (f.category === "Coverage" && Array.isArray(f.data)) {
       for (const s of f.data as { source: string; status: string }[]) {
-        // Состояние Defender недоступно и с другим антивирусом — обычный случай
-        if (s.status === "no_access" || (s.status === "failed" && s.source !== "Microsoft Defender")) g.sources.push(s.source);
+        // Состояние Defender недоступно и с другим антивирусом, а обновления
+        // Windows многие отключают сами — это обычные случаи
+        if (s.status === "no_access" || (s.status === "failed" && s.source !== "Microsoft Defender" && s.source !== "Windows Update")) g.sources.push(s.source);
       }
     }
   }

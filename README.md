@@ -168,7 +168,7 @@ False-positive suppression:
 - shells started by a trusted signed application (for example, Claude Code) are INFO too;
 - minor heuristic hits are folded into one INFO entry.
 
-The result is `scans\IR_Scan_<date_time>\scan.json` in the [data folder](#-where-data-lives). Exit code: **0** clean, **1** WARN found, **2** ALERT found.
+The result is `scans\IR_Scan_<date_time>\scan.json` in the [data folder](#-where-data-lives). Exit code: **0** clean, **1** WARN found, **2** ALERT found, **3** error: wrong arguments, a file or folder that doesn't exist, or a failed check. If only some of the targets are missing, the rest are checked, and 3 is returned instead of 0.
 
 ### 🧪 File scanning
 

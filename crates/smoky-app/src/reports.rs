@@ -158,10 +158,12 @@ fn completeness(r: &Report) -> (bool, bool) {
             }
             "Coverage" => {
                 incomplete |= f.data.as_array().into_iter().flatten().any(|s| {
-                    // Состояние Defender недоступно и с другим антивирусом —
-                    // это обычный случай
+                    // Состояние Defender недоступно и с другим антивирусом, а
+                    // обновления Windows многие отключают сами
                     s["status"] == "no_access"
-                        || (s["status"] == "failed" && s["source"] != "Microsoft Defender")
+                        || (s["status"] == "failed"
+                            && s["source"] != "Microsoft Defender"
+                            && s["source"] != "Windows Update")
                 });
             }
             _ => {}
@@ -501,5 +503,7 @@ mod tests {
         assert_eq!(state(cov("Prefetch", "no_access")), (false, true));
         assert_eq!(state(cov("Prefetch", "partial")), (false, false));
         assert_eq!(state(cov("Microsoft Defender", "failed")), (false, false));
+        assert_eq!(state(cov("Windows Update", "failed")), (false, false));
+        assert_eq!(state(cov("DNS cache", "failed")), (false, true));
     }
 }

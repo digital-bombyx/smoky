@@ -1350,6 +1350,13 @@ const sourceNames: Record<string, string> = {
   Prefetch: "Prefetch",
   "Security event log (24 h)": "журнал безопасности",
   "Loaded drivers": "загруженные драйверы",
+  "Network connections": "сетевые подключения",
+  "DNS cache": "кэш DNS",
+  "Named pipes": "именованные каналы",
+  "WMI subscriptions": "подписки WMI",
+  "BITS jobs": "задания BITS",
+  "Hosts file": "файл hosts",
+  "System settings (policies, UAC, file associations)": "настройки системы (политики, UAC, ассоциации файлов)",
 };
 
 export function sourceRu(name: string): string {
