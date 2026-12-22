@@ -15,8 +15,8 @@ pub fn expand_env(s: &str) -> String {
         let Some(len) = after.find('%') else { break };
         let name = &after[..len];
         out.push_str(&rest[..start]);
-        match std::env::var(name) {
-            Ok(v) if !name.is_empty() => out.push_str(&v),
+        match crate::system::env_var(name) {
+            Some(v) if !name.is_empty() => out.push_str(&v),
             _ => {
                 out.push('%');
                 out.push_str(name);

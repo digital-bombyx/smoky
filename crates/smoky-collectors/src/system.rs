@@ -8,6 +8,66 @@ fn var(name: &str) -> Option<String> {
     env::var(name).ok().filter(|v| !v.is_empty())
 }
 
+/// Папка Windows по её идентификатору — от самой системы, а не из
+/// окружения процесса.
+#[cfg(windows)]
+fn known_folder(id: &windows::core::GUID) -> Option<String> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    // SAFETY: строку выделяет система, освобождаем её после копирования.
+    unsafe {
+        let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
+        let path = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as *const _));
+        path.filter(|v| !v.is_empty())
+    }
+}
+
+/// Переменные окружения, которые указывают на системные папки. Окружение
+/// процессу передаёт тот, кто его запустил, и значения оттуда могут быть
+/// чужими, поэтому берём пути у Windows.
+#[cfg(windows)]
+static SYSTEM_FOLDERS: std::sync::LazyLock<Vec<(&str, String)>> = std::sync::LazyLock::new(|| {
+    use windows::Win32::UI::Shell as sh;
+    let mut out = Vec::new();
+    for (id, names) in [
+        (&sh::FOLDERID_Windows, &["SystemRoot", "windir"][..]),
+        (&sh::FOLDERID_ProgramFiles, &["ProgramFiles"]),
+        (&sh::FOLDERID_ProgramFilesX64, &["ProgramW6432"]),
+        (&sh::FOLDERID_ProgramFilesX86, &["ProgramFiles(x86)"]),
+        (&sh::FOLDERID_ProgramFilesCommon, &["CommonProgramFiles"]),
+        (
+            &sh::FOLDERID_ProgramData,
+            &["ProgramData", "ALLUSERSPROFILE"],
+        ),
+        (&sh::FOLDERID_Public, &["PUBLIC"]),
+    ] {
+        if let Some(path) = known_folder(id) {
+            if names[0] == "SystemRoot" {
+                if let Some(drive) = path.get(..2) {
+                    out.push(("SystemDrive", drive.to_string()));
+                }
+            }
+            out.extend(names.iter().map(|n| (*n, path.clone())));
+        }
+    }
+    out
+});
+
+/// Значение переменной окружения: для системных папок (`SystemRoot`,
+/// `ProgramFiles`, `ProgramData` …) — путь от самой Windows, для остальных —
+/// из окружения процесса.
+pub fn env_var(name: &str) -> Option<String> {
+    #[cfg(windows)]
+    if let Some((_, path)) = SYSTEM_FOLDERS
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))
+    {
+        return Some(path.clone());
+    }
+    var(name)
+}
+
 /// SID проверяемого пользователя (`SMOKY_USER_SID`): окно без прав
 /// передаёт его исполнителю с правами, чтобы тот читал HKCU и профиль
 /// того, кто работает за компьютером, а не администратора из UAC.
@@ -26,11 +86,11 @@ pub fn target_user_profile() -> Option<String> {
 
 /// Временные и общедоступные каталоги — запуск оттуда подозрителен.
 pub fn env_paths() -> EnvPaths {
-    let system_root = var("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    let program_files = var("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into());
+    let system_root = env_var("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let program_files = env_var("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into());
     let mut temp_roots: Vec<String> = Vec::new();
     for v in ["TEMP", "TMP", "PUBLIC"] {
-        if let Some(p) = var(v) {
+        if let Some(p) = env_var(v) {
             temp_roots.push(p);
         }
     }
@@ -129,5 +189,26 @@ pub fn system_info() -> SystemInfo {
         current_user: var("USERNAME").or_else(|| var("USER")).unwrap_or_default(),
         uptime_secs: sysinfo::System::uptime(),
         is_admin: is_admin(),
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_folders_ignore_the_environment() {
+        // Подменённая переменная не должна уводить от настоящих папок
+        std::env::set_var("ProgramW6432", r"D:\elsewhere");
+        let pf = env_var("ProgramW6432").unwrap();
+        assert_ne!(pf, r"D:\elsewhere");
+        assert!(std::path::Path::new(&pf).is_dir(), "{pf}");
+        let root = env_var("systemroot").unwrap();
+        assert!(std::path::Path::new(&root).join("System32").is_dir());
+        assert_eq!(env_paths().system_root, root);
+        // Остальное — по-прежнему из окружения
+        std::env::set_var("SMOKY_ENV_TEST", "x");
+        assert_eq!(env_var("SMOKY_ENV_TEST").as_deref(), Some("x"));
+        assert_eq!(env_var("NO_SUCH_VAR_SMOKY"), None);
     }
 }
