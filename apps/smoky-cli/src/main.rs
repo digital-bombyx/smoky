@@ -2,7 +2,8 @@
 //!
 //! `smoky-cli triage` — IR-триаж системы (порт IRScout): процессы, сеть,
 //! автозапуск, службы, WMI, BITS, журналы, Defender, фаервол → находки с MITRE ATT&CK → `scan.json`.
-//! Код выхода: 0 — чисто, 1 — есть WARN, 2 — есть ALERT.
+//! Код выхода: 0 — чисто, 1 — есть WARN, 2 — есть ALERT, 3 — ошибка:
+//! неверные аргументы, нет указанного файла или папки, сбой проверки.
 
 use clap::{Parser, Subcommand};
 use smoky_core::{Finding, Severity};
@@ -659,8 +660,61 @@ fn quarantine_cmd(action: QuarantineAction, dir: Option<PathBuf>) -> Result<(), 
     Ok(())
 }
 
+/// Код выхода при ошибке. 1 и 2 заняты уровнями находок.
+const EXIT_ERROR: u8 = 3;
+
+/// Код выхода, когда clap не вернул команду: справка и версия — 0,
+/// ошибка в аргументах — 3 (свой код clap, 2, здесь значит ALERT).
+fn usage_code(e: &clap::Error) -> u8 {
+    if e.exit_code() == 0 {
+        0
+    } else {
+        EXIT_ERROR
+    }
+}
+
+/// Цели, которых нет или которые недоступны.
+fn missing(paths: &[PathBuf]) -> Vec<PathBuf> {
+    paths
+        .iter()
+        .filter(|p| std::fs::symlink_metadata(p).is_err())
+        .cloned()
+        .collect()
+}
+
+/// Проверить цели: ни одной нет — ошибка сразу; часть — проверить
+/// остальные и вместо «чисто» вернуть код ошибки. Найденное важнее.
+fn with_targets(
+    out: &Out,
+    paths: Vec<PathBuf>,
+    check: impl FnOnce(Vec<PathBuf>) -> Result<i32, String>,
+) -> Result<i32, String> {
+    let lost = missing(&paths);
+    let text = lost
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let text = format!("не найдено или недоступно: {text}");
+    if lost.is_empty() {
+        return check(paths);
+    }
+    if lost.len() == paths.len() {
+        return Err(text);
+    }
+    let code = check(paths)?;
+    eprintln!("{}", out.paint("31", &format!("Ошибка: {text}")));
+    Ok(if code == 0 { EXIT_ERROR.into() } else { code })
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(e) => {
+            let _ = e.print();
+            return ExitCode::from(usage_code(&e));
+        }
+    };
     let out = Out {
         color: !cli.no_color && std::io::stdout().is_terminal(),
     };
@@ -721,7 +775,9 @@ fn main() -> ExitCode {
                 trusted_sha256: settings.trusted_sha256(),
                 use_cache: !no_cache,
             };
-            match scan_files(&out, paths, db_dir, opts, lookup) {
+            match with_targets(&out, paths, |paths| {
+                scan_files(&out, paths, db_dir, opts, lookup)
+            }) {
                 Ok(code) => ExitCode::from(code as u8),
                 Err(e) => {
                     eprintln!("{}", out.paint("31", &format!("Ошибка: {e}")));
@@ -733,7 +789,7 @@ fn main() -> ExitCode {
             paths,
             out_dir,
             rules,
-        } => match logs(&out, paths, out_dir, rules) {
+        } => match with_targets(&out, paths, |paths| logs(&out, paths, out_dir, rules)) {
             Ok(code) => ExitCode::from(code as u8),
             Err(e) => {
                 eprintln!("{}", out.paint("31", &format!("Ошибка: {e}")));
@@ -815,5 +871,41 @@ fn main() -> ExitCode {
             print!("{}", *smoky_core::rules::DEFAULT_RULES);
             ExitCode::SUCCESS
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrong_arguments_are_not_an_alert() {
+        let code = |args: &[&str]| usage_code(&Cli::try_parse_from(args).err().unwrap());
+        assert_eq!(code(&["smoky-cli", "scan"]), 3);
+        assert_eq!(code(&["smoky-cli", "scan", "--no-such-key", "x"]), 3);
+        assert_eq!(code(&["smoky-cli", "no-such-command"]), 3);
+        assert_eq!(code(&["smoky-cli", "--help"]), 0);
+        assert_eq!(code(&["smoky-cli", "--version"]), 0);
+    }
+
+    #[test]
+    fn missing_target_is_not_clean() {
+        let out = Out { color: false };
+        let here = std::env::temp_dir();
+        let lost = here.join(format!("smoky-no-such-{}", std::process::id()));
+        let run = |paths: &[&PathBuf], code: i32| {
+            let paths = paths.iter().map(|p| p.to_path_buf()).collect();
+            with_targets(&out, paths, |_| Ok(code))
+        };
+        // Целей нет — до проверки не доходит
+        assert!(run(&[&lost], 0).unwrap_err().contains("smoky-no-such"));
+        // Прежние коды не меняются
+        for code in 0..3 {
+            assert_eq!(run(&[&here], code), Ok(code));
+        }
+        // Части целей нет: «чисто» сказать нельзя, находки важнее
+        assert_eq!(run(&[&here, &lost], 0), Ok(3));
+        assert_eq!(run(&[&here, &lost], 1), Ok(1));
+        assert_eq!(run(&[&here, &lost], 2), Ok(2));
     }
 }
