@@ -22,6 +22,8 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
   - names in the DNS cache.
 
   A full address match is an ALERT, a match by site only is a WARN, since many listed sites are hacked ordinary ones. Shared platforms (GitHub, cloud storage and the like) are matched by full address only.
+- File scan: Office, RTF and PDF documents are checked for what they do by themselves when opened: macros that run on opening and start a program, download a file or run code in memory; remote templates and web pages; DDE commands; Excel 4.0 macros; embedded programs; PDF actions that start programs and JavaScript that runs hidden code. A macro or JavaScript alone is not a finding, and the result is a WARN at most.
+- File scan: programs saved with an image, text or document extension, and programs hidden inside images, PDF, RTF or WAV files, are a WARN.
 - Release checksums are signed with Ed25519: `smoky-<version>-files.sha256` and `SHA256SUMS.txt` get a `.sig` file next to them. The self-check verifies the signature of its file list every time, so malware can't add its own hash to the copy saved on disk. How to check a download by hand: [CODE_SIGNING.md](CODE_SIGNING.md).
 
 ### Changed
@@ -32,6 +34,7 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 
 ### Fixed
 
+- File scan: a file whose name ends in non-Latin letters without an extension (for example a Russian name) could stop the whole scan with an error, since 0.4.0. An internal error on one file no longer stops the scan either: the file is listed as skipped.
 - Memory scan: .NET assemblies without a file in the memory of a .NET program are now an INFO instead of a WARN. This is how .NET programs load libraries bundled into their exe. A native module without a file, a .NET assembly in a native process (such as `execute-assembly` into `rundll32`) or a YARA match next to it still give a WARN or higher. Prompted by a report about Intel XTU's service (#72).
 
 ### Security

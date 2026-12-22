@@ -187,6 +187,9 @@
   - *被篡改的签名：* 签名后又被修改、签名与文件不再相符的程序（T1036.001）为 WARN。只验证带内嵌签名的文件，因此对未签名文件没有额外开销。
   - *脚本*（`.ps1`、`.js`、`.vbs`、`.bat`、`.hta` …，包括压缩包内的）：下载并执行、Base64 解码后执行、反射加载、篡改 AMSI 和 Defender、删除卷影副本、窃取凭据。UTF-16 脚本会先解码，反引号/脱字符转义和 `'Down'+'load'` 拆分会先还原。指标及其组合是 `rules/default.toml`（`[scripts]`）中的数据；和 PE 启发式一样最高为 WARN。
   - *快捷方式*（`.lnk`，包括压缩包内的）：用同样的脚本指标检查快捷方式将要运行的命令，另外检查以最小化窗口运行的解释器，以及用空格填充参数、以便在"属性"对话框中隐藏命令的情况。
+  - *Office 和 RTF 文档*（包括压缩包内）：文档打开时会自行做什么。打开时自动运行并启动程序、下载文件或在内存中执行代码的宏；从远程地址加载的模板或网页（T1221）；DDE 命令；`.xlsx`/`.xlsm` 中的 Excel 4.0 宏；嵌入的程序和脚本；ms-msdt 协议。仅有宏不算发现。不检查 `.xls` 和 `.xlsb` 中的 Excel 4.0 宏、受密码保护的文档以及源代码已被删除的宏。
+  - *PDF*：启动程序的动作，打开附件、解码隐藏代码或调用已知 Reader 漏洞函数的 JavaScript，以及附带的程序。压缩流会被解压，`/J#53` 之类的名称会被解码。用于打印或填写表单的 JavaScript 不算发现。这两类的指标都是 `rules/default.toml` 中的数据（`[office]`、`[pdf]`），最高为 WARN。
+  - *伪装成其他文件的程序*（包括压缩包内）：以 `.jpg`、`.txt`、`.pdf` 等扩展名保存的程序，或隐藏在图片、PDF、RTF、WAV 文件中的程序：WARN。
 - **压缩包内部：** ZIP 文件（以及基于 ZIP 的格式：.docx、.jar…）在内存中检查，嵌套压缩包也会检查。深度、条目数、条目大小和解压总大小都有限制；加密条目、疑似 zip 炸弹和超出限制的内容会列为跳过，而不是默默当作干净。检测结果指向压缩包并给出其中的条目名。
 - **严重级别** 取决于规则的分数（`score` ≥ 80 为 ALERT，更低为 WARN）。有效签名会把 WARN 降为 INFO（黑客工具和加壳规则经常命中合法的已签名软件）；ALERT 只有 Microsoft 签名的文件才会降级，所以用盗来的证书签名的恶意软件仍会被隔离。吊销的证书不算数，ClamAV 的 ALERT 永不降级。
 - **隔离：** 使用 `--quarantine` 时，有 ALERT 的文件会以改写后的形式移到 `quarantine\`（不会被误运行）。`smoky-cli quarantine list | restore <id> | delete <id>`。
@@ -413,8 +416,10 @@ pwsh -File .\scripts\build-portable.ps1
 - **[Glassbox Antivirus Scanner](https://github.com/AlexKorole/glassbox-antivirus)**，作者 AlexKorole（MIT）— 以下检查的思路：被篡改的签名、与系统进程名只差一个字符的名称、内存中没有对应文件的 PE 映像，以及从用户文件夹加载的 DLL。
 - **[SOCFortress Wazuh-Rules](https://github.com/socfortress/Wazuh-Rules)** — ClickFix/FileFix、TypeLib、Dev Drive 检查以及近期攻击活动中命令行技巧的思路（这里的规则是重新编写的）。
 - 来自另一批开源杀毒软件的思路（未复制代码）：
-  - [Vigor-AV](https://github.com/dhehdjebejen-beep/Vigor-AV)：hosts 文件、禁止系统工具的策略、`.exe` 关联、证书黑名单；
-  - [adatech-antivirus](https://github.com/adamu3k/adatech-antivirus)：hosts 文件；
+  - [Vigor-AV](https://github.com/dhehdjebejen-beep/Vigor-AV)：hosts 文件、禁止系统工具的策略、`.exe` 关联、证书黑名单、Office 和 PDF 文档检查；
+  - [adatech-antivirus](https://github.com/adamu3k/adatech-antivirus)：hosts 文件、Office 文档中宏指标的组合；
+  - [sopdu-antivirus](https://github.com/jojin1709/sopdu-antivirus)：PDF 检查；
+  - [tawon-av](https://github.com/jpXproject/tawon-av)（MIT）：查找隐藏在其他文件中的程序；
   - noosmedia 的 [Vigil](https://github.com/noosmedia/vigil)：未安装的 Windows 安全更新和待重启、已签名的文件哈希列表；
   - AlphaT0p 的 [Aegide](https://github.com/AlphaT0p/Aegide)：干净文件缓存中的 NTFS 更改时间、将 C2 域名与连接它的进程关联、PowerShell 参数缩写、运行中进程命令行里的卷影副本删除、浏览器的 native messaging 宿主、URLhaus。
 - mel0k1 的 **[Ringeris](https://github.com/mel0k1/ringeris)**（GPL-3.0）— 内置 ClamAV 签名引擎的设计（读取 CVD 容器、带大小校验的哈希、基于模式固定字节的预过滤）。代码经过重写并做了修正：`.mdb` 字段顺序、拒绝无法精确匹配的模式而不是放宽它们、不做逐字节暴力匹配。

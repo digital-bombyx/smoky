@@ -25,6 +25,8 @@ uuid.workspace = true
 md-5.workspace = true
 tar.workspace = true
 flate2.workspace = true
+cfb.workspace = true
+regex.workspace = true
 
 # TLS: на Windows — системный SChannel с хранилищем сертификатов и
 # системным прокси (без сборки C-библиотек), на остальных ОС — rustls

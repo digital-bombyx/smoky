@@ -78,6 +78,12 @@ struct RawRules {
     scripts: Option<RawScripts>,
     /// Нет в своём `rules.toml` — берём из встроенных правил.
     #[serde(default)]
+    office: Option<RawScripts>,
+    /// Нет в своём `rules.toml` — берём из встроенных правил.
+    #[serde(default)]
+    pdf: Option<RawScripts>,
+    /// Нет в своём `rules.toml` — берём из встроенных правил.
+    #[serde(default)]
     sigma: Option<SigmaRules>,
     /// Нет в своём `rules.toml` — берём из встроенных правил.
     #[serde(default)]
@@ -147,6 +153,7 @@ struct RawPe {
 struct RawScripts {
     report_score: u32,
     max_score: u32,
+    #[serde(default)]
     extensions: Vec<String>,
     #[serde(default)]
     indicators: Vec<RawScriptIndicator>,
@@ -424,6 +431,10 @@ pub struct Rules {
     pub files: FileNameRules,
     pub pe: PeRules,
     pub scripts: ScriptRules,
+    /// Документы Office и RTF: макросы, шаблоны, DDE.
+    pub office: ScriptRules,
+    /// Действия и JavaScript в PDF.
+    pub pdf: ScriptRules,
     pub hosts: HostsRules,
 }
 
@@ -600,35 +611,15 @@ impl Rules {
                 },
                 None => PeRules::default(),
             },
-            scripts: match raw
-                .scripts
-                .or_else(|| builtin_part::<OnlyScripts>().map(|o| o.scripts))
-            {
-                Some(s) => ScriptRules {
-                    report_score: s.report_score,
-                    max_score: s.max_score.min(79),
-                    extensions: s
-                        .extensions
-                        .into_iter()
-                        .map(|e| e.trim_start_matches('.').to_lowercase())
-                        .collect(),
-                    indicators: s
-                        .indicators
-                        .into_iter()
-                        .map(|i| {
-                            Ok(ScriptIndicator {
-                                pattern: re(&i.pattern)?,
-                                id: i.id,
-                                reason: i.reason,
-                                mitre: i.mitre,
-                                score: i.score,
-                            })
-                        })
-                        .collect::<Result<_, RulesError>>()?,
-                    combos: s.combos,
-                },
-                None => ScriptRules::default(),
-            },
+            scripts: script_rules(
+                raw.scripts
+                    .or_else(|| builtin_part::<OnlyScripts>().map(|o| o.scripts)),
+            )?,
+            office: script_rules(
+                raw.office
+                    .or_else(|| builtin_part::<OnlyOffice>().map(|o| o.office)),
+            )?,
+            pdf: script_rules(raw.pdf.or_else(|| builtin_part::<OnlyPdf>().map(|o| o.pdf)))?,
         })
     }
 
@@ -669,6 +660,45 @@ struct OnlyPe {
 #[derive(Deserialize)]
 struct OnlyScripts {
     scripts: RawScripts,
+}
+
+#[derive(Deserialize)]
+struct OnlyOffice {
+    office: RawScripts,
+}
+
+#[derive(Deserialize)]
+struct OnlyPdf {
+    pdf: RawScripts,
+}
+
+fn script_rules(raw: Option<RawScripts>) -> Result<ScriptRules, RulesError> {
+    let Some(s) = raw else {
+        return Ok(ScriptRules::default());
+    };
+    Ok(ScriptRules {
+        report_score: s.report_score,
+        max_score: s.max_score.min(79),
+        extensions: s
+            .extensions
+            .into_iter()
+            .map(|e| e.trim_start_matches('.').to_lowercase())
+            .collect(),
+        indicators: s
+            .indicators
+            .into_iter()
+            .map(|i| {
+                Ok(ScriptIndicator {
+                    pattern: re(&i.pattern)?,
+                    id: i.id,
+                    reason: i.reason,
+                    mitre: i.mitre,
+                    score: i.score,
+                })
+            })
+            .collect::<Result<_, RulesError>>()?,
+        combos: s.combos,
+    })
 }
 
 #[derive(Deserialize)]

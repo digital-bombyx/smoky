@@ -6,6 +6,7 @@ use smoky_analysis::FileInspector;
 use smoky_core::snapshot::SignatureInfo;
 use smoky_core::{Finding, Severity};
 use std::io::Read;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -415,7 +416,8 @@ pub fn download_match(
 }
 
 fn is_shortcut(name: &str) -> bool {
-    name.len() > 4 && name[name.len() - 4..].eq_ignore_ascii_case(".lnk")
+    // По байтам: срез строки упал бы посреди русской буквы
+    name.len() > 4 && name.as_bytes()[name.len() - 4..].eq_ignore_ascii_case(b".lnk")
 }
 
 fn file_name(path: &str) -> &str {
@@ -457,21 +459,23 @@ fn scan_one(
             return (Outcome::Cached(size), Vec::new());
         }
     }
-    let mut magic = [0u8; 4];
+    let mut magic = [0u8; 8];
     let magic_len = std::fs::File::open(path)
         .and_then(|mut f| f.read(&mut magic))
         .unwrap_or(0);
     let magic = &magic[..magic_len];
     let is_pe = opts.heuristics && magic.starts_with(b"MZ");
-    let is_zip = opts.archives.is_some() && magic == archive::ZIP_MAGIC;
+    let is_zip = opts.archives.is_some() && magic.starts_with(archive::ZIP_MAGIC);
     let is_script = opts.heuristics
         && crate::script::is_script(&path.to_string_lossy(), &HEURISTIC_RULES.scripts);
     let is_lnk = opts.heuristics && is_shortcut(&path.to_string_lossy());
+    let is_doc = opts.heuristics && crate::document::is_document(magic);
+    let is_carrier = opts.heuristics && crate::embedded::is_carrier(magic);
 
     // PE (и любой файл, если включён движок ClamAV) читаем в память один
     // раз: и для YARA, и для разбора заголовков и сигнатур ClamAV
     let mut pe_data = None;
-    let scanned = if is_pe || is_script || is_lnk || opts.clam.is_some() {
+    let scanned = if is_pe || is_script || is_lnk || is_doc || is_carrier || opts.clam.is_some() {
         match std::fs::read(path) {
             Ok(d) => {
                 let r = scanner.scan(&d).map(|r| {
@@ -514,6 +518,17 @@ fn scan_one(
                 }
             }
         }
+        if let Some(d) = pe_data.as_ref().filter(|_| is_pe || is_carrier) {
+            matches.extend(crate::embedded::hidden_program(file_name(&p), d, ""));
+        }
+        if let Some(d) = pe_data.as_ref().filter(|_| is_doc) {
+            matches.extend(crate::document::document_match(
+                d,
+                &HEURISTIC_RULES.office,
+                &HEURISTIC_RULES.pdf,
+                "",
+            ));
+        }
         if let Some(d) = pe_data.as_ref().filter(|_| is_script) {
             matches.extend(crate::script::heuristic_match(
                 d,
@@ -532,7 +547,7 @@ fn scan_one(
     if let Some(iocs) = opts
         .iocs
         .as_ref()
-        .filter(|_| is_pe || is_script || is_lnk || is_zip)
+        .filter(|_| is_pe || is_script || is_lnk || is_zip || is_doc)
     {
         if let Some(z) = smoky_core::motw::read(&p) {
             matches.extend(download_match(&z, iocs));
@@ -564,6 +579,7 @@ fn scan_one(
         };
         let mut inner = Vec::new();
         let mut timeouts = 0usize;
+        let mut office = crate::document::OfficeZip::default();
         let walked = std::fs::File::open(path)
             .map_err(|e| e.to_string())
             .and_then(|f| {
@@ -581,6 +597,22 @@ fn scan_one(
                     }
                     if opts.heuristics {
                         inner.extend(name_match(file_name(&e.name), &e.name));
+                        inner.extend(crate::embedded::hidden_program(
+                            file_name(&e.name),
+                            &e.data,
+                            &e.name,
+                        ));
+                        office.feed(&e.name, &e.data);
+                        if crate::document::is_document(&e.data)
+                            && !crate::document::OfficeZip::is_part(&e.name)
+                        {
+                            inner.extend(crate::document::document_match(
+                                &e.data,
+                                &HEURISTIC_RULES.office,
+                                &HEURISTIC_RULES.pdf,
+                                &e.name,
+                            ));
+                        }
                         if crate::script::is_script(&e.name, &HEURISTIC_RULES.scripts) {
                             inner.extend(crate::script::heuristic_match(
                                 &e.data,
@@ -621,6 +653,7 @@ fn scan_one(
             });
         }
         matches.extend(inner);
+        matches.extend(office.finish(&HEURISTIC_RULES.office));
     }
 
     let (hashed, suppressed) = suppress(
@@ -785,7 +818,20 @@ pub fn scan_list(
                     }
                     let next = rx.lock().ok().and_then(|r| r.recv().ok());
                     let Some(path) = next else { break };
-                    let (outcome, extra) = scan_one(&mut scanner, &path, opts, files);
+                    // Сбой разбора одного файла не обрывает проверку: файл
+                    // попадает в пропущенные
+                    let (outcome, extra) = catch_unwind(AssertUnwindSafe(|| {
+                        scan_one(&mut scanner, &path, opts, files)
+                    }))
+                    .unwrap_or_else(|_| {
+                        scanner = yara_x::Scanner::new(rules);
+                        scanner.set_timeout(opts.timeout);
+                        let skip = SkippedFile {
+                            path: path.display().to_string(),
+                            reason: "internal error while checking the file".into(),
+                        };
+                        (Outcome::Skip(skip), Vec::new())
+                    });
                     let n = done.fetch_add(1, Ordering::Relaxed) + 1;
                     progress(n, total, &path);
                     if let Ok(mut r) = results.lock() {
@@ -1193,6 +1239,45 @@ reason = "r"
         );
         assert_eq!(level(zone("https://ok.test/a.exe", "")), None);
         assert_eq!(level(zone("about:internet", "")), None);
+    }
+
+    /// Четвёртый с конца байт имени — середина русской буквы.
+    #[test]
+    fn names_without_ascii_extension() {
+        for n in ["заявление", "отчёт.а", "файлы", "x.я"] {
+            assert!(!is_shortcut(n), "{n}");
+        }
+        assert!(is_shortcut("отчёт.LNK"));
+    }
+
+    #[test]
+    fn panic_on_one_file_does_not_stop_the_scan() {
+        struct Broken;
+        impl FileInspector for Broken {
+            fn signature(&self, path: &str) -> SignatureInfo {
+                assert!(!path.ends_with("bad.bin"), "проверочный сбой");
+                SignatureInfo::default()
+            }
+            fn sha256(&self, _path: &str) -> Option<String> {
+                None
+            }
+        }
+        let d = dir("panic");
+        let s = scan(
+            &[d],
+            &rules(),
+            &ScanOptions::default(),
+            &Broken,
+            &|_, _, _| {},
+        );
+        assert!(
+            s.skipped
+                .iter()
+                .any(|k| k.reason.starts_with("internal error")),
+            "{:?}",
+            s.skipped
+        );
+        assert!(s.files_scanned > 0);
     }
 
     #[test]

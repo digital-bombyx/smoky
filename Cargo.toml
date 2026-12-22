@@ -49,6 +49,7 @@ uuid = { version = "1", features = ["v4"] }
 md-5 = "0.10"
 tar = { version = "0.4", default-features = false }
 flate2 = "1"
+cfb = "0.14"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_NetManagement",

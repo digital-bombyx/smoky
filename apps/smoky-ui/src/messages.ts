@@ -475,6 +475,36 @@ function first(list: [RegExp, Ru][], text: string): string | null {
 }
 
 // Скрипты (scripts.indicators)
+reason("Macro runs by itself when the document is opened or closed", "Макрос запускается сам при открытии или закрытии документа");
+reason("Macro starts programs", "Макрос запускает программы");
+reason("Macro calls PowerShell, cmd or another command interpreter", "Макрос вызывает PowerShell, cmd или другой интерпретатор команд");
+reason("Macro downloads data from the internet", "Макрос скачивает данные из интернета");
+reason("Macro writes a program or script to disk", "Макрос записывает на диск программу или скрипт");
+reason("Macro runs code in memory (Win32 API)", "Макрос выполняет код в памяти (Win32 API)");
+reason("Macro hides its strings", "Макрос прячет свои строки");
+reason("Macro turns off Office macro protection", "Макрос отключает защиту Office от макросов");
+reason("Loads a template from a remote address when opened", "При открытии загружает шаблон с удалённого адреса");
+reason("Loads a web page as an object when opened", "При открытии загружает веб-страницу как объект");
+reason("Uses a Windows protocol abused to run commands (ms-msdt, search-ms)", "Использует протокол Windows, через который запускают команды (ms-msdt, search-ms)");
+reason("Runs a command through DDE when opened", "При открытии выполняет команду через DDE");
+reason("Contains an embedded program or script", "Содержит вложенную программу или скрипт");
+reason("Embedded object loads by itself when the document is opened", "Вложенный объект загружается сам при открытии документа");
+reason("Excel 4.0 macro runs by itself when the workbook is opened", "Макрос Excel 4.0 запускается сам при открытии книги");
+reason("Excel 4.0 macro starts programs or calls Windows functions", "Макрос Excel 4.0 запускает программы или вызывает функции Windows");
+reason("Opening the document starts a program", "Открытие документа запускает программу");
+reason("Opening the document downloads and saves a file", "Открытие документа скачивает и сохраняет файл");
+reason("Opening the document runs code in memory", "Открытие документа выполняет код в памяти");
+reason("Opening the workbook starts a program", "Открытие книги запускает программу");
+reason("Starts a program or opens a file on the computer", "Запускает программу или открывает файл на компьютере");
+reason("The program is a command interpreter or an executable file", "Запускается интерпретатор команд или исполняемый файл");
+reason("Acts by itself when opened", "Выполняет действие сам при открытии");
+reason("JavaScript opens an attached file", "JavaScript открывает вложенный файл");
+reason("JavaScript calls functions known from Adobe Reader exploits", "JavaScript вызывает функции, известные по эксплойтам для Adobe Reader");
+reason("JavaScript decodes and runs hidden code", "JavaScript декодирует и выполняет спрятанный код");
+reason("Contains an attached program or script", "Содержит прикреплённую программу или скрипт");
+reason("Hidden code runs when the document is opened", "Спрятанный код выполняется при открытии документа");
+reason("A program saved with the .{} extension", "Программа, сохранённая с расширением .{1}");
+reason("A program is hidden inside this file at offset {}", "Внутри файла спрятана программа (смещение {1})");
 reason("Downloads data from the internet", "Скачивает данные из интернета");
 reason("Runs code built at run time (Invoke-Expression, eval)", "Выполняет код, собранный во время работы (Invoke-Expression, eval)");
 reason("Decodes Base64 or embedded encoded data", "Декодирует Base64 или встроенные закодированные данные");
@@ -562,6 +592,7 @@ export function descriptionRu(rule: string, description: string): string {
 
 skipReason("link not followed", "ссылка не открывалась");
 skipReason("larger than {} MB", "больше {1} МБ");
+skipReason("internal error while checking the file", "внутренняя ошибка при проверке файла");
 skipReason("scan timed out", "проверка не уложилась во время");
 skipReason("encrypted entry", "зашифрованный файл");
 skipReason("unpacked size over {} MB", "после распаковки больше {1} МБ");
