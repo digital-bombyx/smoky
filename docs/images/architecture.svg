@@ -2,7 +2,7 @@
   <style>
     .bg { fill: #ffffff; }
     .box { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.2; }
-    .main { fill: #ddf4ff; stroke: #54aeff; stroke-width: 1.4; }
+    .main { fill: #fdeef6; stroke: url(#brand); stroke-width: 2; }
     .ext { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.2; }
     .grp { fill: none; stroke: #d0d7de; stroke-width: 1.2; stroke-dasharray: 5 4; }
     .t { fill: #1f2328; font-size: 14px; font-weight: 600; text-anchor: middle; }
@@ -15,7 +15,7 @@
     @media (prefers-color-scheme: dark) {
       .bg { fill: #0d1117; }
       .box { fill: #161b22; stroke: #3d444d; }
-      .main { fill: #0c2d6b; stroke: #388bfd; }
+      .main { fill: #2b0c22; }
       .ext { fill: #0d1117; stroke: #3d444d; }
       .grp { stroke: #3d444d; }
       .t { fill: #f0f6fc; }
@@ -25,6 +25,11 @@
     }
   </style>
   <defs>
+    <linearGradient id="brand" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e0103a"/>
+      <stop offset="0.55" stop-color="#b0179c"/>
+      <stop offset="1" stop-color="#7b2fd6"/>
+    </linearGradient>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path class="ah" d="M0,0 L10,5 L0,10 z"/>
     </marker>
