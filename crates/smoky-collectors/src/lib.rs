@@ -7,6 +7,7 @@
 
 pub mod artifacts;
 pub mod browsers;
+pub mod config;
 pub mod defense;
 pub mod dns;
 pub mod drivers;
@@ -40,7 +41,7 @@ pub fn collect_cancellable(
     progress: Progress<'_>,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<SystemSnapshot> {
-    const STEPS: usize = 17;
+    const STEPS: usize = 18;
     #[cfg(windows)]
     com_init();
     let env = system::env_paths();
@@ -94,6 +95,14 @@ pub fn collect_cancellable(
     let removable = removable::collect();
     progress(17, STEPS, "Listing DLLs loaded into processes")?;
     let modules = modules::collect(&processes, self_pid, &env);
+    progress(
+        18,
+        STEPS,
+        "Checking system settings (hosts, policies, Windows Update)",
+    )?;
+    let hosts = config::hosts(&env.system_root);
+    let registry = config::registry();
+    let windows_update = config::windows_update();
 
     Some(SystemSnapshot {
         collected_at: Some(chrono::Local::now()),
@@ -119,6 +128,9 @@ pub fn collect_cancellable(
         browser_file_holders,
         removable,
         modules,
+        hosts,
+        registry,
+        windows_update,
     })
 }
 

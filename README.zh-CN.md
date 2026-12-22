@@ -106,7 +106,7 @@
 - WMI 事件订阅，以及从更新服务器以外的地址下载的 BITS 任务。
 - Chrome、Edge、Brave、Vivaldi、Yandex Browser 和 Firefox 所有配置文件中的浏览器扩展。以解压方式加载、或在商店之外安装且带危险权限（在所有网站上读取 cookie、注入脚本或拦截请求；debugger、代理、native messaging）的扩展为 WARN，未签名的 Firefox 附加组件同样为 WARN，强制从非商店地址安装扩展的策略也是如此。商店扩展只做列出。
 - DNS 缓存中的 DGA 域名和少见顶级域名、已知 C2 框架的命名管道、Prefetch 中最近运行过的 LOLBin。
-- 来自 [abuse.ch](https://abuse.ch) 的离线威胁情报：[ThreatFox](https://threatfox.abuse.ch)（置信度 ≥ 75）和 [Feodo Tracker](https://feodotracker.abuse.ch) 中的僵尸网络 C2 地址和域名。连接到列表中的 C2 地址和端口为 ALERT，同一地址的其他端口为 WARN，DNS 缓存中出现列表里的域名（或其子域名）为 WARN。列表由 `update-ioc`（以及 `update-rules`）下载到数据文件夹的 `ioc\` 中，检查过程中不会发送任何数据。ThreatFox 需要免费的 abuse.ch Auth-Key（和 MalwareBazaar 用的是同一个）；没有它时只下载 Feodo Tracker。下载失败的源会保留之前的条目；公共平台（GitHub、Discord、Telegram、云存储）永远不会被当作指标。
+- 来自 [abuse.ch](https://abuse.ch) 的离线威胁情报：[ThreatFox](https://threatfox.abuse.ch)（置信度 ≥ 75）和 [Feodo Tracker](https://feodotracker.abuse.ch) 中的僵尸网络 C2 地址和域名。连接到列表中的 C2 地址和端口为 ALERT，同一地址的其他端口为 WARN，DNS 缓存中出现列表里的域名（或其子域名）为 WARN。如果有进程连接到该域名解析出的地址，则为 ALERT 并指出该进程（浏览器为 WARN：共享的 CDN 地址也服务其他网站）。列表由 `update-ioc`（以及 `update-rules`）下载到数据文件夹的 `ioc\` 中，检查过程中不会发送任何数据。ThreatFox 需要免费的 abuse.ch Auth-Key（和 MalwareBazaar 用的是同一个）；没有它时只下载 Feodo Tracker。下载失败的源会保留之前的条目；公共平台（GitHub、Discord、Telegram、云存储）永远不会被当作指标。
 - 离线识别已知恶意样本：有 abuse.ch 密钥时，`update-ioc` 还会下载 [MalwareBazaar](https://bazaar.abuse.ch) 的完整样本哈希列表（超过一百万个 SHA-256，约 40 MB，保存在 `ioc\malwarebazaar.bin`）。排查时用它比对正在运行的进程和自启动项的程序，文件扫描时比对可执行文件、脚本、快捷方式和 ZIP 压缩包；命中即为 ALERT，即使文件已签名，因为恶意软件有时使用被盗证书签名。查找是在文件中二分搜索，不发送任何数据。哈希少于 100,000 个的下载被视为损坏，保留之前的列表。
 - 已加载的内核驱动按 SHA-256 与 [LOLDrivers](https://www.loldrivers.io) 比对（列表由 `update-ioc` 下载）：恶意驱动为 ALERT，已知有漏洞的驱动（BYOVD，用于从内核关闭安全软件）为 WARN。
 - 信息窃取程序：浏览器以外的进程打开了浏览器保存的密码、密钥或 cookie（Login Data、Cookies、Local State、`logins.json`、`key4.db`）时为 WARN（T1555.003）。这是通过 Windows Restart Manager 获取的一次性快照。
@@ -123,6 +123,7 @@
 - **关联规则：** 有些攻击只能从多个事件的组合中看出来，所以 smoky 自带了 [Sigma 关联规则](crates/smoky-sigma/rules/correlations.yml)：密码猜测（10 分钟内同一地址 20 次网络或 RDP 登录失败）以及随后的成功登录（ALERT）、密码喷洒（同一地址尝试 10 个用户名）、新账户被加入 Administrators 组、一小时内创建又删除的账户、安装服务后清除 Security 日志（ALERT）、Defender 检测到威胁后实时保护被关闭、几分钟内创建又删除的计划任务。引擎遵循 Sigma 关联规范（`event_count`、`value_count`、`temporal`、`temporal_ordered`、`group-by`、`aliases`、关联链），因此一旦下载的规则包中包含 SigmaHQ 关联规则，它们也能生效（Core 目前还没有）。和其他规则一样，可以在 `skip_ids` 中按 id 关闭。
 - **来自另一台计算机的事件日志文件：** 同样的规则也能检查 `.evtx` 文件，例如从你正在帮助的计算机上复制来的日志（在那台计算机上以管理员身份运行 `wevtutil epl Security Security.evtx`，或复制 `C:\Windows\System32\winevt\Logs`），或本机的归档日志。读取每个文件中的全部事件，不受 7 天窗口限制，也不需要管理员权限。应用中："系统检查" → "来自另一台计算机的事件日志"；命令行：`smoky-cli logs <文件和文件夹>`。结果保存在 `scans\Log_Scan_<日期_时间>\scan.json`。
 - **配置：** RDP 和 NLA、Administrators 组成员、内置 Administrator、Windows 防火墙配置文件（能识别第三方防火墙），以及为 Temp、Downloads 和 AppData 中的程序放行入站连接的规则。
+- **系统设置：** hosts 文件（屏蔽杀毒软件和 Windows 更新的域名为 WARN；把杀毒软件、更新、银行或账户域名指向其他地址为 ALERT）、禁止任务管理器、注册表编辑器或命令提示符的策略、被关闭或设为不询问的 UAC、为绕过 UAC 准备的注册表项（fodhelper、eventvwr、wsreset）、被修改的 `.exe` 关联。Windows 更新：未安装的安全更新、超过 30 天未检查更新、更新服务被关闭、待重启；数据来自更新代理的本地数据，不发送任何内容。
 
 ### 🪞 自检
 
@@ -194,7 +195,7 @@
 - **代理：** "设置 → 网络"。用于 YARA Forge、ClamAV 签名库、哈希查询和更新检查：`http://`、`https://`、`socks4://` 或 `socks5://host:port`。留空表示使用 Windows 系统代理。
 - **新版本：** "关于 → 更新"。应用每天向 GitHub 查询一次最新发布的版本号；如果更新，菜单中"关于"下方会显示"有新版本 X 可用"，"关于"页面中会给出发布页面的链接。smoky 不会自行下载或安装任何东西。每日检查可以关闭，"检查更新"按钮会立即检查。
 
-文件在所有核心上并行扫描；超过 100 MB 的文件会跳过（`--max-size-mb`）。上次干净且之后未改动的文件（大小和修改时间相同、签名库和设置相同）不会再次读取；缓存条目一周后过期，`--no-cache` 会重新扫描全部文件。有检测结果的文件总是重新检查。结果保存在 `scans\File_Scan_<日期_时间>\scan.json`。
+文件在所有核心上并行扫描；超过 100 MB 的文件会跳过（`--max-size-mb`）。上次干净且之后未改动的文件（大小、修改时间和 NTFS 更改时间相同、签名库和设置相同）不会再次读取；缓存条目一周后过期，`--no-cache` 会重新扫描全部文件。有检测结果的文件总是重新检查。结果保存在 `scans\File_Scan_<日期_时间>\scan.json`。
 
 ### 🧬 进程内存
 
@@ -408,6 +409,11 @@ pwsh -File .\scripts\build-portable.ps1
 - **[goblin](https://github.com/m4b/goblin)**（MIT）— 用于静态文件启发式的 PE 解析。
 - **[Glassbox Antivirus Scanner](https://github.com/AlexKorole/glassbox-antivirus)**，作者 AlexKorole（MIT）— 以下检查的思路：被篡改的签名、与系统进程名只差一个字符的名称、内存中没有对应文件的 PE 映像，以及从用户文件夹加载的 DLL。
 - **[SOCFortress Wazuh-Rules](https://github.com/socfortress/Wazuh-Rules)** — ClickFix/FileFix、TypeLib、Dev Drive 检查以及近期攻击活动中命令行技巧的思路（这里的规则是重新编写的）。
+- 来自另一批开源杀毒软件的思路（未复制代码）：
+  - Vigor-AV：hosts 文件、禁止系统工具的策略、`.exe` 关联；
+  - [adatech-antivirus](https://github.com/adamu3k/adatech-antivirus)：hosts 文件；
+  - noosmedia 的 [Vigil](https://github.com/noosmedia/vigil)：未安装的 Windows 安全更新和待重启；
+  - AlphaT0p 的 [Aegide](https://github.com/AlphaT0p/Aegide)：干净文件缓存中的 NTFS 更改时间、将 C2 域名与连接它的进程关联、PowerShell 参数缩写、运行中进程命令行里的卷影副本删除、浏览器的 native messaging 宿主。
 - mel0k1 的 **[Ringeris](https://github.com/mel0k1/ringeris)**（GPL-3.0）— 内置 ClamAV 签名引擎的设计（读取 CVD 容器、带大小校验的哈希、基于模式固定字节的预过滤）。代码经过重写并做了修正：`.mdb` 字段顺序、拒绝无法精确匹配的模式而不是放宽它们、不做逐字节暴力匹配。
 - PE、压缩包和自启动启发式的思路来自对其他开源杀毒软件的研究，没有复制代码：[wenle-edr](https://github.com/Find-Vulnerabilities/wenle-edr)（导入组合、压缩包预算、签名不能为具名检测开脱）、[C.U.R.E](https://github.com/MadB0i/C.U.R.E)（攻击式命令行不因签名而降级）、[aegis-antivirus](https://github.com/rounak1434/aegis-antivirus) 和 [HispanShield](https://github.com/murdok1982/HispanShield-antivirus-for-Windows)（双扩展名）、[Heretic Antivirus](https://github.com/mariuszasadnii8-cmd/Heretic-Antivirus)（加壳节、指向缺失文件的自启动项）、[Amaru](https://github.com/CripterHack/Amaru)（静态 PE 检查）、wenle-edr（加权的脚本指标）、[InsiEDR](https://github.com/soms36-DefSec/InsiEDR_agent)（所有用户的自启动项、内核驱动与 LOLDrivers 比对、遮盖敏感信息）、[Vigil](https://github.com/RYFTENIUS/Vigil)（被其他进程占用的浏览器凭据文件）、C.U.R.E（按来源的覆盖状态）。
 - 来自其他开源扫描器的思路（未复制代码）：**[Loki-RS](https://github.com/Neo23x0/Loki-RS)**（Florian Roth 及贡献者，GPL-3.0）、**[Raspirus](https://github.com/Raspirus/raspirus)**（GPL-3.0）、**[ClamUI](https://github.com/linx-systems/clamui)**（Linx Systems，MIT）和 **[FastFinder](https://github.com/codeyourweb/fastfinder)**（codeyourweb，AGPL-3.0）。

@@ -4,6 +4,26 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+### Added
+
+- System settings checks:
+  - the hosts file: antivirus and Windows Update domains blocked is a WARN; antivirus, update, bank or account domains sent to another address is an ALERT;
+  - policies that forbid Task Manager, Registry Editor or the command prompt;
+  - UAC turned off or set to elevate without asking, and registry keys prepared for a UAC bypass through programs Windows elevates on its own (fodhelper, eventvwr, wsreset);
+  - a changed `.exe` file association;
+  - Windows Update: security updates not installed, no update check for over 30 days, the update service turned off, a restart pending. It reads the local data of the update agent and sends nothing.
+- A process connected to the address that a known C2 domain resolved to is now an ALERT naming the process (a WARN for browsers, whose shared CDN addresses also serve other sites). Before, such a domain in the DNS cache was only a WARN, with no process.
+- Command lines of running processes: deleting shadow copies or turning off recovery, and turning off Microsoft Defender (`Set-MpPreference -Disable… $true`, `sc stop WinDefend`).
+
+### Changed
+
+- Shortened forms of `-WindowStyle Hidden` (`-w h`, `-win hidden`) are recognised in command lines and scripts.
+- `cmd.exe` started by a browser to run an extension's native messaging host (password managers and the like) no longer counts as started by a risky parent.
+
+### Security
+
+- The clean-file cache also compares the NTFS change time, which programs can't set back. A file rewritten with its size and modification time restored is scanned again.
+
 ## [0.5.1] — 2026-12-19
 
 ### Fixed

@@ -73,6 +73,23 @@ struct RawRules {
     /// Нет в своём `rules.toml` — берём из встроенных правил.
     #[serde(default)]
     sigma: Option<SigmaRules>,
+    /// Нет в своём `rules.toml` — берём из встроенных правил.
+    #[serde(default)]
+    hosts: Option<HostsRules>,
+}
+
+/// Домены, подмену которых в файле hosts стоит показать. Сравнение — по
+/// имени и всем его поддоменам.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct HostsRules {
+    /// Антивирусы, сервисы проверки файлов и обновления Windows: их
+    /// блокировка мешает защите и обновлениям.
+    #[serde(default)]
+    pub security: Vec<String>,
+    /// Банки, платёжные системы, учётные записи: блокировать их незачем,
+    /// перенаправление на чужой адрес — фарминг.
+    #[serde(default)]
+    pub sensitive: Vec<String>,
 }
 
 /// Проверка журналов правилами Sigma.
@@ -401,6 +418,7 @@ pub struct Rules {
     pub files: FileNameRules,
     pub pe: PeRules,
     pub scripts: ScriptRules,
+    pub hosts: HostsRules,
 }
 
 fn re(pattern: &str) -> Result<Regex, RulesError> {
@@ -546,6 +564,12 @@ impl Rules {
                 Some(s) => s,
                 None => builtin_sigma(),
             },
+            hosts: normalize_hosts(match raw.hosts {
+                Some(h) => h,
+                None => builtin_part::<OnlyHosts>()
+                    .map(|o| o.hosts)
+                    .unwrap_or_default(),
+            }),
             fim: match raw.fim {
                 Some(f) => f,
                 None => builtin_fim(),
@@ -611,6 +635,24 @@ impl Rules {
 #[derive(Deserialize)]
 struct OnlyFiles {
     files: FileNameRules,
+}
+
+#[derive(Deserialize)]
+struct OnlyHosts {
+    hosts: HostsRules,
+}
+
+fn normalize_hosts(h: HostsRules) -> HostsRules {
+    let clean = |v: Vec<String>| {
+        v.into_iter()
+            .map(|d| d.trim().trim_matches('.').to_lowercase())
+            .filter(|d| !d.is_empty())
+            .collect()
+    };
+    HostsRules {
+        security: clean(h.security),
+        sensitive: clean(h.sensitive),
+    }
 }
 
 #[derive(Deserialize)]
@@ -688,6 +730,70 @@ mod tests {
             .iter()
             .any(|c| c.id == "process_injection"));
         assert!(r.pe.max_score < 80);
+        assert!(r.hosts.security.contains(&"windowsupdate.com".to_string()));
+        assert!(r.hosts.sensitive.contains(&"paypal.com".to_string()));
+    }
+
+    fn args_reasons(cmd: &str) -> Vec<String> {
+        Rules::builtin()
+            .processes
+            .suspicious_args
+            .iter()
+            .filter(|a| a.pattern.is_match(cmd))
+            .map(|a| a.reason.clone())
+            .collect()
+    }
+
+    #[test]
+    fn suspicious_args_patterns() {
+        let hidden = "Hidden window / non-interactive".to_string();
+        for cmd in [
+            "powershell -w h -c x",
+            "powershell.exe -win hidden -c x",
+            "pwsh -WindowStyle Hidden -File a.ps1",
+            "powershell -wind hidd -c x",
+        ] {
+            assert!(args_reasons(cmd).contains(&hidden), "{cmd}");
+        }
+        for cmd in ["ping -w 1000 host", "app.exe -width 100", "tool -w high"] {
+            assert!(!args_reasons(cmd).contains(&hidden), "{cmd}");
+        }
+
+        let recovery = "Deletes shadow copies or turns off recovery".to_string();
+        for cmd in [
+            "vssadmin.exe delete shadows /all /quiet",
+            r#""C:\Windows\System32\vssadmin.exe" Delete Shadows /All"#,
+            "wmic shadowcopy delete",
+            "wbadmin delete catalog -quiet",
+            "bcdedit /set {default} recoveryenabled No",
+            "bcdedit.exe /set {default} bootstatuspolicy ignoreallfailures",
+        ] {
+            assert!(args_reasons(cmd).contains(&recovery), "{cmd}");
+        }
+        for cmd in [
+            "vssadmin list shadows",
+            "wbadmin start backup",
+            "bcdedit /enum",
+        ] {
+            assert!(!args_reasons(cmd).contains(&recovery), "{cmd}");
+        }
+
+        let defender = "Turns off Microsoft Defender from the command line".to_string();
+        for cmd in [
+            "powershell Set-MpPreference -DisableRealtimeMonitoring $true",
+            "powershell Set-MpPreference -DisableIOAVProtection:1",
+            "sc stop WinDefend",
+            "sc.exe config windefend start= disabled",
+        ] {
+            assert!(args_reasons(cmd).contains(&defender), "{cmd}");
+        }
+        for cmd in [
+            "powershell Set-MpPreference -DisableRealtimeMonitoring $false",
+            "powershell Set-MpPreference -SignatureUpdateInterval 1",
+            "sc query WinDefend",
+        ] {
+            assert!(!args_reasons(cmd).contains(&defender), "{cmd}");
+        }
     }
 
     #[test]
