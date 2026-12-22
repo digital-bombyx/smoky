@@ -536,6 +536,8 @@ all = ["download", "launch"]
 # собирает document.rs (@template, @object, @external, @dde, @xlm,
 # @xlm-auto, @package, @rtf-autoload). Нормализация и оценка — как у
 # [scripts]. Макрос сам по себе не находка: в рабочих документах их много.
+# from_auto_run = true: признаки ищутся только в самозапускаемой процедуре
+# и в том, что она вызывает, — запуск программы по кнопке не считается.
 report_score = 50
 max_score = 75
 
@@ -657,6 +659,7 @@ reason = "Opening the document starts a program"
 mitre = "T1204.002"
 score = 40
 all = ["auto_run", "launch"]
+from_auto_run = true
 
 [[office.combos]]
 id = "auto_download"
@@ -664,6 +667,7 @@ reason = "Opening the document downloads and saves a file"
 mitre = "T1105"
 score = 40
 all = ["auto_run", "download", "drop"]
+from_auto_run = true
 
 [[office.combos]]
 id = "auto_memory"

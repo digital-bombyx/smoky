@@ -5,7 +5,9 @@
 //! действия и JavaScript в PDF. Признаки и сочетания — данные в
 //! `rules/default.toml` (`[office]`, `[pdf]`), оценка та же, что у
 //! скриптов: один макрос или один JavaScript — не находка, находка —
-//! сочетание («запускается сам» и «запускает программу»).
+//! сочетание («запускается сам» и «запускает программу»). Запуск ищется
+//! в том, что выполняется само: в процедуре вроде `AutoOpen` и во всём,
+//! что она вызывает, а не в обработчике кнопки ([`auto_run_scope`]).
 //!
 //! Найденное вне макросов записывается строками с `@`: `@template <адрес>`,
 //! `@object <адрес>`, `@dde <команда>`, `@xlm <формула>`, `@xlm-auto`,
@@ -18,7 +20,7 @@
 use crate::scan::RuleMatch;
 use regex::Regex;
 use smoky_core::rules::ScriptRules;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Cursor, Read};
 use std::sync::LazyLock;
 
@@ -28,10 +30,14 @@ const PDF_MAGIC: &[u8] = b"%PDF-";
 
 /// Сколько текста собирать из одного документа.
 const MAX_TEXT: usize = 8 * 1024 * 1024;
-/// Сколько распаковывать из потоков одного PDF.
+/// Сколько распаковывать из потоков PDF, где бывают действия и скрипты.
 const MAX_INFLATED: usize = 16 * 1024 * 1024;
-/// Поток PDF больше этого — картинка или шрифт, а не скрипт.
+/// Сколько распаковывать из остальных потоков PDF.
+const MAX_OTHER: usize = 8 * 1024 * 1024;
+/// Остальной поток PDF больше этого — рисунок страницы, а не скрипт.
 const MAX_STREAM: usize = 2 * 1024 * 1024;
+/// Потоков в одном PDF.
+const MAX_PDF_STREAMS: usize = 500_000;
 /// Потоков в одном OLE-файле.
 const MAX_OLE_STREAMS: usize = 4096;
 
@@ -40,26 +46,66 @@ pub fn is_document(head: &[u8]) -> bool {
     head.starts_with(OLE_MAGIC) || head.starts_with(RTF_MAGIC) || head.starts_with(PDF_MAGIC)
 }
 
+/// Итог проверки документа.
+#[derive(Default)]
+pub struct Checked {
+    pub hit: Option<RuleMatch>,
+    /// Не всё, что могло сработать при открытии, влезло в пределы.
+    pub partial: bool,
+}
+
+/// Собранный из документа текст.
+#[derive(Default)]
+struct Text {
+    s: String,
+    partial: bool,
+}
+
+impl Text {
+    /// Дописать, если не больше предела.
+    fn add(&mut self, more: &str) {
+        if self.s.len() + more.len() <= MAX_TEXT {
+            self.s.push_str(more);
+        } else {
+            self.partial = true;
+        }
+    }
+
+    fn check(&self, office: &ScriptRules, location: &str) -> Checked {
+        Checked {
+            hit: crate::script::text_match(
+                &self.s,
+                office,
+                "SMOKY_Office_Heuristics",
+                location,
+                Some(&|t| auto_run_scope(t, office)),
+            ),
+            partial: self.partial,
+        }
+    }
+}
+
 /// Проверить документ, прочитанный в память: `.doc`, `.xls`, `.rtf`, `.pdf`.
 pub fn document_match(
     data: &[u8],
     office: &ScriptRules,
     pdf: &ScriptRules,
     location: &str,
-) -> Option<RuleMatch> {
+) -> Checked {
     if data.starts_with(PDF_MAGIC) {
-        return crate::script::text_match(&pdf_text(data), pdf, "SMOKY_PDF_Heuristics", location);
+        let text = pdf_text(data);
+        return Checked {
+            hit: crate::script::text_match(&text.s, pdf, "SMOKY_PDF_Heuristics", location, None),
+            partial: text.partial,
+        };
     }
-    let mut text = String::new();
+    let mut text = Text::default();
     if data.starts_with(OLE_MAGIC) {
         ole_text(data, &mut text);
     } else if data.starts_with(RTF_MAGIC) {
-        rtf_text(data, &mut text);
+        rtf_text(data, &mut text.s);
     }
-    if text.is_empty() {
-        return None;
-    }
-    crate::script::text_match(&text, office, "SMOKY_Office_Heuristics", location)
+    text.check(office, location)
 }
 
 /// Документы Office на основе ZIP: признаки лежат в разных записях
@@ -68,23 +114,29 @@ pub fn document_match(
 /// архива, пустой — сам проверяемый файл.
 #[derive(Default)]
 pub struct OfficeZip {
-    docs: BTreeMap<String, String>,
+    docs: BTreeMap<String, Text>,
+}
+
+/// Часть документа Office по пути внутри него. Только такие: иначе `.doc`
+/// в обычном архиве считался бы частью «документа»-архива, а он
+/// проверяется отдельно.
+fn office_part(name: &str) -> Option<String> {
+    let part = name.rsplit('!').next().unwrap_or(name);
+    let part = part.replace('\\', "/").to_lowercase();
+    ["word/", "xl/", "ppt/", "visio/", "_rels/"]
+        .iter()
+        .any(|p| part.starts_with(p))
+        .then_some(part)
 }
 
 impl OfficeZip {
     /// Запись архива; `name` — путь внутри, вложенные архивы через `!`.
     pub fn feed(&mut self, name: &str, data: &[u8]) {
-        let (doc, part) = name.rsplit_once('!').unwrap_or(("", name));
-        let part = part.replace('\\', "/").to_lowercase();
-        // Только части Office: иначе `.doc` в обычном архиве считался бы
-        // частью «документа»-архива, а он проверяется отдельно
-        let inside = ["word/", "xl/", "ppt/", "visio/", "_rels/"]
-            .iter()
-            .any(|p| part.starts_with(p));
-        if !inside {
+        let Some(part) = office_part(name) else {
             return;
-        }
-        let mut text = String::new();
+        };
+        let doc = name.rsplit_once('!').map_or("", |(doc, _)| doc);
+        let mut text = Text::default();
         if data.starts_with(OLE_MAGIC) {
             ole_text(data, &mut text);
         } else if part.ends_with(".rels") {
@@ -92,28 +144,28 @@ impl OfficeZip {
         } else if part.ends_with(".xml") {
             xml_text(&part, data, &mut text);
         }
-        if text.is_empty() {
+        if text.s.is_empty() && !text.partial {
             return;
         }
         let all = self.docs.entry(doc.to_string()).or_default();
-        if all.len() + text.len() <= MAX_TEXT {
-            all.push_str(&text);
-        }
+        all.partial |= text.partial;
+        all.add(&text.s);
     }
 
-    /// Этот файл внутри архива — часть документа и уже учтён в `feed`.
-    pub fn is_part(name: &str) -> bool {
-        let part = name.rsplit('!').next().unwrap_or(name).to_lowercase();
-        ["word/", "xl/", "ppt/", "visio/"]
-            .iter()
-            .any(|p| part.starts_with(p))
+    /// Этот файл OLE — часть документа и уже учтён в `feed`. RTF и PDF
+    /// там не разбираются: их проверяет `document_match`, где бы они ни
+    /// лежали.
+    pub fn is_part(name: &str, data: &[u8]) -> bool {
+        data.starts_with(OLE_MAGIC) && office_part(name).is_some()
     }
 
-    pub fn finish(self, rules: &ScriptRules) -> Vec<RuleMatch> {
+    /// Итог по каждому документу: (путь внутри архива, результат).
+    pub fn finish(self, rules: &ScriptRules) -> Vec<(String, Checked)> {
         self.docs
             .into_iter()
-            .filter_map(|(doc, text)| {
-                crate::script::text_match(&text, rules, "SMOKY_Office_Heuristics", &doc)
+            .map(|(doc, text)| {
+                let checked = text.check(rules, &doc);
+                (doc, checked)
             })
             .collect()
     }
@@ -127,7 +179,8 @@ fn line(out: &mut String, tag: &str, value: &str) {
     out.extend(
         value
             .chars()
-            .take(4096)
+            // Самая длинная формула Excel
+            .take(8192)
             .map(|c| if c.is_control() { ' ' } else { c }),
     );
     out.push('\n');
@@ -137,19 +190,33 @@ fn line(out: &mut String, tag: &str, value: &str) {
 
 /// Макросы и вложенные файлы из OLE-контейнера. Разбор чужого файла не
 /// должен ронять проверку, поэтому паника разборщика гасится.
-fn ole_text(data: &[u8], out: &mut String) {
+fn ole_text(data: &[u8], out: &mut Text) {
     let found = std::panic::catch_unwind(|| {
-        let mut out = String::new();
+        let mut out = Text::default();
         let Ok(mut cf) = cfb::CompoundFile::open(Cursor::new(data)) else {
             return out;
         };
-        let streams: Vec<_> = cf
+        // Модули лежат только в хранилище VBA; оно и вложенные файлы —
+        // первыми, чтобы их не вытеснили тысячи других потоков
+        let mut streams: Vec<_> = cf
             .walk()
             .filter(|e| e.is_stream())
-            .take(MAX_OLE_STREAMS)
-            .map(|e| (e.path().to_path_buf(), e.name().to_string()))
+            .map(|e| {
+                let vba = e
+                    .path()
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .is_some_and(|n| n.eq_ignore_ascii_case("vba"));
+                let package = e.name().ends_with("Ole10Native");
+                (e.path().to_path_buf(), vba, package, e.len())
+            })
             .collect();
-        for (path, name) in streams {
+        streams.sort_by_key(|&(_, vba, package, _)| !(vba || package));
+        out.partial = streams
+            .get(MAX_OLE_STREAMS)
+            .is_some_and(|&(_, vba, package, _)| vba || package);
+        streams.truncate(MAX_OLE_STREAMS);
+        for (path, vba, package, len) in streams {
             let Ok(s) = cf.open_stream(&path) else {
                 continue;
             };
@@ -157,45 +224,74 @@ fn ole_text(data: &[u8], out: &mut String) {
             if s.take(MAX_TEXT as u64).read_to_end(&mut d).is_err() {
                 continue;
             }
-            if name.ends_with("Ole10Native") {
+            out.partial |= vba && len > MAX_TEXT as u64;
+            if package {
                 for n in package_names(&d) {
-                    line(&mut out, "package", &n);
+                    line(&mut out.s, "package", &n);
                 }
             }
-            if let Some(src) = vba_source(&d) {
-                if out.len() + src.len() <= MAX_TEXT {
-                    out.push_str(&src);
-                    out.push('\n');
-                }
-            }
+            vba_source(&d, &mut out);
         }
         out
     });
-    out.push_str(&found.unwrap_or_default());
+    match found {
+        Ok(t) => {
+            out.partial |= t.partial;
+            out.add(&t.s);
+        }
+        Err(_) => out.partial = true,
+    }
 }
 
 /// Исходник модуля VBA из потока. Перед сжатым исходником лежит p-code
 /// переменной длины; начало находим по первой строке любого модуля
-/// (`Attribute VB_Name…`): восемь несжатых букв после байта флагов.
-fn vba_source(d: &[u8]) -> Option<String> {
+/// (`Attribute VB_Name…`): восемь несжатых букв после байта флагов. Такие
+/// же байты бывают и в p-code, поэтому берём все подходящие места.
+fn vba_source(d: &[u8], out: &mut Text) {
     const FIRST: &[u8] = b"\0Attribut";
-    let at = d.windows(FIRST.len()).position(|w| w == FIRST)?;
-    let start = at.checked_sub(3)?;
-    (d[start] == 1).then(|| {
-        String::from_utf8_lossy(&decompress(&d[start..]))
-            // Перенос строки в VBA: « _» в конце
-            .replace(" _\r\n", " ")
-    })
+    let mut from = 0;
+    while let Some(at) = find(d, FIRST, from) {
+        from = at + 1;
+        // Байт 1 и заголовок куска с постоянными битами 011
+        let Some(start) = at
+            .checked_sub(3)
+            .filter(|&s| d[s] == 1 && d[s + 2] & 0x70 == 0x30)
+        else {
+            continue;
+        };
+        let left = MAX_TEXT.saturating_sub(out.s.len());
+        let plain = decompress(&d[start..], left);
+        if plain.len() > left {
+            out.partial = true;
+            return;
+        }
+        // Кодировка модуля неизвестна. Для признаков важна только
+        // латиница, остальное заменяем буквами: имена процедур на
+        // русском должны остаться словами
+        let src: String = plain
+            .iter()
+            .map(|&b| match b {
+                0..0x80 => b as char,
+                _ => char::from_u32(0x4e00 + u32::from(b)).unwrap_or('_'),
+            })
+            .collect();
+        // Перенос строки в VBA: « _» в конце
+        out.s.push_str(&CONTINUATION.replace_all(&src, " "));
+        out.s.push('\n');
+    }
 }
 
+static CONTINUATION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[ \t]_[ \t]*\r?\n").expect("regex"));
+
 /// Распаковка контейнера VBA (MS-OVBA 2.4.1). Битые данные — то, что
-/// удалось распаковать.
-fn decompress(d: &[u8]) -> Vec<u8> {
+/// удалось распаковать; после `limit` байтов — остановка.
+fn decompress(d: &[u8], limit: usize) -> Vec<u8> {
     let mut out = Vec::new();
     let mut pos = 1;
     while let Some(h) = d.get(pos..pos + 2) {
         let header = u16::from_le_bytes([h[0], h[1]]);
-        if header & 0x7000 != 0x3000 || out.len() > MAX_TEXT {
+        if header & 0x7000 != 0x3000 || out.len() > limit {
             break;
         }
         let end = (pos + usize::from(header & 0x0fff) + 3).min(d.len());
@@ -253,14 +349,185 @@ fn package_names(d: &[u8]) -> Vec<String> {
         .collect()
 }
 
+// ------------------------------------------- что макрос выполняет сам
+
+static PROCEDURE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?:^|:)\s*(?:(?:public|private|friend|static|global)\s+)*(?:sub|function|property\s+(?:get|let|set))\s+(\w+)",
+    )
+    .expect("regex")
+});
+static MODULE_NAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"^\s*attribute\s+vb_name\s*=\s*"([^"]*)""#).expect("regex"));
+/// Объявления до первой процедуры: функция Windows или константы.
+static DECLARE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bdeclare\s+(?:ptrsafe\s+)?(?:sub|function)\s+(\w+)").expect("regex")
+});
+static CONSTANTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bconst\s").expect("regex"));
+static CONSTANT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(\w+)[$%&!#@]?\s*(?:as\s+\w+\s*)?=").expect("regex"));
+static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w+").expect("regex"));
+static LITERAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""[^"\n]*""#).expect("regex"));
+/// Вызов процедуры по имени в строке.
+static BY_NAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)(?:\bapplication\.run|\.ontime|(?:^|:)[ \t]*(?:call[ \t]+)?run)\b([^\n]*)")
+        .expect("regex")
+});
+/// Имя целиком в кавычках: процедура из другой книги.
+static WHOLE_NAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"^[\s(]*"[^"]*"\s*(?:[,):]|$)"#).expect("regex"));
+/// События, которые наступают без участия человека вслед за открытием.
+static LATER_EVENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"_(?:documentopen|newdocument|documentchange|workbookopen|workbookactivate|windowactivate|windowselectionchange|sheetactivate|sheetcalculate|calculate|activate)$",
+    )
+    .expect("regex")
+});
+/// Без этих слов объект WScript.Shell ничего не запускает и не
+/// закрепляет: им часто узнают путь к рабочему столу.
+static SHELL_ACTION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&smoky_core::hidden!(
+        r"\b(?:run|exec|callbyname|sendkeys|createshortcut|regwrite)\b"
+    ))
+    .expect("regex")
+});
+
+/// Исходник без комментариев: слова из них — не действия.
+fn strip_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for l in text.lines().filter(|l| !l.starts_with('@')) {
+        let first = l.split_whitespace().next().unwrap_or_default();
+        if !first.eq_ignore_ascii_case("rem") {
+            let mut quoted = false;
+            let end = l.bytes().position(|b| {
+                quoted ^= b == b'"';
+                b == b'\'' && !quoted
+            });
+            out.push_str(&l[..end.unwrap_or(l.len())]);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// Часть проекта VBA, которая выполняется сама: процедуры автозапуска и
+/// всё, что они вызывают. Связи — по именам, с запасом: любое упоминание
+/// имени считается вызовом. Когда разобрать нельзя (имя вызываемой
+/// процедуры вычисляется), — весь проект.
+fn auto_run_scope(text: &str, rules: &ScriptRules) -> String {
+    let code = crate::script::normalize(&strip_comments(text));
+    let Some(auto) = rules.indicators.iter().find(|i| i.id == "auto_run") else {
+        return code;
+    };
+    // Процедуры и объявления верхнего уровня
+    let mut procs: Vec<String> = Vec::new();
+    let mut names: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut constants: BTreeSet<String> = BTreeSet::new();
+    let mut roots: Vec<usize> = Vec::new();
+    let mut module = String::new();
+    let mut current: Option<usize> = None;
+    for l in code.split_inclusive('\n') {
+        if let Some(m) = MODULE_NAME.captures(l) {
+            module = m[1].to_string();
+            current = None;
+            continue;
+        }
+        let heads: Vec<_> = PROCEDURE.captures_iter(l).collect();
+        let starts: Vec<usize> = heads
+            .iter()
+            .map(|c| c.get(0).map_or(0, |m| m.start()))
+            .chain([l.len()])
+            .collect();
+        let before = &l[..starts[0]];
+        if let Some(i) = current {
+            procs[i].push_str(before);
+        } else if let Some(c) = DECLARE.captures(before) {
+            names.entry(c[1].to_string()).or_default().push(procs.len());
+            procs.push(before.to_string());
+        } else if CONSTANTS.is_match(before) {
+            for c in CONSTANT.captures_iter(before) {
+                names.entry(c[1].to_string()).or_default().push(procs.len());
+                constants.insert(c[1].to_string());
+            }
+            procs.push(before.to_string());
+        }
+        for (c, w) in heads.iter().zip(starts.windows(2)) {
+            let (i, name, body) = (procs.len(), &c[1], &l[w[0]..w[1]]);
+            let own = name.starts_with("userform_") || name.starts_with("class_");
+            if auto.pattern.is_match(body) || (!own && LATER_EVENT.is_match(name)) {
+                roots.push(i);
+            }
+            // Показ формы и создание объекта запускают их обработчики
+            if own && (name.ends_with("_initialize") || name.ends_with("_activate")) {
+                names.entry(module.clone()).or_default().push(i);
+            }
+            names.entry(name.to_string()).or_default().push(i);
+            procs.push(body.to_string());
+            current = Some(i);
+        }
+    }
+    if !roots.iter().any(|&i| auto.pattern.is_match(&procs[i])) {
+        // Автозапуск был только в комментарии — или заголовок не разобран
+        return if auto.pattern.is_match(&code) {
+            code
+        } else {
+            String::new()
+        };
+    }
+
+    let mut seen = vec![false; procs.len()];
+    let mut scope = String::new();
+    while let Some(i) = roots.pop() {
+        if std::mem::replace(&mut seen[i], true) {
+            continue;
+        }
+        let body = &procs[i];
+        for w in WORD.find_iter(body) {
+            // Каждое имя раскрывается один раз
+            roots.extend(
+                names
+                    .get(w.as_str())
+                    .into_iter()
+                    .flatten()
+                    .filter(|&&n| !seen[n]),
+            );
+        }
+        let computed = BY_NAME.captures_iter(body).any(|c| {
+            let target = &c[1];
+            let known = LITERAL.find_iter(target).any(|s| {
+                WORD.find_iter(s.as_str())
+                    .any(|w| names.contains_key(w.as_str()))
+            }) || WORD
+                .find_iter(target)
+                .any(|w| constants.contains(w.as_str()));
+            !known && !WHOLE_NAME.is_match(target)
+        });
+        if computed {
+            scope = code;
+            break;
+        }
+        scope.push_str(body);
+        scope.push('\n');
+    }
+    if !SHELL_ACTION.is_match(&scope) {
+        scope = scope.replace(&smoky_core::hidden!("wscript.shell"), "");
+    }
+    scope
+}
+
 // ------------------------------------------------------------ части OOXML
 
 static RELATIONSHIP: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)<(?:\w+:)?Relationship\b[^>]*>").expect("regex"));
-static FIELD_TEXT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?is)<w:instrText\b[^>]*>([^<]*)|<w:fldSimple\b[^>]*\bw:instr\s*=\s*"([^"]*)"#)
-        .expect("regex")
+/// Границы поля Word, кусок его кода, поле одной строкой.
+static FIELD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?is)<(?:\w+:)?fldChar\b[^>]*\bfldCharType\s*=\s*["'](begin|end)|<(?:\w+:)?instrText\b[^>]*>([^<]*)|<(?:\w+:)?fldSimple\b[^>]*\binstr\s*=\s*(?:"([^"]*)|'([^']*))"#,
+    )
+    .expect("regex")
 });
+static CHAR_REF: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)&#(?:x([0-9a-f]{1,6})|([0-9]{1,7}));").expect("regex"));
 static DDE_FIELD: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bdde(?:auto)?\b").expect("regex"));
 static DDE_LINK: LazyLock<Regex> =
@@ -288,7 +555,16 @@ fn attr(tag: &str, name: &str) -> String {
 }
 
 fn unescape(s: &str) -> String {
-    s.replace("&quot;", "\"")
+    CHAR_REF
+        .replace_all(s, |c: &regex::Captures<'_>| {
+            let code = match (c.get(1), c.get(2)) {
+                (Some(h), _) => u32::from_str_radix(h.as_str(), 16).ok(),
+                (_, Some(d)) => d.as_str().parse().ok(),
+                _ => None,
+            };
+            code.and_then(char::from_u32).unwrap_or(' ').to_string()
+        })
+        .replace("&quot;", "\"")
         .replace("&apos;", "'")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
@@ -296,8 +572,10 @@ fn unescape(s: &str) -> String {
 }
 
 /// Внешние связи: шаблон или объект, который Office скачает сам.
-fn rels_text(data: &[u8], out: &mut String) {
+fn rels_text(data: &[u8], out: &mut Text) {
     let text = crate::script::decode(data);
+    out.partial |= data.len() > crate::script::MAX_TEXT;
+    let out = &mut out.s;
     for m in RELATIONSHIP.find_iter(&text) {
         let tag = m.as_str();
         if !attr(tag, "targetmode").eq_ignore_ascii_case("external") {
@@ -323,7 +601,21 @@ fn own_cloud(target: &str) -> bool {
     })
 }
 
-fn xml_text(part: &str, data: &[u8], out: &mut String) {
+/// Команды DDE из накопленного кода поля верхнего уровня.
+fn dde_fields(code: &mut String, out: &mut Text) {
+    let mut from = 0;
+    while let Some(m) = DDE_FIELD.find_at(code, from) {
+        if out.s.len() > MAX_TEXT {
+            out.partial = true;
+            break;
+        }
+        line(&mut out.s, "dde", &code[m.start()..]);
+        from = m.end();
+    }
+    code.clear();
+}
+
+fn xml_text(part: &str, data: &[u8], out: &mut Text) {
     let macro_sheet = part.starts_with("xl/macrosheets/");
     let external = part.starts_with("xl/externallinks/");
     let workbook = part == "xl/workbook.xml";
@@ -331,35 +623,56 @@ fn xml_text(part: &str, data: &[u8], out: &mut String) {
         return;
     }
     let text = crate::script::decode(data);
+    out.partial |= data.len() > crate::script::MAX_TEXT;
     if part.starts_with("word/") {
-        // Код поля Word режет на куски, иногда по букве
-        let field: String = FIELD_TEXT
-            .captures_iter(&text)
-            .filter_map(|c| c.get(1).or_else(|| c.get(2)))
-            .map(|m| m.as_str())
-            .collect();
-        if let Some(m) = DDE_FIELD.find(&field) {
-            line(out, "dde", &unescape(&field[m.start()..]));
+        // Код поля Word режет на куски, иногда по букве, а соседние поля
+        // не разделены ничем, кроме границ. Вложенные поля остаются в коде
+        // внешнего
+        let mut code = String::new();
+        let mut depth = 0usize;
+        for c in FIELD.captures_iter(&text) {
+            if let Some(edge) = c.get(1) {
+                if edge.as_str().eq_ignore_ascii_case("begin") {
+                    if depth == 0 {
+                        dde_fields(&mut code, out);
+                    }
+                    depth += 1;
+                } else {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        dde_fields(&mut code, out);
+                    }
+                }
+                code.push(' ');
+            } else if let Some(t) = c.get(2) {
+                code.push_str(&unescape(t.as_str()));
+            } else if let Some(t) = c.get(3).or_else(|| c.get(4)) {
+                code.push(' ');
+                code.push_str(&unescape(t.as_str()));
+                code.push(' ');
+            }
         }
+        dde_fields(&mut code, out);
     } else if external {
         for m in DDE_LINK.find_iter(&text) {
             let tag = m.as_str();
             line(
-                out,
+                &mut out.s,
                 "dde",
                 &format!("{} {}", attr(tag, "ddeservice"), attr(tag, "ddetopic")),
             );
         }
     } else if workbook {
         if text.to_ascii_lowercase().contains("auto_open") {
-            line(out, "xlm-auto", "");
+            line(&mut out.s, "xlm-auto", "");
         }
     } else {
-        for c in FORMULA.captures_iter(&text).take(10_000) {
-            if out.len() > MAX_TEXT {
+        for c in FORMULA.captures_iter(&text) {
+            if out.s.len() > MAX_TEXT {
+                out.partial = true;
                 break;
             }
-            line(out, "xlm", &unescape(&c[1]));
+            line(&mut out.s, "xlm", &unescape(&c[1]));
         }
     }
 }
@@ -383,18 +696,69 @@ fn find(d: &[u8], what: &[u8], from: usize) -> Option<usize> {
         .map(|i| i + from)
 }
 
+/// Поток PDF.
+struct PdfStream {
+    /// Номер объекта, если он прочитался.
+    object: Option<u32>,
+    /// `/ObjStm`: внутри другие объекты со словарями.
+    objects: bool,
+    /// Картинка или шрифт.
+    picture: bool,
+    flate: bool,
+    plain: bool,
+    body: std::ops::Range<usize>,
+}
+
+impl PdfStream {
+    /// Содержимое, не больше `limit`; `false` — не целиком.
+    fn read(&self, data: &[u8], limit: usize) -> (Vec<u8>, bool) {
+        let body = &data[self.body.clone()];
+        let mut out = Vec::new();
+        if self.flate {
+            // Ошибка в конце потока не мешает: берём, что распаковалось
+            let _ = flate2::read::ZlibDecoder::new(body)
+                .take(limit as u64 + 1)
+                .read_to_end(&mut out);
+        } else if self.plain {
+            out.extend_from_slice(&body[..body.len().min(limit + 1)]);
+        }
+        let whole = out.len() <= limit && (body.is_empty() || !out.is_empty());
+        out.truncate(limit);
+        (out, whole)
+    }
+}
+
+/// Имя в раскодированном словаре — целиком, не как начало другого.
+fn has_name(dict: &str, name: &str) -> bool {
+    dict.match_indices(name).any(|(i, _)| {
+        !dict
+            .as_bytes()
+            .get(i + name.len())
+            .is_some_and(u8::is_ascii_alphanumeric)
+    })
+}
+
 /// Словари и скрипты PDF: всё вне потоков и распакованные потоки, кроме
 /// картинок и шрифтов. Имена раскодированы (`/J#53` → `/JS`).
-fn pdf_text(data: &[u8]) -> String {
-    let mut raw: Vec<u8> = Vec::new();
-    let mut inflated = 0;
+///
+/// Действия и скрипты бывают только в потоках объектов и в потоках, на
+/// которые ссылается `/JS`: они читаются первыми, и если не поместились —
+/// файл проверен не полностью. Остальное (страницы, формы XFA) — сколько
+/// влезет.
+fn pdf_text(data: &[u8]) -> Text {
+    static JS_STREAM: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)/js\s*(\d{1,9})\s+\d+\s+r\b").expect("regex"));
+    let mut outer: Vec<u8> = Vec::new();
+    let mut streams: Vec<PdfStream> = Vec::new();
+    let mut partial = false;
     let mut pos = 0;
-    while pos < data.len() && raw.len() < MAX_TEXT {
+    while pos < data.len() {
         let Some(s) = find(data, b"stream", pos) else {
-            raw.extend_from_slice(&data[pos..]);
+            outer.extend_from_slice(&data[pos..]);
             break;
         };
-        raw.extend_from_slice(&data[pos..s]);
+        outer.extend_from_slice(&data[pos..s]);
+        outer.push(b'\n');
         let mut body = s + b"stream".len();
         if data.get(body) == Some(&b'\r') {
             body += 1;
@@ -404,33 +768,77 @@ fn pdf_text(data: &[u8]) -> String {
         }
         let end = find(data, b"endstream", body).unwrap_or(data.len());
         let dict = &data[pos..s];
-        // Словарь этого потока — от последнего `obj`
-        let dict = match dict.windows(3).rposition(|w| w == b"obj") {
-            Some(i) => &dict[i..],
-            None => dict,
-        };
-        let has = |w: &[u8]| find(dict, w, 0).is_some();
-        let picture = has(b"/Image") || has(b"/Length1") || has(b"/FontFile");
-        if !picture && end - body <= MAX_STREAM && inflated < MAX_INFLATED {
-            let mut plain = Vec::new();
-            if has(b"/FlateDecode") || has(b"/Fl ") {
-                let limit = (MAX_INFLATED - inflated).min(MAX_STREAM * 2) as u64;
-                // Ошибка в конце потока не мешает: берём, что распаковалось
-                let _ = flate2::read::ZlibDecoder::new(&data[body..end])
-                    .take(limit)
-                    .read_to_end(&mut plain);
-            } else if !has(b"/Filter") {
-                plain.extend_from_slice(&data[body..end]);
-            }
-            inflated += plain.len();
-            raw.push(b'\n');
-            raw.extend_from_slice(&plain);
-        }
-        raw.push(b'\n');
         pos = (end + b"endstream".len()).min(data.len());
+        if streams.len() >= MAX_PDF_STREAMS {
+            partial = true;
+            continue;
+        }
+        // Словарь этого потока — от последнего `obj`, перед ним номер
+        let (head, dict) = match dict.windows(3).rposition(|w| w == b"obj") {
+            Some(i) => dict.split_at(i),
+            None => (&dict[..0], dict),
+        };
+        let head = String::from_utf8_lossy(&head[head.len().saturating_sub(32)..]);
+        let dict = pdf_decode(dict);
+        let flate = has_name(&dict, "/FlateDecode") || has_name(&dict, "/Fl");
+        streams.push(PdfStream {
+            object: head
+                .split_ascii_whitespace()
+                .rev()
+                .nth(1)
+                .and_then(|n| n.parse().ok()),
+            objects: has_name(&dict, "/ObjStm"),
+            picture: ["/Image", "/Length1", "/FontFile"]
+                .iter()
+                .any(|n| dict.contains(n)),
+            flate,
+            plain: !flate && !has_name(&dict, "/Filter"),
+            body: body.min(end)..end,
+        });
     }
-    raw.truncate(MAX_TEXT * 2);
-    pdf_decode(&raw)
+
+    let (clipped, cut) = crate::script::clip(&outer);
+    partial |= cut;
+    let mut raw = clipped.into_owned();
+    drop(outer);
+    // Зашифрованный документ не читается вовсе, см. начало файла
+    let encrypted = find(&raw, b"/Encrypt", 0).is_some();
+    let mut left = MAX_INFLATED;
+    let mut take = |s: &PdfStream, raw: &mut Vec<u8>| {
+        let (plain, whole) = s.read(data, left);
+        left -= plain.len();
+        partial |= !whole && !encrypted;
+        raw.push(b'\n');
+        raw.extend_from_slice(&plain);
+    };
+    for s in streams.iter().filter(|s| s.objects) {
+        take(s, &mut raw);
+    }
+    let mut text = pdf_decode(&raw);
+    let scripts: BTreeSet<u32> = JS_STREAM
+        .captures_iter(&text)
+        .filter_map(|c| c[1].parse().ok())
+        .collect();
+    let is_script = |s: &PdfStream| s.object.is_some_and(|n| scripts.contains(&n));
+    raw.clear();
+    for s in streams.iter().filter(|s| !s.objects && is_script(s)) {
+        take(s, &mut raw);
+    }
+    let mut other = MAX_OTHER;
+    for s in &streams {
+        if s.objects || s.picture || s.body.len() > MAX_STREAM || is_script(s) {
+            continue;
+        }
+        if other == 0 {
+            break;
+        }
+        let (plain, _) = s.read(data, other.min(MAX_STREAM * 2));
+        other -= plain.len();
+        raw.push(b'\n');
+        raw.extend_from_slice(&plain);
+    }
+    text.push_str(&pdf_decode(&raw));
+    Text { s: text, partial }
 }
 
 /// Имена `#xx`, шестнадцатеричные строки `<…>` у `/JS`, текст в UTF-16
@@ -522,7 +930,7 @@ mod tests {
     }
 
     fn doc(data: &[u8]) -> Option<RuleMatch> {
-        document_match(data, &office(), &pdf(), "")
+        document_match(data, &office(), &pdf(), "").hit
     }
 
     #[test]
@@ -535,12 +943,12 @@ mod tests {
             0x75, 0x76, 0x10, 0x77, 0x78, 0x79, 0x7a, 0x00, 0x3c,
         ];
         assert_eq!(
-            decompress(&d),
+            decompress(&d, MAX_TEXT),
             b"#aaabcdefaaaaghijaaaaaklaaamnopqaaaaaaaaaaaarstuvwxyzaaa"
         );
         // Мусор не роняет разбор
-        assert!(decompress(&[1, 0xff, 0xbf, 0xff, 0xff, 0xff]).is_empty());
-        assert!(decompress(&[]).is_empty());
+        assert!(decompress(&[1, 0xff, 0xbf, 0xff, 0xff, 0xff], MAX_TEXT).is_empty());
+        assert!(decompress(&[], MAX_TEXT).is_empty());
     }
 
     #[test]
@@ -566,6 +974,239 @@ mod tests {
         assert!(doc(OLE_MAGIC).is_none());
     }
 
+    /// Слова, которые вместе похожи на вредоносный макрос, собираются
+    /// при запуске: иначе Defender блокирует этот файл с исходником.
+    fn real(src: &str) -> String {
+        src.replace("@launch", "Shell")
+            .replace("@wsh", &["WScript", "Shell"].join("."))
+            .replace("@auto", &["Auto", "Open"].concat())
+            .replace("@http", &["MSXML2", "XMLHTTP"].join("."))
+            .replace("@save", "SaveToFile")
+    }
+
+    /// Проект из нескольких модулей, как в настоящей книге.
+    fn project(modules: &[(&str, &str)]) -> Vec<u8> {
+        let streams: Vec<(String, Vec<u8>)> = modules
+            .iter()
+            .map(|(name, src)| {
+                let src = real(&format!("Attribute VB_Name = \"{name}\"\r\n{src}"));
+                let mut d = b"p-code".to_vec();
+                // Русские буквы — в cp1251, как их пишет Office
+                let bytes: Vec<u8> = src
+                    .chars()
+                    .map(|c| match c {
+                        'А'..='я' => (c as u32 - 0x410 + 0xc0) as u8,
+                        c => c as u8,
+                    })
+                    .collect();
+                d.extend(compress(&bytes));
+                (format!("/VBA/{name}"), d)
+            })
+            .collect();
+        let streams: Vec<(&str, Vec<u8>)> = streams
+            .iter()
+            .map(|(n, d)| (n.as_str(), d.clone()))
+            .collect();
+        ole(&streams)
+    }
+
+    #[test]
+    fn ordinary_workbooks_stay_quiet() {
+        let open =
+            "Private Sub Workbook_Open()\r\nSheets(1).Activate\r\nCall SetTitle\r\nEnd Sub\r\n";
+        for tools in [
+            // Программа по кнопке
+            "Sub SetTitle()\r\nEnd Sub\r\nSub Button1_Click()\r\nShell \"explorer.exe C:\\Reports\", 1\r\nEnd Sub\r\n",
+            "Private Declare PtrSafe Function ShellExecute Lib \"shell32.dll\" Alias \"ShellExecuteA\" () As Long\r\nSub SetTitle()\r\nEnd Sub\r\nSub Site_Click()\r\nShellExecute 0, \"open\", \"https://example.com\"\r\nEnd Sub\r\n",
+            // Путь к рабочему столу при открытии
+            "Sub SetTitle()\r\nSet w = CreateObject(\"@wsh\")\r\np = w.SpecialFolders(\"Desktop\")\r\nEnd Sub\r\n",
+            // Запуск только в комментарии
+            "Sub SetTitle()\r\n' @launch \"calc.exe\"\r\nRem @launch \"calc.exe\"\r\nEnd Sub\r\n",
+            // Сохранение по таймеру и выгрузка по кнопке
+            "Const Task = \"SaveBook\"\r\nSub SetTitle()\r\nApplication.OnTime Now + TimeValue(\"00:10:00\"), Task\r\nEnd Sub\r\nSub SaveBook()\r\nThisWorkbook.Save\r\nEnd Sub\r\nSub Export_Click()\r\nShell \"notepad.exe a.txt\"\r\nEnd Sub\r\n",
+            // Скачивание обновления по кнопке
+            "Sub SetTitle()\r\nEnd Sub\r\nSub Update_Click()\r\nSet x = CreateObject(\"@http\")\r\ns.@save p\r\nEnd Sub\r\n",
+        ] {
+            let m = doc(&project(&[("ThisWorkbook", open), ("Module1", tools)]));
+            assert!(m.is_none(), "{tools}: {m:?}");
+        }
+    }
+
+    #[test]
+    fn droppers_are_followed_through_calls() {
+        let run = "CreateObject(\"@wsh\").Run p, 0";
+        let auto = |body: &str| format!("Sub @auto()\r\n{body}\r\nEnd Sub\r\n");
+        let helper = |name: &str| format!("Sub {name}()\r\n{run}\r\nEnd Sub\r\n");
+        let chain = format!(
+            "Sub First()\r\nIf True Then Second\r\nEnd Sub\r\n{}",
+            helper("Second")
+        );
+        let form = format!("Private Sub UserForm_Initialize()\r\n{run}\r\nEnd Sub\r\n");
+        for (what, modules) in [
+            (
+                "direct",
+                vec![("ThisDocument", auto("@launch \"calc.exe\""))],
+            ),
+            (
+                "one line",
+                vec![(
+                    "ThisDocument",
+                    "Sub @auto(): @launch \"calc.exe\": End Sub\r\n".into(),
+                )],
+            ),
+            (
+                "helper",
+                vec![
+                    ("ThisDocument", auto("Helper")),
+                    ("Module1", helper("Helper")),
+                ],
+            ),
+            (
+                "chain",
+                vec![("ThisDocument", auto("Module1.First")), ("Module1", chain)],
+            ),
+            (
+                "russian name",
+                vec![
+                    ("ThisDocument", auto("Помощник")),
+                    (
+                        "Module1",
+                        "Sub Other()\r\nEnd Sub\r\n".to_string() + &helper("Помощник"),
+                    ),
+                ],
+            ),
+            (
+                "timer",
+                vec![
+                    (
+                        "ThisDocument",
+                        auto("Application.OnTime Now, \"Hel\" & \"per\""),
+                    ),
+                    ("Module1", helper("Helper")),
+                ],
+            ),
+            (
+                "computed name",
+                vec![
+                    ("ThisDocument", auto("Application.Run Chr(72) & x")),
+                    ("Module1", helper("Helper")),
+                ],
+            ),
+            (
+                "decoded name",
+                vec![
+                    ("ThisDocument", auto("Application.Run Dec(\"zz\")")),
+                    (
+                        "Module1",
+                        helper("Helper") + "Function Dec(s)\r\nEnd Function\r\n",
+                    ),
+                ],
+            ),
+            (
+                "form",
+                vec![
+                    ("ThisDocument", auto("UserForm1.Show")),
+                    ("UserForm1", form),
+                ],
+            ),
+            (
+                "api",
+                vec![(
+                    "ThisDocument",
+                    "Declare Function go Lib \"shell32\" Alias \"ShellExecuteA\" () As Long\r\n"
+                        .to_string()
+                        + &auto("go 0, \"open\", p"),
+                )],
+            ),
+            (
+                "constant",
+                vec![(
+                    "ThisDocument",
+                    "Const N = \"@wsh\"\r\n".to_string() + &auto("CreateObject(N).Run p"),
+                )],
+            ),
+            (
+                "later event",
+                vec![
+                    (
+                        "ThisWorkbook",
+                        "Sub Workbook_Open()\r\nCalculate\r\nEnd Sub\r\n".into(),
+                    ),
+                    ("Sheet1", helper("Worksheet_Calculate")),
+                ],
+            ),
+        ] {
+            let modules: Vec<(&str, &str)> =
+                modules.iter().map(|(n, s)| (*n, s.as_str())).collect();
+            let m = doc(&project(&modules));
+            assert!(
+                m.is_some_and(|m| m
+                    .description
+                    .contains("Opening the document starts a program")),
+                "{what}"
+            );
+        }
+    }
+
+    #[test]
+    fn decoy_marks_before_the_source() {
+        let src = compress(
+            real("Attribute VB_Name = \"M\"\r\nSub @auto()\r\n@launch \"calc.exe\"\r\nEnd Sub\r\n")
+                .as_bytes(),
+        );
+        for decoy in [
+            &b"\0Attribut"[..],
+            b"xxx\0Attribut",
+            b"\x01\x10\xb0\0Attribut\0zzz\0zzzz\xff",
+        ] {
+            let mut d = decoy.to_vec();
+            d.extend(&src);
+            assert!(doc(&ole(&[("/VBA/M", d)])).is_some(), "{decoy:?}");
+        }
+    }
+
+    #[test]
+    fn limits_are_reported() {
+        let check = |d: &[u8]| document_match(d, &office(), &pdf(), "");
+        // Модуль больше предела — частично; большой поток не из VBA — нет
+        let big = vec![b' '; MAX_TEXT + 1];
+        assert!(check(&ole(&[("/VBA/M", big.clone())])).partial);
+        assert!(!check(&ole(&[("/Data", big.clone())])).partial);
+        assert!(!check(&vba("Sub A()\r\nEnd Sub\r\n")).partial);
+        // Тысячи посторонних потоков не вытесняют макрос
+        let names: Vec<String> = (0..MAX_OLE_STREAMS + 10)
+            .map(|i| format!("/A{i}"))
+            .collect();
+        let mut streams: Vec<(&str, Vec<u8>)> =
+            names.iter().map(|n| (n.as_str(), vec![1])).collect();
+        let mut code = b"xx".to_vec();
+        code.extend(compress(
+            real("Attribute VB_Name = \"M\"\r\nSub @auto()\r\n@launch \"calc.exe\"\r\nEnd Sub\r\n")
+                .as_bytes(),
+        ));
+        streams.push(("/VBA/M", code));
+        let c = check(&ole(&streams));
+        assert!(c.hit.is_some() && !c.partial);
+
+        // PDF: большой рисунок страницы — не пропуск, скрипт — читается
+        // весь, хоть и назван картинкой, а слишком большой — пропуск
+        let pdf_with = |dict: &str, body: &[u8]| {
+            let mut d = format!("%PDF-1.7\n1 0 obj<</OpenAction<</S/JavaScript/JS 7 0 R>>>>endobj\n7 0 obj<<{dict}>>stream\n").into_bytes();
+            d.extend(body);
+            d.extend(b"\nendstream endobj");
+            d
+        };
+        let mut script = vec![b' '; MAX_STREAM + 1];
+        script.extend(b"this.exportDataObject({cName:\"a\", nLaunch: 2})");
+        let c = check(&pdf_with("/Subtype/Image", &script));
+        assert!(c.hit.is_some() && !c.partial);
+        assert!(check(&pdf_with("", &vec![b' '; MAX_INFLATED + 1])).partial);
+        let mut page = b"%PDF-1.7\n7 0 obj<<>>stream\n".to_vec();
+        page.extend(vec![b' '; MAX_INFLATED + 1]);
+        page.extend(b"\nendstream endobj");
+        assert!(!check(&page).partial);
+    }
+
     #[test]
     fn embedded_program() {
         let native = |name: &str| {
@@ -577,14 +1218,25 @@ mod tests {
         assert!(doc(&native("таблица.xlsx")).is_none());
     }
 
+    /// Разметка полей Word: собранная целиком, она вместе с командами
+    /// похожа на вредоносный документ, см. [`real`].
+    fn tags(xml: &str) -> String {
+        xml.replace("@i", &["w:instr", "Text"].concat())
+            .replace("@f", &["w:fld", "Char"].concat())
+            .replace("@c", &["cmd", "exe"].join("."))
+    }
+
     #[test]
     fn office_zip_parts() {
         let run = |parts: &[(&str, &str)]| {
             let mut z = OfficeZip::default();
             for (n, d) in parts {
-                z.feed(n, d.as_bytes());
+                z.feed(n, tags(d).as_bytes());
             }
             z.finish(&office())
+                .into_iter()
+                .filter_map(|(_, c)| c.hit)
+                .collect::<Vec<_>>()
         };
         let rel = |ty: &str, target: &str| {
             format!(
@@ -626,10 +1278,44 @@ mod tests {
         .is_empty());
 
         // DDE, разрезанный на куски
-        let dde = r#"<w:instrText>DDE</w:instrText><w:r/><w:instrText xml:space="preserve">AUTO c:\\windows\\system32\\cmd.exe &quot;/k calc.exe&quot;</w:instrText>"#;
+        let dde = r#"<@i>DDE</@i><w:r/><@i xml:space="preserve">AUTO c:\\windows\\system32\\@c &quot;/k x&quot;</@i>"#;
         assert!(!run(&[("word/document.xml", dde)]).is_empty());
-        let page = r#"<w:instrText>PAGE</w:instrText><w:t>cmd.exe dde</w:t>"#;
+        let page = r#"<@i>PAGE</@i><w:t>cmd.exe dde</w:t>"#;
         assert!(run(&[("word/document.xml", page)]).is_empty());
+
+        // Соседнее поле без пробела, другое DDE раньше, буква кодом
+        let edge = |t: &str| format!(r#"<@f w:fldCharType="{t}"/>"#);
+        let field = |code: &str| {
+            format!(
+                "{}<@i>{code}</@i>{}{}",
+                edge("begin"),
+                edge("separate"),
+                edge("end")
+            )
+        };
+        let cmd = &["DDE", "AUTO c:\\tools\\", "@c /k x"].concat();
+        for fields in [
+            field("PAGE") + &field(cmd),
+            field("DDE Excel Sheet1") + &field(cmd),
+            field(&cmd.replacen('D', "&#68;", 1)),
+            // Поле внутри поля и незакрытое
+            format!("{}<@i>IF</@i>{}", edge("begin"), field(cmd)),
+        ] {
+            assert!(
+                !run(&[("word/document.xml", &fields)]).is_empty(),
+                "{fields}"
+            );
+        }
+        for fields in [
+            field("PAGE") + &field("DDE Excel Sheet1 R1C1"),
+            // Разные поля не складываются в одну команду
+            field("DDE Excel Sheet1") + &field("QUOTE cmd"),
+        ] {
+            assert!(
+                run(&[("word/document.xml", &fields)]).is_empty(),
+                "{fields}"
+            );
+        }
 
         // Excel 4.0: и автозапуск, и запуск программы
         let sheet = ("xl/macrosheets/sheet1.xml", "<f>EXEC(\"cmd /c x\")</f>");
@@ -685,6 +1371,6 @@ mod tests {
             .map(|b| format!("{b:02X}"))
             .collect();
         let t = pdf_text(format!("%PDF-1.4\n<</JS <{hex}>>>").as_bytes());
-        assert!(t.contains("eval(unescape('%41'))"), "{t}");
+        assert!(t.s.contains("eval(unescape('%41'))"), "{}", t.s);
     }
 }

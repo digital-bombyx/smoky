@@ -420,6 +420,9 @@ fn is_shortcut(name: &str) -> bool {
     name.len() > 4 && name.as_bytes()[name.len() - 4..].eq_ignore_ascii_case(b".lnk")
 }
 
+/// Часть содержимого не влезла в пределы эвристик; YARA видит файл целиком.
+const PARTLY: &str = "too large for heuristics: some parts were checked by signatures only";
+
 fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
@@ -499,6 +502,7 @@ fn scan_one(
         Err(e) => return skip(e.to_string()),
     };
     let p = path.display().to_string();
+    let mut partly = false;
     if let (Some(clam), Some(d)) = (&opts.clam, &pe_data) {
         matches.extend(clam_matches(clam, d, ""));
     }
@@ -522,14 +526,17 @@ fn scan_one(
             matches.extend(crate::embedded::hidden_program(file_name(&p), d, ""));
         }
         if let Some(d) = pe_data.as_ref().filter(|_| is_doc) {
-            matches.extend(crate::document::document_match(
+            let doc = crate::document::document_match(
                 d,
                 &HEURISTIC_RULES.office,
                 &HEURISTIC_RULES.pdf,
                 "",
-            ));
+            );
+            matches.extend(doc.hit);
+            partly |= doc.partial;
         }
         if let Some(d) = pe_data.as_ref().filter(|_| is_script) {
+            partly |= d.len() > crate::script::MAX_TEXT;
             matches.extend(crate::script::heuristic_match(
                 d,
                 &HEURISTIC_RULES.scripts,
@@ -572,6 +579,12 @@ fn scan_one(
     drop(pe_data);
 
     let mut partial = Vec::new();
+    if partly {
+        partial.push(SkippedFile {
+            path: p.clone(),
+            reason: PARTLY.into(),
+        });
+    }
     if let (true, Some(limits)) = (is_zip, &opts.archives) {
         let limits = ArchiveLimits {
             max_entry_size: limits.max_entry_size.min(opts.max_file_size),
@@ -579,6 +592,7 @@ fn scan_one(
         };
         let mut inner = Vec::new();
         let mut timeouts = 0usize;
+        let mut cut = Vec::new();
         let mut office = crate::document::OfficeZip::default();
         let walked = std::fs::File::open(path)
             .map_err(|e| e.to_string())
@@ -590,7 +604,10 @@ fn scan_one(
                             ..meta_rule(&r)
                         })),
                         Err(yara_x::ScanError::Timeout) => timeouts += 1,
-                        Err(_) => {}
+                        Err(err) => partial.push(SkippedFile {
+                            path: format!("{p}!{}", e.name),
+                            reason: format!("in archive: {err}"),
+                        }),
                     }
                     if let Some(clam) = &opts.clam {
                         inner.extend(clam_matches(clam, &e.data, &e.name));
@@ -604,16 +621,23 @@ fn scan_one(
                         ));
                         office.feed(&e.name, &e.data);
                         if crate::document::is_document(&e.data)
-                            && !crate::document::OfficeZip::is_part(&e.name)
+                            && !crate::document::OfficeZip::is_part(&e.name, &e.data)
                         {
-                            inner.extend(crate::document::document_match(
+                            let doc = crate::document::document_match(
                                 &e.data,
                                 &HEURISTIC_RULES.office,
                                 &HEURISTIC_RULES.pdf,
                                 &e.name,
-                            ));
+                            );
+                            inner.extend(doc.hit);
+                            if doc.partial {
+                                cut.push(e.name.clone());
+                            }
                         }
                         if crate::script::is_script(&e.name, &HEURISTIC_RULES.scripts) {
+                            if e.data.len() > crate::script::MAX_TEXT {
+                                cut.push(e.name.clone());
+                            }
                             inner.extend(crate::script::heuristic_match(
                                 &e.data,
                                 &HEURISTIC_RULES.scripts,
@@ -653,7 +677,25 @@ fn scan_one(
             });
         }
         matches.extend(inner);
-        matches.extend(office.finish(&HEURISTIC_RULES.office));
+        for (doc, checked) in office.finish(&HEURISTIC_RULES.office) {
+            matches.extend(checked.hit);
+            if checked.partial {
+                cut.push(doc);
+            }
+        }
+        partial.extend(cut.into_iter().map(|name| {
+            if name.is_empty() {
+                SkippedFile {
+                    path: p.clone(),
+                    reason: PARTLY.into(),
+                }
+            } else {
+                SkippedFile {
+                    path: format!("{p}!{name}"),
+                    reason: format!("in archive: {PARTLY}"),
+                }
+            }
+        }));
     }
 
     let (hashed, suppressed) = suppress(
@@ -1500,6 +1542,60 @@ reason = "r"
         assert!(s.detections.is_empty());
         assert!(s.skipped[0].path.ends_with("bomb.zip!zeros.bin"));
         assert!(s.skipped[0].reason.contains("zip bomb"));
+    }
+
+    #[test]
+    fn documents_inside_office_folders_are_checked() {
+        use crate::archive::tests::make_zip;
+        let d = heur_dir("altchunk");
+        let rtf = br"{\rtf1{\object\objupdate{\*\objdata 0105}}}";
+        std::fs::write(d.join("a.docx"), make_zip(&[("word/afchunk.rtf", rtf)])).unwrap();
+        std::fs::write(
+            d.join("b.docx"),
+            make_zip(&[("word/afchunk.rtf", br"{\rtf1 text}")]),
+        )
+        .unwrap();
+        let s = scan(
+            &[d],
+            &rules(),
+            &ScanOptions::default(),
+            &Files(false),
+            &|_, _, _| {},
+        );
+        assert_eq!(s.detections.len(), 1, "{:?}", s.detections);
+        assert_eq!(s.detections[0].matches.len(), 1);
+        assert_eq!(s.detections[0].matches[0].location, "word/afchunk.rtf");
+    }
+
+    #[test]
+    fn partly_checked_files_are_visible_and_not_cached() {
+        use crate::archive::tests::make_zip;
+        let d = heur_dir("partly");
+        let long: Vec<u8> = (0..crate::script::MAX_TEXT as u32 / 8 + 1000)
+            .flat_map(|i| format!("{i:07}\n").into_bytes())
+            .collect();
+        std::fs::write(d.join("bundle.js"), &long).unwrap();
+        std::fs::write(d.join("pack.zip"), make_zip(&[("in/bundle.js", &long)])).unwrap();
+        std::fs::write(d.join("usual.js"), &long[..long.len() / 3]).unwrap();
+        let cache = Arc::new(crate::cache::ScanCache::load(&d.join("cache.bin"), "s"));
+        let opts = ScanOptions {
+            cache: Some(cache),
+            ..Default::default()
+        };
+        for cached in [0, 1] {
+            let s = scan(
+                std::slice::from_ref(&d),
+                &rules(),
+                &opts,
+                &Files(false),
+                &|_, _, _| {},
+            );
+            assert!(s.detections.is_empty());
+            assert_eq!(s.files_cached, cached);
+            let reasons: Vec<&str> = s.skipped.iter().map(|k| k.reason.as_str()).collect();
+            assert_eq!(reasons, [PARTLY, &format!("in archive: {PARTLY}")]);
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
