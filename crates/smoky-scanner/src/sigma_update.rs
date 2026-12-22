@@ -176,9 +176,15 @@ pub fn update_with(
     let current_db = current.as_ref().map(SigmaInfo::as_db_info);
     if update::is_up_to_date(current_db.as_ref(), PACKAGE, Some(&rel.version)) {
         let info = current.expect("checked above");
-        log(&format!(
-            "Установлена последняя версия Sigma {} {} — скачивать нечего",
-            info.package, info.tag
+        log(&update::tr(
+            format!(
+                "Sigma {} {} is already the latest version, nothing to download",
+                info.package, info.tag
+            ),
+            format!(
+                "Установлена последняя версия Sigma {} {} — скачивать нечего",
+                info.package, info.tag
+            ),
         ));
         return Ok(SigmaUpdated {
             info,
@@ -192,7 +198,11 @@ pub fn update_with(
     let expected = rel.digest.clone().ok_or_else(|| {
         UpdateError::Integrity(format!("{ASSET}: release {} publishes no SHA-256", rel.tag))
     })?;
-    log(&format!("Скачиваю {ASSET} ({})...", rel.tag));
+    log(&format!(
+        "{} {ASSET} ({})...",
+        update::tr("Downloading", "Скачиваю"),
+        rel.tag
+    ));
     let zip_bytes = download(&rel.url)?;
     if zip_bytes.len() as u64 > MAX_ZIP {
         return Err(UpdateError::Zip(format!(
@@ -206,7 +216,7 @@ pub fn update_with(
             "{ASSET}: sha256 {sha256}, published {expected}"
         )));
     }
-    log("SHA-256 совпадает с опубликованным в релизе");
+    log(update::sha_matches());
     let info = install_zip(
         dir,
         &zip_bytes,
@@ -219,7 +229,11 @@ pub fn update_with(
             files: 0,
         },
     )?;
-    log(&format!("Установлено правил Sigma: {}", info.files));
+    log(&format!(
+        "{}: {}",
+        update::tr("Sigma rules installed", "Установлено правил Sigma"),
+        info.files
+    ));
     Ok(SigmaUpdated {
         info,
         up_to_date: false,
