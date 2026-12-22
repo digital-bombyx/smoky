@@ -184,10 +184,13 @@ pub fn prefetch(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
         );
     }
     if recent.is_empty() {
-        out.push(
+        // Без прав папку не прочитать: «запусков нет» было бы неправдой
+        out.push(if snapshot.prefetch.is_empty() && !snapshot.is_admin {
+            info(CAT, "Prefetch not checked — run as administrator")
+        } else {
             info(CAT, "No suspicious recent LOLBin executions in Prefetch")
-                .with_data(snapshot.prefetch.iter().take(20).collect::<Vec<_>>()),
-        );
+                .with_data(snapshot.prefetch.iter().take(20).collect::<Vec<_>>())
+        });
     }
     out
 }
@@ -412,7 +415,12 @@ pub fn tasks_services_autoruns(
     if suspicious.is_empty() && unsigned.is_empty() && signed.is_empty() {
         out.push(info(
             "Scheduled Tasks",
-            "No non-standard scheduled tasks found",
+            // Описания заданий читает только администратор
+            if snapshot.tasks.is_empty() && !snapshot.is_admin {
+                "Scheduled tasks not checked — run as administrator"
+            } else {
+                "No non-standard scheduled tasks found"
+            },
         ));
     }
 
@@ -1304,6 +1312,31 @@ mod tests {
         assert_eq!(f[0].severity, Severity::Warn);
         assert!(f[0].message.contains("(1 items)"));
         assert_eq!(f[1].severity, Severity::Info);
+    }
+
+    #[test]
+    fn unread_tasks_and_prefetch_are_not_all_clear() {
+        let messages = |is_admin: bool| {
+            let s = SystemSnapshot {
+                is_admin,
+                collected_at: Some(chrono::Local::now()),
+                ..Default::default()
+            };
+            let mut f = prefetch(&s, &Rules::builtin());
+            f.extend(tasks_services_autoruns(
+                &s,
+                &Rules::builtin(),
+                &SignedFiles(&[]),
+            ));
+            f.into_iter().map(|f| f.message).collect::<Vec<_>>()
+        };
+        let m = messages(false);
+        assert!(m.iter().any(|m| m.starts_with("Prefetch not checked")));
+        assert!(m
+            .iter()
+            .any(|m| m.starts_with("Scheduled tasks not checked")));
+        let m = messages(true);
+        assert!(!m.iter().any(|m| m.contains("not checked")), "{m:?}");
     }
 
     #[test]

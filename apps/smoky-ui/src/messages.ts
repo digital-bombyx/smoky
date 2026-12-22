@@ -325,6 +325,94 @@ add(
 
 // ── Сравнение с прошлой проверкой и защищённые файлы ──
 add("Baseline created — next scan will report what changed", "Снимок системы создан — следующая проверка покажет, что изменилось");
+// ── Спокойные находки (INFO) ──
+add(
+  "No non-standard scheduled tasks found",
+  "Нестандартных заданий планировщика не найдено",
+);
+add(
+  "Non-standard scheduled tasks with signed programs ({}) — likely updaters",
+  "Нестандартные задания с подписанными программами ({1}) — скорее всего, обновления",
+);
+add(
+  "Registry autorun entries found ({})",
+  "Записи автозапуска в реестре ({1})",
+);
+add(
+  "Autostart entries point to missing files ({}) — likely leftovers of removed software",
+  "Записи автозапуска указывают на отсутствующие файлы ({1}) — скорее всего, остатки удалённых программ",
+);
+add(
+  "IFEO taskkill on telemetry binaries ({}) — privacy tweak (O&O ShutUp10 etc.)",
+  "IFEO завершает программы телеметрии ({1}) — настройка приватности (O&O ShutUp10 и подобные)",
+);
+add(
+  "Startup folder items ({})",
+  "Файлы в папках автозагрузки ({1})",
+);
+add(
+  "PowerShell profile file(s) exist ({}) — executed on every shell start, review content",
+  "Есть профили PowerShell ({1}) — они выполняются при каждом запуске, проверьте содержимое",
+);
+add(
+  "Per-user COM registrations in HKCU ({}) — normal for Teams/OneDrive etc.",
+  "COM-объекты пользователя в HKCU ({1}) — обычно для Teams, OneDrive и подобных",
+);
+add(
+  "DNS entries in uncommon TLDs ({}) — weak signal, review if correlated",
+  "Записи DNS в редких доменных зонах ({1}) — слабый признак, важен только вместе с другими",
+);
+add(
+  "Common shell execution in last 24h: powershell/cmd ({} items)",
+  "Обычные запуски powershell и cmd за сутки ({1})",
+);
+add(
+  "No WMI event subscriptions found",
+  "Подписок WMI не найдено",
+);
+add(
+  "BITS jobs from known update CDNs ({}) — Chrome/Edge/Windows updates, normal",
+  "Задания BITS с известных серверов обновлений ({1}) — Chrome, Edge, Windows, это нормально",
+);
+add(
+  "Defender real-time protection and tamper protection are active",
+  "Защита Defender в реальном времени и защита от подделки включены",
+);
+add(
+  "No Defender exclusions configured",
+  "Исключений Defender нет",
+);
+add(
+  "Defender exclusions not checked — run as administrator",
+  "Исключения Defender не проверены — запустите проверку от имени администратора",
+);
+add(
+  "Security event log not checked — run as administrator",
+  "Журнал безопасности не проверен — запустите проверку от имени администратора",
+);
+add(
+  "No critical security events in last 24h",
+  "Критичных событий безопасности за сутки нет",
+);
+add(
+  "Top security events in last 24h ({} total)",
+  "Главные события безопасности за сутки (всего {1})",
+);
+add(
+  "Members of local Administrators group ({}) — verify the list",
+  "Участники группы «Администраторы» ({1}) — проверьте список",
+);
+add(
+  "Inbound-allow rules for programs in AppData/Public ({}) — common for messengers, verify",
+  "Правила, разрешающие входящие подключения программам в AppData/Public ({1}) — обычно для мессенджеров, проверьте",
+);
+add(
+  "No inbound-allow rules for user-writable paths",
+  "Нет правил, разрешающих входящие подключения программам из папок, открытых на запись",
+);
+
+add("Scheduled tasks not checked — run as administrator", "Задания планировщика не проверены — запустите проверку от имени администратора");
+add("Prefetch not checked — run as administrator", "Prefetch не проверен — запустите проверку от имени администратора");
 add("Baseline comparison skipped — run as administrator", "Сравнение с прошлой проверкой пропущено — запустите проверку от имени администратора");
 add("Baseline file unreadable — recreated. If you didn't touch it, that's odd.", "Снимок системы не читался и создан заново. Если вы его не трогали, это странно.");
 add("No changes since last scan ({})", (g) => `С прошлой проверки (${v(g[1])}) ничего не изменилось`);
@@ -357,6 +445,18 @@ add(
   "Accessibility program {} with a valid signature: {} — verify it is a Windows update",
   (g) => `Программа специальных возможностей ${v(g[1])} с действительной подписью: ${g[2]} — проверьте, что это обновление Windows`,
 );
+/** Защищённый файл добавлен или изменён: «Driver modified, not signed: путь». */
+const changed = (what: string, ru: string, tail = "", tailRu = "") =>
+  addRe(new RegExp(`^${what} (added|modified)(?:, (not signed|signature: \\w+))?: (.+)${tail}$`, "s"), (g) => {
+    const sig = !g[2] ? "" : g[2] === "not signed" ? ", без подписи" : `, подпись: ${g[2].slice(11)}`;
+    return `${ru} ${g[1] === "added" ? "добавлен" : "изменён"}${sig}: ${g[3]}${tailRu}`;
+  });
+changed("Driver", "Драйвер");
+changed("System binary", "Системный файл");
+changed("PowerShell profile", "Профиль PowerShell");
+changed("Group Policy script", "Сценарий групповой политики");
+changed("Protected file", "Защищённый файл");
+changed("hosts file", "Файл hosts", " — check for redirected domains", " — проверьте, нет ли перенаправленных доменов");
 
 // ── Проверка файлов, ClamAV, MalwareBazaar, карантин ──
 addRe(/^Scanned (\d+) file\(s\), ([\d.]+) MB — (\d+) detection\(s\)(.*)$/s, (g) =>

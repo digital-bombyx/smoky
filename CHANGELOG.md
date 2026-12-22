@@ -30,7 +30,7 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 
 ### Changed
 
-- A check that was cancelled or didn't read everything is no longer shown as clean: the window and the report say what was left out and offer to run it again. Sources of the system check that could not be read (network connections, DNS cache, named pipes, WMI, BITS, hosts, registry, Windows Update) are listed in the coverage instead of counting as checked.
+- A check that was cancelled or didn't read everything is no longer shown as clean: the window and the report say what was left out and offer to run it again. Sources of the system check that could not be read (network connections, DNS cache, named pipes, WMI, BITS, hosts, registry, Windows Update) are listed in the coverage instead of counting as checked. Without administrator rights the report says that scheduled tasks and Prefetch were not checked, not that nothing was found there.
 - `smoky-cli` returns exit code 3 for wrong arguments and for a file or folder that doesn't exist. Before, a mistyped path could look like a clean result.
 - File scan reports list the trusted files that were skipped, and the AI assistant is told how many matches were left out.
 - Trusted findings and files already in quarantine no longer keep Overview red.
@@ -47,6 +47,7 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 - The abuse.ch lists are updated even if the YARA rules fail to update, and an invalid abuse.ch key no longer removes the lists downloaded earlier.
 - Updating the YARA rules from the window keeps the installed set (extended or full) instead of switching to core.
 - Log checks, exports and updates keep their progress and errors when you switch pages, and download messages follow the language of the window.
+- Russian interface: findings that were still shown in English are translated: changed drivers, system files and other protected files, and about 20 informational ones.
 - File scan: smoky's own downloaded Sigma rules are no longer reported as threats. They quote signs of malware, and YARA rules matched that text. Only files that are whole Sigma rules in smoky's rule folder are left out, and the report lists them as an INFO.
 - File scan: a file whose name ends in non-Latin letters without an extension (for example a Russian name) could stop the whole scan with an error, since 0.4.0. An internal error on one file no longer stops the scan either: the file is listed as skipped.
 - A third-party antivirus whose files are gone but which is still registered in Windows Security Center is now a WARN when Defender doesn't respond either. Before, it was an INFO, as if the computer were protected.

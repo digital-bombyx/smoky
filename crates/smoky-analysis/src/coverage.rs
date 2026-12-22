@@ -73,10 +73,10 @@ pub fn sources(s: &SystemSnapshot) -> Vec<Source> {
             "Autorun (Run/RunOnce)",
             "only the current user's keys; other signed-in users need administrator rights",
         ),
-        if s.tasks.is_empty() {
-            src("Scheduled tasks", Failed, "no tasks were read")
-        } else {
-            src("Scheduled tasks", Checked, "")
+        match (s.tasks.is_empty(), admin) {
+            (true, false) => src("Scheduled tasks", NoAccess, "needs administrator rights"),
+            (true, true) => src("Scheduled tasks", Failed, "no tasks were read"),
+            _ => src("Scheduled tasks", Checked, ""),
         },
         if s.services.is_empty() {
             src("Services", Failed, "no services were read")
