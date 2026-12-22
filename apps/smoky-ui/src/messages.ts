@@ -30,6 +30,7 @@ const values: Record<string, string> = {
   added: "добавлена",
   modified: "изменена",
   "executable module": "исполняемый модуль",
+  ".NET assembly": "сборка .NET",
   "Connection to a known botnet C2 server": "Подключение к известному серверу C2 ботнета",
   "Connection to an address listed as a botnet C2 server (different port)":
     "Подключение к адресу из списка серверов C2 ботнетов (другой порт)",
@@ -454,6 +455,10 @@ reason(
 reason(
   "Executable module (PE image) in private executable memory, not backed by a file ({} region(s)): a sign of code injection",
   "Исполняемый модуль (PE-образ) в частной исполняемой памяти без файла (областей: {1}): признак внедрения кода",
+);
+reason(
+  ".NET assemblies in private executable memory, not backed by a file ({} region(s)), in a .NET program: this is how .NET programs load libraries bundled into their exe (Costura and the like), and also how some loaders run code from memory",
+  "Сборки .NET в частной исполняемой памяти без файла (областей: {1}) у программы .NET: так .NET-программы загружают библиотеки, вшитые в свой exe (Costura и подобные), но так же запускают код из памяти и некоторые загрузчики",
 );
 
 /** Описание совпадения на русском: только правила самого smoky. */
