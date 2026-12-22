@@ -485,9 +485,11 @@ pub fn parse_urlhaus_csv(text: &str) -> Result<HashMap<String, UrlHost>, String>
                 e.tags.push_str(tag);
             }
         }
-        if !e.urls.contains(&tail) {
-            e.urls.push(tail);
-        }
+        e.urls.push(tail);
+    }
+    for h in out.values_mut() {
+        h.urls.sort_unstable();
+        h.urls.dedup();
     }
     if out.is_empty() {
         return Err("no addresses in the download".into());
@@ -1015,7 +1017,7 @@ mod tests {
         assert_eq!(h["45.155.205.10"].urls, [":8080/bin.sh"]);
         assert_eq!(h["45.155.205.10"].tags, "elf, Mozi");
         let shop = &h["shop.evil-example.net"];
-        assert_eq!(shop.urls.len(), 2);
+        assert_eq!(shop.urls, ["/a.exe", "/b.exe"]);
         assert!(shop.online && !shop.shared);
         assert_eq!(shop.tags, "Lumma");
         assert!(h["github.com"].shared);

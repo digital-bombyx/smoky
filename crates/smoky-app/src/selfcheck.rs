@@ -9,7 +9,8 @@
 //!   сборке. smoky скачивает список своей версии один раз, хранит его в
 //!   каталоге состояния и сверяет файлы рядом с exe. Только официальная
 //!   сборка (`SMOKY_OFFICIAL_BUILD` при компиляции): у сборки из исходников
-//!   хэши свои.
+//!   хэши свои. Список подписан ключом релизов (Ed25519): подменённый —
+//!   и сохранённый на диске, и в самом релизе — не принимается.
 //! - **Пакеты правил.** Каждый триаж записывает снимок пакетов (версия,
 //!   число файлов, размер, хэш содержимого) в каталог состояния и
 //!   сравнивает с прошлым: пакет пропал, изменился без обновления или
@@ -19,6 +20,8 @@
 //! Files: вредонос без прав не перепишет снимок вместе с правилами.
 
 use crate::paths;
+use ed25519_dalek::pkcs8::DecodePublicKey;
+use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use smoky_core::{Finding, Severity};
@@ -95,6 +98,33 @@ fn list_cache(state: &Path) -> PathBuf {
     state.join(format!("release-files-{}.sha256", smoky_core::VERSION))
 }
 
+fn signature_cache(state: &Path) -> PathBuf {
+    state.join(format!("release-files-{}.sha256.sig", smoky_core::VERSION))
+}
+
+/// Открытый ключ, которым подписаны списки хэшей релизов (PEM).
+const RELEASE_KEY: &str = include_str!("../../../assets/release-key.pub.pem");
+
+/// Ключ релизов; `None` — в этой сборке ключа ещё нет, подпись не
+/// проверяется.
+pub fn release_key() -> Option<VerifyingKey> {
+    VerifyingKey::from_public_key_pem(RELEASE_KEY.trim()).ok()
+}
+
+/// Подпись `signature` (64 байта, как её пишет `openssl pkeyutl`) сделана
+/// для `data` этим ключом.
+pub fn signature_ok(key: &VerifyingKey, data: &[u8], signature: &[u8]) -> bool {
+    Signature::from_slice(signature).is_ok_and(|s| key.verify_strict(data, &s).is_ok())
+}
+
+/// Список подписан и относится к версии `version`: первая строка —
+/// `# smoky <версия>`. Без неё подошёл бы и подписанный список старого
+/// релиза вместе с его старыми файлами.
+fn list_genuine(key: &VerifyingKey, version: &str, text: &str, signature: Option<&[u8]>) -> bool {
+    signature.is_some_and(|s| signature_ok(key, text.as_bytes(), s))
+        && text.lines().next().map(str::trim) == Some(format!("# smoky {version}").as_str())
+}
+
 /// Что вышло со списком хэшей.
 #[derive(Debug)]
 pub enum ListSource {
@@ -105,38 +135,64 @@ pub enum ListSource {
     NotDownloaded,
     /// В релизе этой версии списка нет.
     NotPublished,
+    /// Подпись сохранённого на диске списка не сходится, а сеть не
+    /// разрешена: скачать настоящий нельзя.
+    SavedForged,
+    /// Подпись списка в самом релизе не сходится, или её нет.
+    PublishedForged,
     Failed(String),
 }
 
 /// Список хэшей своей версии: из кэша в `state`, иначе — с GitHub, если
-/// `network`. Скачанный список кэшируется.
+/// `network`. Скачанный список кэшируется вместе с подписью; она
+/// проверяется каждый раз.
 pub fn file_list(state: &Path, network: bool) -> ListSource {
     if !OFFICIAL_BUILD {
         return ListSource::NotOfficial;
     }
-    let cache = list_cache(state);
-    if let Ok(text) = std::fs::read_to_string(&cache) {
-        let list = parse_file_list(&text);
-        if !list.is_empty() {
-            return ListSource::Loaded(list);
-        }
-    }
-    if !network {
-        return ListSource::NotDownloaded;
+    let key = release_key();
+    let saved = saved_list(state, key.as_ref());
+    if matches!(saved, Some(ListSource::Loaded(_))) || !network {
+        return saved.unwrap_or(ListSource::NotDownloaded);
     }
     match smoky_scanner::app_update::fetch_release_files(smoky_core::VERSION) {
-        Ok(Some(text)) => {
-            let list = parse_file_list(&text);
+        Ok(Some(f)) => {
+            if let Some(k) = &key {
+                if !list_genuine(k, smoky_core::VERSION, &f.text, f.signature.as_deref()) {
+                    return ListSource::PublishedForged;
+                }
+            }
+            let list = parse_file_list(&f.text);
             if list.is_empty() {
                 return ListSource::Failed("the published list is empty".into());
             }
             let _ = std::fs::create_dir_all(state);
-            let _ = smoky_scanner::store::write_atomic(&cache, text.as_bytes());
+            // Сначала подпись: список без неё считался бы подменённым
+            if let Some(s) = &f.signature {
+                let _ = smoky_scanner::store::write_atomic(&signature_cache(state), s);
+            }
+            let _ = smoky_scanner::store::write_atomic(&list_cache(state), f.text.as_bytes());
             ListSource::Loaded(list)
         }
+        // Настоящий список не скачался — о подменённом всё равно сказать
+        Err(_) if saved.is_some() => ListSource::SavedForged,
         Ok(None) => ListSource::NotPublished,
         Err(e) => ListSource::Failed(e.to_string()),
     }
+}
+
+/// Список из `state`: `None` — его нет (или он пуст, а ключа нет).
+fn saved_list(state: &Path, key: Option<&VerifyingKey>) -> Option<ListSource> {
+    let bytes = std::fs::read(list_cache(state)).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    if let Some(k) = key {
+        let sig = std::fs::read(signature_cache(state)).ok();
+        if !list_genuine(k, smoky_core::VERSION, &text, sig.as_deref()) {
+            return Some(ListSource::SavedForged);
+        }
+    }
+    let list = parse_file_list(&text);
+    (!list.is_empty()).then_some(ListSource::Loaded(list))
 }
 
 // ------------------------------------------------------------ пакеты правил
@@ -415,6 +471,19 @@ pub fn findings(
                 smoky_core::VERSION
             ),
         )),
+        ListSource::SavedForged => out.push(Finding::new(
+            CATEGORY,
+            Severity::Warn,
+            "The saved list of smoky's file hashes was changed: its signature doesn't match (run smoky-cli self-check to download it again)",
+        )),
+        ListSource::PublishedForged => out.push(Finding::new(
+            CATEGORY,
+            Severity::Alert,
+            format!(
+                "The list of file hashes in release v{} isn't signed with smoky's key: the release may have been replaced",
+                smoky_core::VERSION
+            ),
+        )),
         ListSource::Failed(e) => out.push(Finding::new(
             CATEGORY,
             Severity::Info,
@@ -528,6 +597,76 @@ mod tests {
         assert_eq!(l["smoky.exe"].len(), 2);
         assert!(l["smoky.exe"].contains(&"b".repeat(64)));
         assert!(l.contains_key("clamav/clamd.exe"));
+    }
+
+    /// Одноразовый ключ только для тестов; подпись `hello smoky` сделана
+    /// `openssl pkeyutl -sign -rawin`, как в release.yml.
+    const TEST_KEY: &str = "-----BEGIN PUBLIC KEY-----\r\nMCowBQYDK2VwAyEAmUB7ssVW++VbFu3TbcpYorssfBFvRCNMkNq3byq+AZE=\r\n-----END PUBLIC KEY-----";
+    const TEST_SIG: &str = "D83494C15C3392FFF3BD60DC72E1241C0E80E5CD4D1A34935E1C153386E8B9D5B20E16172C0A2B470B9B20660CB77FD9B9C97A8265A888A98EF101CC0EC2E40A";
+
+    #[test]
+    fn openssl_signature() {
+        let key = VerifyingKey::from_public_key_pem(TEST_KEY).unwrap();
+        let sig = hex::decode(TEST_SIG).unwrap();
+        assert!(signature_ok(&key, b"hello smoky", &sig));
+        assert!(!signature_ok(&key, b"hello smoky!", &sig));
+        assert!(!signature_ok(&key, b"hello smoky", &sig[..63]));
+        assert!(!signature_ok(&key, b"hello smoky", b""));
+    }
+
+    #[test]
+    fn signed_list_must_match_version() {
+        use ed25519_dalek::Signer;
+        let sk = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let key = sk.verifying_key();
+        let text = format!("# smoky 1.2.3\r\n{}  smoky.exe\r\n", sha("x"));
+        let sig = sk.sign(text.as_bytes()).to_bytes();
+        assert_eq!(parse_file_list(&text).len(), 1);
+        assert!(list_genuine(&key, "1.2.3", &text, Some(&sig)));
+        assert!(!list_genuine(&key, "1.2.4", &text, Some(&sig)));
+        assert!(!list_genuine(&key, "1.2.3", &text, None));
+        assert!(!list_genuine(
+            &key,
+            "1.2.3",
+            &text.replace("smoky.exe", "x.exe"),
+            Some(&sig)
+        ));
+    }
+
+    #[test]
+    fn saved_list_is_checked_every_time() {
+        use ed25519_dalek::Signer;
+        let sk = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let key = sk.verifying_key();
+        let d = tmp("sig");
+        assert!(saved_list(&d, Some(&key)).is_none());
+        let text = format!("# smoky {}\n{}  smoky.exe\n", smoky_core::VERSION, sha("x"));
+        std::fs::write(list_cache(&d), &text).unwrap();
+        // Подписи нет
+        assert!(matches!(
+            saved_list(&d, Some(&key)),
+            Some(ListSource::SavedForged)
+        ));
+        std::fs::write(signature_cache(&d), sk.sign(text.as_bytes()).to_bytes()).unwrap();
+        assert!(matches!(
+            saved_list(&d, Some(&key)),
+            Some(ListSource::Loaded(_))
+        ));
+        // Дописали свой хэш
+        std::fs::write(
+            list_cache(&d),
+            format!("{text}{}  smoky.exe\n", sha("evil")),
+        )
+        .unwrap();
+        assert!(matches!(
+            saved_list(&d, Some(&key)),
+            Some(ListSource::SavedForged)
+        ));
+        // Сборка без ключа — как раньше
+        assert!(matches!(saved_list(&d, None), Some(ListSource::Loaded(_))));
+        let f = findings(&d, ListSource::SavedForged, &[], false);
+        assert_eq!(f[0].severity, Severity::Warn);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

@@ -129,9 +129,16 @@ fn get_limited(url: &str, limit: u64) -> Result<Vec<u8>, UpdateError> {
         .map_err(|e| UpdateError::Http(format!("{url}: {e}")))
 }
 
+/// Список хэшей файлов релиза и его подпись Ed25519 (`….sig`), если она
+/// опубликована. Подпись здесь не проверяется.
+pub struct ReleaseFiles {
+    pub text: String,
+    pub signature: Option<Vec<u8>>,
+}
+
 /// Скачать список хэшей файлов версии `version` из её релиза на GitHub.
 /// `Ok(None)` — в релизе такого списка нет (релизы до самопроверки).
-pub fn fetch_release_files(version: &str) -> Result<Option<String>, UpdateError> {
+pub fn fetch_release_files(version: &str) -> Result<Option<ReleaseFiles>, UpdateError> {
     let (a, b, c) = parse_version(version)
         .ok_or_else(|| UpdateError::Http(format!("{version}: not a release version")))?;
     let version = format!("{a}.{b}.{c}");
@@ -151,9 +158,13 @@ pub fn fetch_release_files(version: &str) -> Result<Option<String>, UpdateError>
             )));
         }
     }
-    String::from_utf8(bytes)
-        .map(Some)
-        .map_err(|_| UpdateError::Integrity(format!("{name}: not text")))
+    let text = String::from_utf8(bytes)
+        .map_err(|_| UpdateError::Integrity(format!("{name}: not text")))?;
+    let signature = match asset_from_release(&body, &format!("{name}.sig")) {
+        Some((url, _)) => Some(get_limited(&url, 1024)?),
+        None => None,
+    };
+    Ok(Some(ReleaseFiles { text, signature }))
 }
 
 #[cfg(test)]

@@ -39,7 +39,7 @@ env:
 
 jobs:
   windows:
-    name: Сборка и загрузка в релиз
+    name: Сборка
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -87,7 +87,8 @@ jobs:
                 "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $rel"
               }
           }
-          $lines | Sort-Object -Unique | Set-Content -Encoding ascii "$out/smoky-$ver-files.sha256"
+          # Первая строка привязывает подписанный список к версии
+          @("# smoky $ver") + @($lines | Sort-Object -Unique) | Set-Content -Encoding ascii "$out/smoky-$ver-files.sha256"
           if (-not (Select-String "$out/smoky-$ver-files.sha256" -Pattern '  smoky\.exe$' -Quiet)) { throw 'В списке нет smoky.exe' }
           $un = Join-Path $inst 'uninstall.exe'
           if (Test-Path $un) { Start-Process $un -ArgumentList '/S' -Wait }
@@ -96,26 +97,77 @@ jobs:
           } | Set-Content -Encoding ascii "$out/SHA256SUMS.txt"
           Get-Content "$out/SHA256SUMS.txt"
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets/
+          retention-days: 1
+          if-no-files-found: error
+
+  # Отдельная машина: закрытый ключ не оказывается рядом с кодом сборки
+  # (npm, build.rs зависимостей)
+  publish:
+    name: Подпись и загрузка в релиз
+    needs: windows
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets
+
+      # Списки хэшей подписываются Ed25519 (CODE_SIGNING.md). Закрытый ключ —
+      # секрет SMOKY_SIGNING_KEY, открытый — в репозитории и внутри smoky.
+      - name: Подпись списков хэшей
+        env:
+          SIGNING_KEY: ${{ secrets.SMOKY_SIGNING_KEY }}
+        run: |
+          pub=assets/release-key.pub.pem
+          if [ ! -f "$pub" ]; then
+            echo "::warning::Тег старше подписи списков хэшей, подпись пропущена"
+            exit 0
+          fi
+          if ! grep -q 'BEGIN PUBLIC KEY' "$pub"; then
+            echo "::error::В $pub нет открытого ключа"
+            exit 1
+          fi
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::error::Нет секрета SMOKY_SIGNING_KEY"
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/release-key.pem"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" | tr -d '\r' > "$key"
+          for f in release-assets/smoky-*-files.sha256 release-assets/SHA256SUMS.txt; do
+            openssl pkeyutl -sign -rawin -inkey "$key" -in "$f" -out "$f.sig"
+            # Ключ не тот — остановиться до публикации
+            openssl pkeyutl -verify -rawin -pubin -inkey "$pub" -in "$f" -sigfile "$f.sig"
+          done
+
       # --clobber: повторный запуск заменяет файлы, а не падает
       - name: Загрузка в релиз
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload $env:TAG (Get-ChildItem release-assets -File).FullName --clobber --repo "${{ github.repository }}"
+        run: gh release upload "$TAG" release-assets/* --clobber --repo "${{ github.repository }}"
 
       # Только для релиза, опубликованного как предварительный: ручной
       # перезапуск для старого тега не должен делать его последним
       - name: Релиз из предварительного в обычный
         if: github.event_name == 'release' && github.event.release.prerelease
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release edit $env:TAG --prerelease=false --latest --repo "${{ github.repository }}"
+        run: gh release edit "$TAG" --prerelease=false --latest --repo "${{ github.repository }}"
 
       # Сайт берёт версию из последнего релиза при деплое. Запускаем его на
       # main: окружение github-pages не пускает деплой с тега.
       - name: Обновление версии на сайте
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run pages.yml --ref main --repo "${{ github.repository }}"

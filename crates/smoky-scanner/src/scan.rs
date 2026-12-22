@@ -299,7 +299,7 @@ enum Outcome {
     Clean(u64),
     /// Чист по кэшу: не менялся с прошлой проверки.
     Cached(u64),
-    Hit(Detection),
+    Hit(Box<Detection>),
     Skip(SkippedFile),
     /// Файл проверен, но часть содержимого архива — нет.
     Partial(SkippedFile),
@@ -660,7 +660,7 @@ fn scan_one(
     });
     let zone = smoky_core::motw::read(&p);
     (
-        Outcome::Hit(Detection {
+        Outcome::Hit(Box::new(Detection {
             zone,
             path: p,
             size,
@@ -669,7 +669,7 @@ fn scan_one(
             severity: detection_severity(&matches, signature.as_ref()),
             matches,
             signature,
-        }),
+        })),
         extra,
     )
 }
@@ -812,7 +812,7 @@ pub fn scan_list(
             Outcome::Hit(d) => {
                 summary.files_scanned += 1;
                 summary.bytes_scanned += d.size;
-                summary.detections.push(d);
+                summary.detections.push(*d);
             }
             Outcome::Skip(s) | Outcome::Partial(s) => summary.skipped.push(s),
             Outcome::Suppressed(s) => summary.suppressed.push(s),

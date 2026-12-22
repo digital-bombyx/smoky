@@ -385,6 +385,14 @@ addRe(/^Checked (\d+) of (\d+) sources(?: \((.+?)\))?(: run the check as adminis
 });
 
 // ── Целостность самого smoky ──
+add(
+  "The saved list of smoky's file hashes was changed: its signature doesn't match (run smoky-cli self-check to download it again)",
+  "Сохранённый список хэшей файлов smoky изменён: его подпись не сходится (smoky-cli self-check скачает его заново)",
+);
+add(
+  "The list of file hashes in release v{} isn't signed with smoky's key: the release may have been replaced",
+  "Список хэшей файлов в релизе v{1} не подписан ключом smoky: релиз могли подменить",
+);
 add("smoky's own files differ from release v{}: {}", "Файлы самого smoky отличаются от релиза v{1}: {2}");
 add(
   "smoky's own files were not checked: release v{} has no published file hashes",

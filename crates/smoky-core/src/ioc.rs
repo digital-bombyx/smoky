@@ -70,6 +70,7 @@ pub struct UrlHost {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shared: bool,
     /// Что в адресах после имени сайта: `:8080/a.exe`, `/b?x=1`.
+    /// По возрастанию: у GitHub их больше ста тысяч, поиск двоичный.
     pub urls: Vec<String>,
 }
 
@@ -137,7 +138,7 @@ impl IocSet {
     pub fn url(&self, url: &str) -> Option<UrlHit<'_>> {
         let (host, tail) = split_url(url)?;
         let info = self.url_hosts.get(&host)?;
-        let exact = info.urls.contains(&tail);
+        let exact = info.urls.binary_search(&tail).is_ok();
         (exact || !info.shared).then_some(UrlHit { host, exact, info })
     }
 
