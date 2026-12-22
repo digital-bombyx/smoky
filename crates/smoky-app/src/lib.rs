@@ -701,6 +701,39 @@ fn is_own_sigma_rule(path: &Path, rules_dir: &Path) -> bool {
         && std::fs::read_to_string(&path).is_ok_and(|t| smoky_sigma::convert::is_rule_file(&t))
 }
 
+/// ClamAV не проверил файлы. Своя категория: это сбой, а не найденный файл.
+fn clamav_failed(error: &str) -> Finding {
+    Finding::new("ClamAV", Severity::Warn, format!("ClamAV failed: {error}"))
+}
+
+/// Проверено не всё: отмена, ни одного файла, сбой ClamAV или нет базы
+/// YARA. Причины — в данных: по ним окно и список отчётов не покажут
+/// «угроз не найдено».
+fn incomplete_scan(
+    summary: &ScanSummary,
+    clamav_error: Option<&str>,
+    builtin_only: bool,
+) -> Option<Finding> {
+    if !summary.cancelled && summary.files_scanned > 0 && clamav_error.is_none() && !builtin_only {
+        return None;
+    }
+    Some(
+        Finding::new(
+            "File Scan",
+            Severity::Info,
+            "The scan is incomplete: not everything was checked",
+        )
+        .with_data(serde_json::json!({
+            "incomplete": {
+                "cancelled": summary.cancelled,
+                "files_scanned": summary.files_scanned,
+                "clamav_error": clamav_error,
+                "builtin_only": builtin_only,
+            }
+        })),
+    )
+}
+
 /// Проверить файлы и папки. `progress(проверено, всего, файл)`.
 pub fn scan_files(
     targets: &[PathBuf],
@@ -714,6 +747,7 @@ pub fn scan_files(
     // Дерево обходим один раз: YARA и ClamAV проверяют один и тот же список
     let mut skipped = Vec::new();
     let list = smoky_scanner::scan::collect_files(targets, &mut skipped);
+    let mut clamav_error = None;
     let mut scan_opts = opts.scan.clone();
     let mut extra = Vec::new();
     // Встроенный движок ClamAV: база грузится один раз, проверка — в том
@@ -832,11 +866,10 @@ pub fn scan_files(
                     ),
                 ));
             }
-            Err(e) => extra.push(Finding::new(
-                "File Scan",
-                Severity::Warn,
-                format!("ClamAV failed: {e}"),
-            )),
+            Err(e) => {
+                extra.push(clamav_failed(&e));
+                clamav_error = Some(e);
+            }
         }
         summary.cancelled = opts
             .scan
@@ -864,6 +897,11 @@ pub fn scan_files(
 
     let mut findings = smoky_scanner::scan::findings(&summary);
     findings.extend(extra);
+    findings.extend(incomplete_scan(
+        &summary,
+        clamav_error.as_deref(),
+        db.builtin_only,
+    ));
     if !own.is_empty() {
         let data: Vec<_> = own
             .iter()
@@ -943,6 +981,33 @@ pub fn scan_files(
         report_path,
         summary,
     })
+}
+
+#[cfg(test)]
+mod scan_status_tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_scan_is_marked() {
+        let done = ScanSummary {
+            files_scanned: 3,
+            ..Default::default()
+        };
+        assert!(incomplete_scan(&done, None, false).is_none());
+        let f = incomplete_scan(&done, Some("clamd exited"), false).unwrap();
+        assert_eq!(f.data["incomplete"]["clamav_error"], "clamd exited");
+        assert!(incomplete_scan(&ScanSummary::default(), None, false).is_some());
+        let f = incomplete_scan(&done, None, true).unwrap();
+        assert_eq!(f.data["incomplete"]["builtin_only"], true);
+        let cancelled = ScanSummary {
+            cancelled: true,
+            ..done
+        };
+        let f = incomplete_scan(&cancelled, None, false).unwrap();
+        assert_eq!(f.data["incomplete"]["cancelled"], true);
+        // Сбой ClamAV — не находка «File Scan»: ей нельзя «доверять»
+        assert_eq!(clamav_failed("x").category, "ClamAV");
+    }
 }
 
 #[cfg(test)]
