@@ -483,14 +483,11 @@ fn auto_run_scope(text: &str, rules: &ScriptRules) -> String {
         }
         let body = &procs[i];
         for w in WORD.find_iter(body) {
-            // Каждое имя раскрывается один раз
-            roots.extend(
-                names
-                    .get(w.as_str())
-                    .into_iter()
-                    .flatten()
-                    .filter(|&&n| !seen[n]),
-            );
+            // Каждое имя раскрывается один раз: список опустошается, а
+            // само имя остаётся известным
+            if let Some(found) = names.get_mut(w.as_str()) {
+                roots.append(found);
+            }
         }
         let computed = BY_NAME.captures_iter(body).any(|c| {
             let target = &c[1];
@@ -846,6 +843,8 @@ fn pdf_text(data: &[u8]) -> Text {
 fn pdf_decode(raw: &[u8]) -> String {
     let hex = |b: u8| (b as char).to_digit(16).map(|v| v as u8);
     let mut out = Vec::with_capacity(raw.len());
+    // Дальше закрывающей скобки нет: искать её для каждой `<` долго
+    let last_close = raw.iter().rposition(|&b| b == b'>').unwrap_or(0);
     let mut i = 0;
     while i < raw.len() {
         match raw[i] {
@@ -861,7 +860,7 @@ fn pdf_decode(raw: &[u8]) -> String {
                 }
                 out.push(b'#');
             }
-            b'<' if out.trim_ascii_end().ends_with(b"/JS") => {
+            b'<' if i < last_close && out.trim_ascii_end().ends_with(b"/JS") => {
                 let end = raw[i..].iter().position(|&b| b == b'>').unwrap_or(0) + i;
                 let digits: Vec<u8> = raw[i..end].iter().copied().filter_map(hex).collect();
                 out.push(b'(');
@@ -1146,6 +1145,24 @@ mod tests {
                 "{what}"
             );
         }
+    }
+
+    #[test]
+    fn unclosed_strings_in_pdf_are_cheap() {
+        let start = std::time::Instant::now();
+        assert!(pdf_decode(&b"/JS<".repeat(2_000_000)).contains("/JS<"));
+        assert_eq!(pdf_decode(b"/JS <6162>"), "/JS (ab)");
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn many_procedures_with_one_name_are_cheap() {
+        let office = smoky_core::Rules::builtin().office;
+        let auto = format!("Sub Auto{}()\n{}\nEnd Sub\n", "Open", "a ".repeat(500_000));
+        let text = auto + &"Sub a()\nEnd Sub\n".repeat(50_000);
+        let start = std::time::Instant::now();
+        assert!(auto_run_scope(&text, &office).contains("sub a()"));
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     }
 
     #[test]
