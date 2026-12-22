@@ -410,7 +410,7 @@ pwsh -File .\scripts\build-portable.ps1
 - **[Glassbox Antivirus Scanner](https://github.com/AlexKorole/glassbox-antivirus)**，作者 AlexKorole（MIT）— 以下检查的思路：被篡改的签名、与系统进程名只差一个字符的名称、内存中没有对应文件的 PE 映像，以及从用户文件夹加载的 DLL。
 - **[SOCFortress Wazuh-Rules](https://github.com/socfortress/Wazuh-Rules)** — ClickFix/FileFix、TypeLib、Dev Drive 检查以及近期攻击活动中命令行技巧的思路（这里的规则是重新编写的）。
 - 来自另一批开源杀毒软件的思路（未复制代码）：
-  - Vigor-AV：hosts 文件、禁止系统工具的策略、`.exe` 关联；
+  - [Vigor-AV](https://github.com/dhehdjebejen-beep/Vigor-AV)：hosts 文件、禁止系统工具的策略、`.exe` 关联；
   - [adatech-antivirus](https://github.com/adamu3k/adatech-antivirus)：hosts 文件；
   - noosmedia 的 [Vigil](https://github.com/noosmedia/vigil)：未安装的 Windows 安全更新和待重启；
   - AlphaT0p 的 [Aegide](https://github.com/AlphaT0p/Aegide)：干净文件缓存中的 NTFS 更改时间、将 C2 域名与连接它的进程关联、PowerShell 参数缩写、运行中进程命令行里的卷影副本删除、浏览器的 native messaging 宿主。

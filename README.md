@@ -407,7 +407,7 @@ These don't depend on code: they wait for someone else's decision.
 - **[Glassbox Antivirus Scanner](https://github.com/AlexKorole/glassbox-antivirus)**, by AlexKorole (MIT): the ideas behind the checks for tampered signatures, names one typo away from system processes, PE images in memory without a file and DLLs loaded from user folders.
 - **[SOCFortress Wazuh-Rules](https://github.com/socfortress/Wazuh-Rules)**: the ideas behind the ClickFix/FileFix, TypeLib and Dev Drive checks and the command-line tricks of recent campaigns (the rules here are written from scratch).
 - Ideas from another round of open-source antiviruses, no code copied:
-  - Vigor-AV: the hosts file, policies that forbid system tools, the `.exe` association;
+  - [Vigor-AV](https://github.com/dhehdjebejen-beep/Vigor-AV): the hosts file, policies that forbid system tools, the `.exe` association;
   - [adatech-antivirus](https://github.com/adamu3k/adatech-antivirus): the hosts file;
   - [Vigil](https://github.com/noosmedia/vigil) by noosmedia: missing Windows security updates and a pending restart;
   - [Aegide](https://github.com/AlphaT0p/Aegide) by AlphaT0p: the NTFS change time in the clean-file cache, tying a C2 domain to the connecting process, shortened PowerShell parameters, shadow copy deletion in live command lines, browser native messaging hosts.

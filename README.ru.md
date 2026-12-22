@@ -407,7 +407,7 @@ pwsh -File .\scripts\build-portable.ps1
 - **[Glassbox Antivirus Scanner](https://github.com/AlexKorole/glassbox-antivirus)**, автор AlexKorole (MIT), — идеи проверок испорченной подписи, имён с опечаткой под системные процессы, исполняемых модулей в памяти без файла и DLL из пользовательских папок.
 - **[SOCFortress Wazuh-Rules](https://github.com/socfortress/Wazuh-Rules)** — идеи проверок ClickFix/FileFix, TypeLib, Dev Drive и приёмов в командных строках из свежих кампаний (сами правила написаны заново).
 - Идеи из следующей группы открытых антивирусов, код не копировался:
-  - Vigor-AV — файл hosts, политики, запрещающие системные инструменты, ассоциация `.exe`;
+  - [Vigor-AV](https://github.com/dhehdjebejen-beep/Vigor-AV) — файл hosts, политики, запрещающие системные инструменты, ассоциация `.exe`;
   - [adatech-antivirus](https://github.com/adamu3k/adatech-antivirus) — файл hosts;
   - [Vigil](https://github.com/noosmedia/vigil) (noosmedia) — неустановленные обновления безопасности Windows и ожидающая перезагрузка;
   - [Aegide](https://github.com/AlphaT0p/Aegide) (AlphaT0p) — время изменения записи NTFS в кэше чистых файлов, связь домена C2 с подключённым процессом, сокращённые параметры PowerShell, удаление теневых копий в командных строках процессов, хосты native messaging у браузеров.
