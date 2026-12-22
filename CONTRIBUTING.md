@@ -48,6 +48,7 @@ Analysis (`smoky-analysis`, `smoky-core`) doesn't depend on Windows, so its test
 - **On demand only.** smoky has no background service, tray icon or real-time protection, and features that add them won't be merged.
 - **Read-only MCP.** The MCP server must not delete, restore, quarantine or change anything.
 - **Two languages.** Every UI string has English and Russian versions in `apps/smoky-ui/src/i18n.tsx`. Keep the README and README.ru.md in sync.
+- **Site.** Edit only `site/index.html` and put the translations of new text into `site/i18n/*.json`. `python scripts/build-site.py --check` builds the translated pages and lists what is missing.
 - **Third-party code.** Don't link GPL-2.0-only code such as libclamav into smoky: ClamAV runs as a separate process. New dependencies must be compatible with GPL-3.0.
 - **Comments** in the code are mostly in Russian. You can write new ones in English.
 

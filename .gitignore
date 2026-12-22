@@ -18,3 +18,7 @@ desktop.ini
 # База сигнатур и карантин рядом с exe
 /signatures/
 /quarantine/
+
+# Переводы сайта собирает scripts/build-site.py
+/site/ru/
+/site/zh-CN/

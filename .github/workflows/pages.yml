@@ -8,7 +8,7 @@ name: Site
 on:
   push:
     branches: [main]
-    paths: ["site/**", ".github/workflows/pages.yml"]
+    paths: ["site/**", "scripts/build-site.py", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -41,6 +41,9 @@ jobs:
             echo "::warning::No usable latest release tag ('$tag'), version badge left as is"
           fi
           grep -o '<span class="ver">[^<]*</span>' site/index.html
+      # site/ru/, site/zh-CN/ from index.html and site/i18n/*.json
+      - name: Translated pages
+        run: python3 scripts/build-site.py
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
