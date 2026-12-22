@@ -23,6 +23,7 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 
 ### Fixed
 
+- A third-party antivirus whose files are gone but which is still registered in Windows Security Center is now a WARN when Defender doesn't respond either. Before, it was an INFO, as if the computer were protected.
 - Memory scan: .NET assemblies without a file in the memory of a .NET program are now an INFO instead of a WARN. This is how .NET programs load libraries bundled into their exe. A native module without a file, a .NET assembly in a native process (such as `execute-assembly` into `rundll32`) or a YARA match next to it still give a WARN or higher. Prompted by a report about Intel XTU's service (#72).
 
 ### Security
