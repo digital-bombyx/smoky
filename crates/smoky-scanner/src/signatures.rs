@@ -30,7 +30,7 @@ pub const CUSTOM_DIR: &str = "custom";
 pub enum DbError {
     #[error("{0}: {1}")]
     Io(PathBuf, std::io::Error),
-    #[error("ни одно правило не собралось: {0}")]
+    #[error("{what}: {0}", what = crate::update::tr("no rule could be compiled", "ни одно правило не собралось"))]
     NoRules(String),
 }
 
@@ -232,7 +232,7 @@ pub fn compile(files: &[PathBuf]) -> Result<(yara_x::Rules, Vec<SourceReport>), 
             .flat_map(|r| r.errors.first())
             .next()
             .cloned()
-            .unwrap_or_else(|| "нет файлов правил".into());
+            .unwrap_or_else(|| crate::update::tr("no rule files", "нет файлов правил").into());
         return Err(DbError::NoRules(first));
     }
     Ok((rules, reports))
@@ -241,20 +241,23 @@ pub fn compile(files: &[PathBuf]) -> Result<(yara_x::Rules, Vec<SourceReport>), 
 impl SignatureDb {
     /// Загрузить базу из каталога: из кэша, если он свежий, иначе собрать
     /// заново и обновить кэш.
+    ///
+    /// С правами администратора кэш не читается: он лежит в каталоге
+    /// пользователя, внутри — машинный код, и десериализовать его там, где
+    /// его мог подменить процесс без прав, нельзя. Правила собираются из
+    /// исходников, а свежий кэш пишется для следующего запуска без прав.
     pub fn load(dir: &Path) -> Result<Self, DbError> {
-        Self::load_with(dir, true)
+        Self::load_with(dir, !crate::store::guard::elevated(), true)
     }
 
-    /// Собрать базу из исходников, не читая и не записывая кэш. Для
-    /// процесса с правами администратора: скомпилированный кэш лежит в
-    /// каталоге пользователя, и десериализовать его там, где его мог
-    /// подменить процесс без прав, нельзя.
+    /// Собрать базу из исходников, не читая кэш и ничего не меняя в
+    /// каталоге (для триажа).
     pub fn load_uncached(dir: &Path) -> Result<Self, DbError> {
-        Self::load_with(dir, false)
+        Self::load_with(dir, false, false)
     }
 
-    fn load_with(dir: &Path, use_cache: bool) -> Result<Self, DbError> {
-        if use_cache {
+    fn load_with(dir: &Path, read_cache: bool, write_cache: bool) -> Result<Self, DbError> {
+        if write_cache {
             migrate(dir);
         }
         let files = source_files(dir);
@@ -280,7 +283,7 @@ impl SignatureDb {
         // по mtime: удалённый `custom\x.yar` или файл, скопированный со
         // старой датой, иначе не пересобрали бы кэш
         let key = sources_fingerprint(&files);
-        if use_cache {
+        if read_cache {
             if let Some(rules) = crate::store::read(&cache)
                 .ok()
                 .and_then(|b| b.strip_prefix(key.as_slice()).map(<[u8]>::to_vec))
@@ -300,16 +303,16 @@ impl SignatureDb {
         }
 
         let (rules, sources) = compile(&files)?;
-        // Старые кэши от прошлых версий больше не нужны
-        if let Ok(rd) = std::fs::read_dir(dir) {
-            for e in rd.flatten() {
-                let name = e.file_name().to_string_lossy().into_owned();
-                if name.starts_with("compiled") && e.path() != cache {
-                    let _ = std::fs::remove_file(e.path());
+        if write_cache {
+            // Старые кэши от прошлых версий больше не нужны
+            if let Ok(rd) = std::fs::read_dir(dir) {
+                for e in rd.flatten() {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    if name.starts_with("compiled") && e.path() != cache {
+                        let _ = std::fs::remove_file(e.path());
+                    }
                 }
             }
-        }
-        if use_cache {
             if let Ok(bytes) = rules.serialize() {
                 // Кэш — только ускорение: не записался, и ладно
                 let mut data = key.to_vec();
@@ -418,7 +421,8 @@ mod tests {
         assert_eq!(db.rule_count, 3 + builtin);
         assert!(d.join(compiled_file()).is_file());
 
-        let again = SignatureDb::load(&d).unwrap();
+        // load_with, а не load: тесты в CI идут с правами администратора
+        let again = SignatureDb::load_with(&d, true, true).unwrap();
         assert!(!again.rebuilt);
         assert_eq!(again.rule_count, 3 + builtin);
     }
@@ -445,6 +449,14 @@ mod tests {
         SignatureDb::load(&d).unwrap();
         let db = SignatureDb::load_uncached(&d).unwrap();
         assert!(db.rebuilt);
+        // С правами администратора: кэш не читается, но обновляется
+        std::fs::write(d.join(compiled_file()), b"junk").unwrap();
+        let db = SignatureDb::load_with(&d, false, true).unwrap();
+        assert!(db.rebuilt);
+        assert!(
+            !SignatureDb::load_with(&d, true, true).unwrap().rebuilt,
+            "the cache is written for the next run"
+        );
     }
 
     #[test]

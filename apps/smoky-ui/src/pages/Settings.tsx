@@ -399,6 +399,11 @@ function ClamavSettings() {
           <span className="muted row">
             <Loader2 size={13} className="spin" /> {t("common.loading")}
           </span>
+        ) : found?.refused ? (
+          <>
+            <span style={{ color: "var(--warn)" }}>{t("settings.clamRefused")}</span>
+            <div className="muted mono">{found.path}</div>
+          </>
         ) : found && ver ? (
           <>
             <span style={{ color: noDb ? "var(--warn)" : "var(--clean)" }}>

@@ -470,6 +470,8 @@ add("{} changed since the last check without an update", "{1}: изменили�
 add("{} shrank by more than half in an update: {} → {} files", "{1}: при обновлении файлов стало меньше вдвое и более: было {2}, стало {3}");
 add("No changes to smoky's files ({}) or rule packages ({})", "Файлы smoky ({1}) и пакеты правил ({2}) не изменились");
 add("No changes to smoky's files ({})", "Файлы smoky ({1}) не изменились");
+add("{} have a version that is older than before or dated in the future: {} → {}", "{1}: версия старше прежней или из будущего: {2} → {3}");
+add("DLL files next to smoky that aren't part of release v{}: {}", "Рядом со smoky лежат DLL, которых нет в релизе v{1}: {2}");
 add("No changes to smoky's rule packages ({})", "Пакеты правил ({1}) не изменились");
 add(
   "User rules file {} is not applied with administrator rights — put rules.toml next to smoky.exe instead",
@@ -709,6 +711,14 @@ service(
   "the ClamAV database is not downloaded yet: Settings → ClamAV → Download database (or smoky-cli update-clamav)",
   "база ClamAV ещё не скачана («Настройки → ClamAV»)",
 );
+service(
+  "{} was not started: smoky runs as administrator, and programs without administrator rights can change this file. Run smoky without administrator rights or install ClamAV into Program Files",
+  "{1} не запущен: smoky работает с правами администратора, а этот файл могут изменить программы без прав. Запустите smoky без прав администратора или установите ClamAV в Program Files",
+);
+service("clamscan failed", "clamscan завершился с ошибкой");
+service("no rule could be compiled: {}", (g) => `ни одно правило не собралось: ${serviceRu(g[1])}`);
+service("no rule files", "нет файлов правил");
+service("{}: the folder was replaced with a link", "{1}: папку подменили ссылкой");
 service("ClamAV database is not downloaded", "база ClamAV не скачана");
 service("{}: ClamAV is not bundled here", "{1}: в этой копии нет ClamAV");
 service("no free local port: {}", "нет свободного локального порта: {1}");

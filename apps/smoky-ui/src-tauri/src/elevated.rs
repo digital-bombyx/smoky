@@ -22,6 +22,12 @@ pub const WORKER_FLAG: &str = "--triage-worker";
 /// должен держать окно вечно.
 pub const WORKER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
+/// Режим исполнителя: выгрузить журналы.
+const EXPORT_LOGS: &str = "--export-logs";
+
+/// Сколько исполнитель хранит выгруженные журналы, пока окно собирает архив.
+const LOGS_LEASE: std::time::Duration = std::time::Duration::from_secs(2 * 60 * 60);
+
 /// Сообщение исполнителя окну.
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -38,7 +44,9 @@ pub enum Msg {
         sha256: String,
     },
     /// Журналы для выгрузки специалисту выгружены (режим `--export-logs`).
+    /// Исполнитель ждёт, пока окно их заберёт, и удаляет `dir`.
     Logs {
+        dir: PathBuf,
         entries: Vec<smoky_app::export::LogEntry>,
     },
     Error {
@@ -48,8 +56,9 @@ pub enum Msg {
 
 /// Аргументы исполнителя: `<каталог данных> <канал> [--no-baseline]
 /// [--cancel-file ПУТЬ] [--user-sid SID] [--user-profile ПУТЬ]
-/// [--export-logs КАТАЛОГ --days N]`. С `--export-logs` вместо триажа
-/// выгружает журналы для специалиста в новый каталог. Возвращает код выхода.
+/// [--export-logs --days N]`. С `--export-logs` вместо триажа выгружает
+/// журналы для специалиста в каталог, который создаёт сам: путь от окна
+/// мог бы вести в папку, подменённую ссылкой. Возвращает код выхода.
 pub fn worker(args: &[String]) -> i32 {
     let (Some(data_dir), Some(chan)) = (args.first(), args.get(1)) else {
         return 2;
@@ -66,7 +75,8 @@ pub fn worker(args: &[String]) -> i32 {
     std::env::set_var("SMOKY_DATA_DIR", data_dir);
     // При UAC «через плечо» исполнитель работает от другой учётной записи:
     // HKCU и профиль берём того, кто запустил окно
-    if let Some(sid) = opt("--user-sid") {
+    let user_sid = opt("--user-sid").filter(|s| smoky_app::schedule::valid_sid(s));
+    if let Some(sid) = &user_sid {
         std::env::set_var("SMOKY_USER_SID", sid);
     }
     if let Some(profile) = opt("--user-profile") {
@@ -92,24 +102,32 @@ pub fn worker(args: &[String]) -> i32 {
     let cancel_file = opt("--cancel-file").map(PathBuf::from);
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
 
-    if let Some(dir) = opt("--export-logs") {
+    if args.iter().any(|a| a == EXPORT_LOGS) {
+        let Some(sid) = user_sid else { return 2 };
         let days = opt("--days").and_then(|d| d.parse().ok()).unwrap_or(7);
         let cancelled = || cancel_file.as_deref().is_some_and(Path::exists);
-        let res = smoky_app::export::export_logs(
-            Path::new(&dir),
-            days,
-            &cancelled,
-            &mut |step, total, what| {
+        let res =
+            smoky_app::export::export_logs_for(&sid, days, &cancelled, &mut |step, total, what| {
                 send(&Msg::Progress {
                     step,
                     total,
                     what: what.to_string(),
                 })
-            },
-        );
+            });
         return match res {
-            Ok(entries) => {
-                send(&Msg::Logs { entries });
+            Ok(logs) => {
+                send(&Msg::Logs {
+                    dir: logs.dir.0.clone(),
+                    entries: logs.entries.clone(),
+                });
+                // Удалить каталог окно не может — у него только чтение.
+                // Оно закрывает канал, когда закончило (или закрылось само);
+                // пустые строки в канале оно пропускает
+                let start = std::time::Instant::now();
+                while start.elapsed() < LOGS_LEASE && out.write_all(b"\n").is_ok() {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                drop(logs);
                 0
             }
             Err(e) => {
@@ -140,7 +158,7 @@ pub fn worker(args: &[String]) -> i32 {
         Ok(r) => {
             send(&Msg::Done {
                 report_path: r.report_path.display().to_string(),
-                sha256: file_sha256(&r.report_path).unwrap_or_default(),
+                sha256: r.report_sha256,
             });
             0
         }
@@ -172,11 +190,6 @@ fn read_new(data: &[u8], pos: &mut usize) -> Vec<Msg> {
 
 /// Префикс имени канала.
 const PIPE_PREFIX: &str = r"\\.\pipe\smoky-triage-";
-
-fn file_sha256(path: &Path) -> std::io::Result<String> {
-    use sha2::{Digest, Sha256};
-    Ok(hex::encode(Sha256::digest(std::fs::read(path)?)))
-}
 
 /// Отчёт исполнителя, сверенный с хэшем из канала.
 pub struct Verified {
@@ -252,7 +265,7 @@ pub fn run(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Verified, String> {
     let extra = if no_baseline { " --no-baseline" } else { "" };
-    match spawn_worker(extra, progress, cancelled)? {
+    match spawn_worker(extra, progress, cancelled)?.0 {
         Msg::Done {
             report_path,
             sha256,
@@ -262,35 +275,65 @@ pub fn run(
     }
 }
 
-/// Выгрузить журналы для специалиста с правами в новый каталог `dir`.
-/// Хэши файлов из ответа сверяются потом при упаковке.
+/// Выгрузить журналы для специалиста с правами. Они лежат в каталоге
+/// исполнителя, пока жив [`Lease`]: не бросать его до конца упаковки.
 #[cfg(windows)]
 pub fn run_export_logs(
-    dir: &Path,
     days: u32,
     progress: &mut dyn FnMut(usize, usize, &str),
     cancelled: &dyn Fn() -> bool,
-) -> Result<Vec<smoky_app::export::LogEntry>, String> {
-    let extra = format!(" --export-logs {} --days {days}", quote(dir));
-    match spawn_worker(&extra, progress, cancelled)? {
-        Msg::Logs { entries } => Ok(entries),
+) -> Result<(smoky_app::export::PreparedLogs, Lease), String> {
+    let extra = format!(" {EXPORT_LOGS} --days {days}");
+    let (msg, lease) = spawn_worker(&extra, progress, cancelled)?;
+    match msg {
+        Msg::Logs { dir, entries } => Ok((
+            smoky_app::export::PreparedLogs {
+                dir: dir.join("logs"),
+                entries,
+            },
+            lease,
+        )),
         Msg::Error { message } => Err(message),
         _ => Err("@triage_no_result".into()),
     }
 }
 
+/// Хэндл, который закрывается сам.
+#[cfg(windows)]
+struct Owned(windows::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl Drop for Owned {
+    fn drop(&mut self) {
+        // SAFETY: хэндл наш и закрывается один раз.
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
+/// Канал к исполнителю. Закрылся — исполнитель удаляет свои временные файлы
+/// и завершается.
+#[cfg(windows)]
+pub struct Lease {
+    _pipe: Owned,
+}
+
+#[cfg(not(windows))]
+pub struct Lease;
+
 /// Запустить копию `smoky.exe` исполнителем через UAC с аргументами `extra`
-/// и слушать канал, пока она не завершится. Возвращает итоговое сообщение.
+/// и слушать канал, пока она не завершится или не отдаст журналы.
+/// Возвращает итоговое сообщение и канал.
 #[cfg(windows)]
 fn spawn_worker(
     extra: &str,
     progress: &mut dyn FnMut(usize, usize, &str),
     cancelled: &dyn Fn() -> bool,
-) -> Result<Msg, String> {
+) -> Result<(Msg, Lease), String> {
     use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::Foundation::{
-        CloseHandle, ERROR_BROKEN_PIPE, ERROR_CANCELLED, ERROR_NO_DATA, ERROR_PIPE_CONNECTED,
-        HANDLE, WAIT_OBJECT_0,
+        ERROR_BROKEN_PIPE, ERROR_CANCELLED, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, WAIT_OBJECT_0,
     };
     use windows::Win32::Storage::FileSystem::{
         ReadFile, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND,
@@ -304,16 +347,6 @@ fn spawn_worker(
         ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
     };
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
-
-    struct Owned(HANDLE);
-    impl Drop for Owned {
-        fn drop(&mut self) {
-            // SAFETY: хэндл наш и закрывается один раз.
-            unsafe {
-                let _ = CloseHandle(self.0);
-            }
-        }
-    }
 
     let chan = format!("{PIPE_PREFIX}{}", uuid::Uuid::new_v4().simple());
     // SAFETY: имя живёт до конца вызова; хэндл закрывает Owned.
@@ -432,7 +465,8 @@ fn spawn_worker(
                 }
             }
         }
-        if finished {
+        // Отдав журналы, исполнитель ждёт закрытия канала
+        if finished || matches!(result, Some(Msg::Logs { .. })) {
             break;
         }
         if started.elapsed() > WORKER_TIMEOUT {
@@ -441,7 +475,9 @@ fn spawn_worker(
         }
     }
     let _ = std::fs::remove_file(&cancel_file);
-    result.ok_or_else(|| "@triage_no_result".into())
+    result
+        .map(|m| (m, Lease { _pipe: pipe }))
+        .ok_or_else(|| "@triage_no_result".into())
 }
 
 /// Аргумент, по которому `smoky.exe` включает журналирование или
@@ -626,11 +662,10 @@ pub fn run(
 
 #[cfg(not(windows))]
 pub fn run_export_logs(
-    _dir: &Path,
     _days: u32,
     _progress: &mut dyn FnMut(usize, usize, &str),
     _cancelled: &dyn Fn() -> bool,
-) -> Result<Vec<smoky_app::export::LogEntry>, String> {
+) -> Result<(smoky_app::export::PreparedLogs, Lease), String> {
     Err("@windows_only".into())
 }
 
@@ -664,6 +699,9 @@ mod tests {
             }]
         );
         assert!(read_new(full.as_bytes(), &mut pos).is_empty());
+        // Пустые строки исполнителя, который ждёт окно, — не сообщения
+        let waiting = format!("{full}\n\n");
+        assert!(read_new(waiting.as_bytes(), &mut pos).is_empty());
     }
 
     #[test]

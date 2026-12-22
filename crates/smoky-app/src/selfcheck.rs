@@ -94,6 +94,27 @@ pub fn check_own_files(dir: &Path, list: &FileList) -> OwnFiles {
     out
 }
 
+/// DLL рядом с `smoky.exe`, которых нет в списке релиза. Windows ищет
+/// библиотеки сначала в папке программы, поэтому чужая DLL там
+/// загрузилась бы в smoky. Программы (`.exe`) не считаем: smoky их не
+/// запускает, а портативную копию часто распаковывают в «Загрузки».
+pub fn unknown_dlls(dir: &Path, list: &FileList) -> Vec<String> {
+    let known: BTreeSet<String> = list.keys().map(|k| k.to_lowercase()).collect();
+    let mut out: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_file())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| {
+            let n = n.to_lowercase();
+            n.ends_with(".dll") && !known.contains(&n)
+        })
+        .collect();
+    out.sort();
+    out
+}
+
 fn list_cache(state: &Path) -> PathBuf {
     state.join(format!("release-files-{}.sha256", smoky_core::VERSION))
 }
@@ -200,7 +221,9 @@ fn saved_list(state: &Path, key: Option<&VerifyingKey>) -> Option<ListSource> {
 /// Снимок пакета правил.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PackageState {
-    /// Версия и время загрузки из описания пакета: меняется при обновлении.
+    /// Версия из описания пакета: меняется при обновлении. Время загрузки
+    /// в неё не входит (кроме списков abuse.ch, у которых версии нет):
+    /// иначе подмену правил скрыла бы новая дата в том же файле.
     pub stamp: String,
     pub files: usize,
     pub bytes: u64,
@@ -216,6 +239,9 @@ pub struct Package {
     include: fn(&str) -> bool,
     /// Версия пакета; `None` — пакет не установлен.
     stamp: fn(&Path) -> Option<String>,
+    /// `stamp` — версия с датой выпуска: назад она не идёт и из будущего не
+    /// бывает.
+    versioned: bool,
     /// Сравнивать содержимое. У баз ClamAV — нет: их подпись проверяет
     /// сам ClamAV, а обновляет freshclam без отметки smoky.
     content: bool,
@@ -238,26 +264,27 @@ pub fn packages() -> Vec<Package> {
             name: "YARA rules",
             dir: paths::signatures_dir(),
             // Свои правила пользователя (`custom\`) и кэш компиляции меняются
-            // без обновления пакета
-            include: |rel| !rel.contains('/') && !rel.starts_with("compiled-"),
+            // без обновления пакета. `info.json` — с датой загрузки
+            include: |rel| {
+                !rel.contains('/')
+                    && !rel.starts_with("compiled-")
+                    && rel != smoky_scanner::signatures::INFO_FILE
+            },
             stamp: |dir| {
                 json_stamp(
                     &dir.join(smoky_scanner::signatures::INFO_FILE),
-                    &["package", "version", "downloaded"],
+                    &["package", "version"],
                 )
             },
+            versioned: true,
             content: true,
         },
         Package {
             name: "Sigma rules",
             dir: paths::sigma_dir(),
-            include: |rel| !rel.starts_with('.'),
-            stamp: |dir| {
-                json_stamp(
-                    &dir.join(smoky_scanner::sigma_update::INFO_FILE),
-                    &["tag", "downloaded"],
-                )
-            },
+            include: |rel| !rel.starts_with('.') && rel != smoky_scanner::sigma_update::INFO_FILE,
+            stamp: |dir| json_stamp(&dir.join(smoky_scanner::sigma_update::INFO_FILE), &["tag"]),
+            versioned: true,
             content: true,
         },
         Package {
@@ -265,6 +292,9 @@ pub fn packages() -> Vec<Package> {
             dir: paths::ioc_dir(),
             include: |rel| rel == smoky_scanner::ioc::IOC_FILE || rel == smoky_core::hashdb::FILE,
             stamp: |dir| json_stamp(&dir.join(smoky_scanner::ioc::IOC_FILE), &["updated"]),
+            // Дата — единственная отметка: подмену с новой датой отсюда не
+            // отличить от обновления
+            versioned: false,
             content: true,
         },
         Package {
@@ -277,6 +307,7 @@ pub fn packages() -> Vec<Package> {
                         .any(|e| rel.to_ascii_lowercase().ends_with(e))
             },
             stamp: |_| Some(String::new()),
+            versioned: false,
             content: false,
         },
     ]
@@ -335,6 +366,32 @@ pub enum Problem {
     Changed,
     /// После обновления файлов или байт меньше вдвое.
     Shrank,
+    /// Версия старше прошлой или из будущего: загрузка smoky такую не
+    /// ставит, а версия из будущего остановила бы и обновления.
+    BadVersion,
+}
+
+/// Дата выпуска в отметке: первая `ГГГГ-ММ-ДД` или `ГГГГММДД`
+/// (`"core"|"20261129"`, `"r2026-07-01"`), и всё, что до неё, — вид пакета.
+/// Снимки прошлых версий smoky, где дальше идёт время загрузки, тоже
+/// читаются.
+fn version_date(stamp: &str) -> Option<(&str, chrono::NaiveDate)> {
+    let at = stamp.find(|c: char| c.is_ascii_digit())?;
+    let (kind, rest) = stamp.split_at(at);
+    let rest = rest.split(['"', '|']).next()?;
+    let digits: String = rest.chars().filter(|c| *c != '-').collect();
+    let date = chrono::NaiveDate::parse_from_str(digits.get(..8)?, "%Y%m%d").ok()?;
+    Some((kind, date))
+}
+
+/// Версия новее сегодняшнего дня (с запасом на часовой пояс) или старше
+/// прошлой у того же вида пакета.
+fn bad_version(old: &str, new: &str, today: chrono::NaiveDate) -> bool {
+    let Some((kind, date)) = version_date(new) else {
+        return false;
+    };
+    date > today + chrono::Days::new(2)
+        || version_date(old).is_some_and(|(k, d)| k == kind && date < d)
 }
 
 /// Сравнить снимок пакета с прошлым.
@@ -385,7 +442,11 @@ pub fn check_packages(state: &Path, list: &[Package], save: bool) -> Vec<Package
     for p in list {
         let old = saved.get(p.name).cloned();
         let new = snapshot(p);
-        let problem = compare(old.as_ref(), new.as_ref(), p.content);
+        let problem = compare(old.as_ref(), new.as_ref(), p.content).or_else(|| {
+            let (o, n) = (old.as_ref()?, new.as_ref()?);
+            (p.versioned && bad_version(&o.stamp, &n.stamp, chrono::Local::now().date_naive()))
+                .then_some(Problem::BadVersion)
+        });
         if problem.is_none() {
             match &new {
                 Some(n) => {
@@ -414,6 +475,30 @@ pub fn check_packages(state: &Path, list: &[Package], save: bool) -> Vec<Package
 }
 
 // ------------------------------------------------------------------ находки
+
+/// Отметка пакета для сообщения: `"core"|"20261129"` → `core 20261129`.
+fn plain_stamp(s: Option<&PackageState>) -> String {
+    s.map(|s| s.stamp.replace('"', "").replace('|', " "))
+        .unwrap_or_default()
+}
+
+/// Что обновилось с прошлой проверки: в данные находки, без отдельной
+/// строки в отчёте на каждое обычное обновление.
+fn updated(packages: &[PackageResult]) -> Vec<serde_json::Value> {
+    packages
+        .iter()
+        .filter(|p| p.problem.is_none())
+        .filter_map(|p| Some((&p.name, p.before.as_ref()?, p.after.as_ref()?)))
+        .filter(|(_, b, a)| b.stamp != a.stamp)
+        .map(|(name, b, a)| {
+            serde_json::json!({
+                "package": name,
+                "before": plain_stamp(Some(b)),
+                "after": plain_stamp(Some(a)),
+            })
+        })
+        .collect()
+}
 
 /// Находки самопроверки для отчёта.
 pub fn findings(
@@ -445,7 +530,26 @@ pub fn findings(
                         "checked": r.checked,
                     })),
                 );
-            } else if r.checked == 0 {
+            }
+            let dlls = unknown_dlls(exe_dir, &list);
+            if !dlls.is_empty() {
+                out.push(
+                    Finding::new(
+                        CATEGORY,
+                        Severity::Warn,
+                        format!(
+                            "DLL files next to smoky that aren't part of release v{}: {}",
+                            smoky_core::VERSION,
+                            dlls.join(", ")
+                        ),
+                    )
+                    .with_data(serde_json::json!({
+                        "dir": exe_dir.display().to_string(),
+                        "unknown": dlls,
+                    })),
+                );
+            }
+            if r.checked == 0 {
                 out.push(Finding::new(
                     CATEGORY,
                     Severity::Info,
@@ -506,6 +610,12 @@ pub fn findings(
                 p.before.as_ref().map_or(0, |b| b.files),
                 p.after.as_ref().map_or(0, |a| a.files),
             ),
+            Problem::BadVersion => format!(
+                "{} have a version that is older than before or dated in the future: {} → {}",
+                p.name,
+                plain_stamp(p.before.as_ref()),
+                plain_stamp(p.after.as_ref()),
+            ),
         };
         out.push(
             Finding::new(CATEGORY, Severity::Warn, msg).with_data(serde_json::json!({
@@ -530,8 +640,10 @@ pub fn findings(
             _ => format!("No changes to smoky's rule packages ({compared})"),
         };
         out.push(
-            Finding::new(CATEGORY, Severity::Info, msg)
-                .with_data(serde_json::json!({ "state_protected": protected })),
+            Finding::new(CATEGORY, Severity::Info, msg).with_data(serde_json::json!({
+                "state_protected": protected,
+                "updated": updated(packages),
+            })),
         );
     }
     out
@@ -732,12 +844,90 @@ mod tests {
         );
     }
 
+    #[test]
+    fn versions_do_not_go_back_or_into_the_future() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();
+        let bad = |o: &str, n: &str| bad_version(o, n, today);
+        assert!(!bad(r#""core"|"20261129""#, r#""core"|"20261206""#));
+        assert!(!bad(r#""r2026-07-01""#, r#""r2026-07-01""#));
+        assert!(bad(r#""core"|"20261129""#, r#""core"|"20261101""#));
+        assert!(bad(r#""r2026-07-01""#, r#""r2026-06-01""#));
+        assert!(bad(r#""r2026-07-01""#, r#""r2099-01-01""#));
+        // Другой пакет может быть старше; завтрашняя дата — часовой пояс
+        assert!(!bad(r#""full"|"20261129""#, r#""core"|"20261101""#));
+        assert!(!bad(r#""core"|"20261129""#, r#""core"|"20261224""#));
+        // Снимок прошлой версии smoky: дальше — время загрузки
+        let old = r#""r2026-07-01"|"2026-12-01T10:00:00+07:00""#;
+        assert!(!bad(old, r#""r2026-07-01""#));
+        assert!(bad(old, r#""r2026-06-01""#));
+        // Без даты сравнивать нечего
+        assert!(!bad("", ""));
+        assert!(!bad(r#""core"|"unknown""#, r#""core"|"unknown""#));
+    }
+
+    /// Новая дата загрузки не выдаёт подмену за обновление, а само
+    /// обновление лишней строки в отчёт не добавляет.
+    #[test]
+    fn download_date_does_not_hide_a_change() {
+        let sigma = packages().remove(1);
+        assert_eq!(sigma.name, "Sigma rules");
+        let (st, pk) = (tmp("date"), tmp("date-pkg"));
+        let p = [Package {
+            dir: pk.clone(),
+            ..sigma
+        }];
+        let info = |tag: &str, when: &str| {
+            std::fs::write(
+                pk.join(smoky_scanner::sigma_update::INFO_FILE),
+                format!(r#"{{"tag":"{tag}","downloaded":"{when}"}}"#),
+            )
+            .unwrap();
+        };
+        std::fs::write(pk.join("a.yml"), "x").unwrap();
+        info("r2026-07-01", "2026-12-01");
+        check_packages(&st, &p, true);
+        // Скачали ту же версию ещё раз
+        info("r2026-07-01", "2026-12-02");
+        assert!(check_packages(&st, &p, true)[0].problem.is_none());
+        // Правило подменили и поставили новую дату
+        std::fs::write(pk.join("a.yml"), "y").unwrap();
+        info("r2026-07-01", "2026-12-03");
+        assert_eq!(
+            check_packages(&st, &p, true)[0].problem,
+            Some(Problem::Changed)
+        );
+        // Настоящее обновление: одна строка «No changes», версии — в данных
+        info("r2026-08-01", "2026-12-04");
+        let r = check_packages(&st, &p, true);
+        assert!(r[0].problem.is_none());
+        let f = findings(&st, ListSource::NotOfficial, &r, true);
+        assert_eq!(f.len(), 2);
+        assert_eq!(f[1].data["updated"][0]["after"], "r2026-08-01");
+        std::fs::remove_dir_all(&st).unwrap();
+        std::fs::remove_dir_all(&pk).unwrap();
+    }
+
+    #[test]
+    fn foreign_dll_next_to_the_exe_is_reported() {
+        let d = tmp("dll");
+        for n in ["smoky.exe", "Known.dll", "version.DLL", "other.exe"] {
+            std::fs::write(d.join(n), "x").unwrap();
+        }
+        let list = parse_file_list(&format!("{0}  smoky.exe\n{0}  known.dll\n", sha("x")));
+        assert_eq!(unknown_dlls(&d, &list), ["version.DLL"]);
+        let f = findings(&d, ListSource::Loaded(list), &[], false);
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].severity, Severity::Warn);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     fn sigma_like(dir: &Path) -> Package {
         Package {
             name: "Test rules",
             dir: dir.to_path_buf(),
             include: |rel| !rel.starts_with('.'),
             stamp: |dir| json_stamp(&dir.join("version.json"), &["tag"]),
+            versioned: true,
             content: true,
         }
     }

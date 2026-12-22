@@ -123,6 +123,8 @@ impl TriageOptions {
 pub struct TriageResult {
     pub report: Report,
     pub report_path: PathBuf,
+    /// SHA-256 записанного `scan.json` (см. [`reports::Saved`]).
+    pub report_sha256: String,
     pub snapshot: SystemSnapshot,
 }
 
@@ -239,10 +241,14 @@ pub fn triage(
         findings,
         targets: Vec::new(),
     };
-    let report_path = reports::save(&scans, reports::Kind::Triage, &report)?;
+    let saved = reports::save(&scans, reports::Kind::Triage, &report)?;
+    if paths::state_trusted() && opts.out_dir.is_none() {
+        schedule::save_alerts(&state, &report);
+    }
     Ok(TriageResult {
         report,
-        report_path,
+        report_path: saved.path,
+        report_sha256: saved.sha256,
         snapshot,
     })
 }
@@ -402,7 +408,7 @@ pub fn scan_event_logs(
         targets: paths.iter().map(|p| p.display().to_string()).collect(),
     };
     let scans = opts.out_dir.clone().unwrap_or_else(paths::scans_dir);
-    let report_path = reports::save(&scans, reports::Kind::LogScan, &report)?;
+    let report_path = reports::save(&scans, reports::Kind::LogScan, &report)?.path;
     Ok(LogScanResult {
         report,
         report_path,
@@ -558,6 +564,9 @@ pub fn clamav_from_settings(s: &settings::Settings) -> Option<smoky_scanner::cla
 /// Какой ClamAV будет проверять файлы. Свой путь в настройках — тот
 /// `clamscan`; иначе ClamAV из комплекта smoky; нет комплекта (сборка
 /// разработчика) — установленный в Program Files или PATH.
+///
+/// С правами администратора — только комплект рядом с exe или программа из
+/// Program Files; другой ClamAV возвращается с `refused` и не запускается.
 pub fn clamav_status(custom: &str) -> Option<smoky_scanner::clamav::ClamInfo> {
     if !custom.trim().is_empty() {
         return smoky_scanner::clamav::detect(Some(custom));
@@ -570,6 +579,7 @@ pub fn clamav_status(custom: &str) -> Option<smoky_scanner::clamav::ClamInfo> {
             version: smoky_scanner::clamd::version(&p).unwrap_or_else(|| "ClamAV".into()),
             bundled: true,
             has_db,
+            refused: false,
         });
     }
     smoky_scanner::clamav::detect(None)
@@ -629,6 +639,10 @@ pub struct ScanFilesResult {
     pub report: Report,
     pub report_path: PathBuf,
     pub summary: ScanSummary,
+    /// Найденные файлы, которым доверяет пользователь: в `summary` их нет.
+    pub trusted_skipped: usize,
+    /// Совпадения в правилах Sigma самой smoky: в `summary` их нет.
+    pub own_rules_ignored: usize,
 }
 
 /// Через сколько дней база сигнатур считается устаревшей. YARA Forge
@@ -646,7 +660,8 @@ pub fn db_stale(db: &SignatureDb) -> bool {
     db_age_days(db).is_none_or(|d| d >= DB_STALE_DAYS)
 }
 
-/// Загрузить базу сигнатур (из кэша или собрать).
+/// Загрузить базу сигнатур: из кэша или, с правами администратора, собрать
+/// заново (см. [`SignatureDb::load`]).
 pub fn load_db(db_dir: Option<&Path>) -> Result<SignatureDb> {
     let dir = db_dir.map_or_else(paths::signatures_dir, Path::to_path_buf);
     Ok(SignatureDb::load(&dir)?)
@@ -839,7 +854,9 @@ pub fn scan_files(
         .filter(|_| !summary.cancelled && !clam_builtin)
     {
         progress("ClamAV", 0, list.len(), Path::new(""));
-        let result = if clam.bundled && !clam.has_db {
+        let result = if clam.refused {
+            Err(clam.refused_text())
+        } else if clam.bundled && !clam.has_db {
             Err("the ClamAV database is not downloaded yet: Settings → ClamAV → Download database (or smoky-cli update-clamav)".to_string())
         } else if clam.bundled {
             scan_with_clamd(&list, opts, progress)
@@ -879,14 +896,15 @@ pub fn scan_files(
     }
 
     // Доверенные пользователем файлы убираем до отчёта и карантина
-    let before = summary.detections.len();
-    summary.detections.retain(|d| {
-        !opts
-            .trusted_sha256
-            .iter()
-            .any(|t| t.eq_ignore_ascii_case(&d.sha256))
-    });
-    let trusted_skipped = before - summary.detections.len();
+    let (trusted, detections): (Vec<_>, Vec<_>) = std::mem::take(&mut summary.detections)
+        .into_iter()
+        .partition(|d| {
+            opts.trusted_sha256
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case(&d.sha256))
+        });
+    summary.detections = detections;
+    let trusted_skipped = trusted.len();
 
     // Собственные правила Sigma — не угроза и не должны уйти в карантин
     let rules_dir = paths::sigma_dir().join("rules");
@@ -924,13 +942,20 @@ pub fn scan_files(
         );
     }
     if trusted_skipped > 0 {
+        // Что именно пропущено: доверие записано в файле пользователя, и
+        // свой файл туда могла добавить не только его рука
+        let files: Vec<_> = trusted
+            .iter()
+            .take(200)
+            .map(|d| serde_json::json!({ "path": d.path, "sha256": d.sha256 }))
+            .collect();
         findings.push(
             Finding::new(
                 "File Scan",
                 Severity::Info,
                 format!("{trusted_skipped} trusted file(s) skipped"),
             )
-            .with_data(serde_json::json!({ "trusted_skipped": trusted_skipped })),
+            .with_data(serde_json::json!({ "trusted_skipped": trusted_skipped, "files": files })),
         );
     }
     if opts.quarantine_alerts {
@@ -975,11 +1000,13 @@ pub fn scan_files(
         targets: targets.iter().map(|t| t.display().to_string()).collect(),
     };
     let scans = opts.out_dir.clone().unwrap_or_else(paths::scans_dir);
-    let report_path = reports::save(&scans, reports::Kind::FileScan, &report)?;
+    let report_path = reports::save(&scans, reports::Kind::FileScan, &report)?.path;
     Ok(ScanFilesResult {
         report,
         report_path,
         summary,
+        trusted_skipped,
+        own_rules_ignored: own.len(),
     })
 }
 

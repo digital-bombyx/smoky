@@ -558,14 +558,16 @@ mod tests {
             "fd00::1",
             "::ffff:127.0.0.1",
         ] {
-            let mut snap = SystemSnapshot::default();
-            snap.connections = vec![conn(stub, 443, TcpState::Established)];
-            snap.dns = vec![DnsEntry {
-                entry: "c2.evil-example.net".into(),
-                name: "c2.evil-example.net".into(),
-                data: stub.into(),
-                ttl: 60,
-            }];
+            let snap = SystemSnapshot {
+                connections: vec![conn(stub, 443, TcpState::Established)],
+                dns: vec![DnsEntry {
+                    entry: "c2.evil-example.net".into(),
+                    name: "c2.evil-example.net".into(),
+                    data: stub.into(),
+                    ttl: 60,
+                }],
+                ..Default::default()
+            };
             let f = check(&snap, &set());
             // Запрос имени остаётся находкой, соединения — нет
             assert_eq!(f.len(), 1, "{stub}: {f:#?}");

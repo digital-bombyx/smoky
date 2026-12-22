@@ -302,6 +302,9 @@ export interface ClamInfo {
   bundled: boolean;
   /** База сигнатур скачана. */
   has_db: boolean;
+  /** Не запускается: smoky работает с правами администратора, а этот файл
+   *  могут подменить программы без прав. */
+  refused: boolean;
 }
 
 /** Правила Sigma (пакет Core SigmaHQ) для проверки журналов событий. */
