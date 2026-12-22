@@ -684,6 +684,23 @@ fn scan_with_clamd(
     Ok(out.hits)
 }
 
+/// Скачанное правило Sigma самой smoky: в нём перечислены признаки
+/// вредоносов, и правила YARA находят их в тексте. Мало лежать в папке
+/// правил (туда может писать и вредонос): файл должен быть `.yml` и целиком
+/// разбираться как правило Sigma.
+fn is_own_sigma_rule(path: &Path, rules_dir: &Path) -> bool {
+    const MAX_SIZE: u64 = 512 * 1024;
+    let (Ok(path), Ok(dir)) = (path.canonicalize(), rules_dir.canonicalize()) else {
+        return false;
+    };
+    path.starts_with(dir)
+        && path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("yml"))
+        && path.metadata().is_ok_and(|m| m.len() <= MAX_SIZE)
+        && std::fs::read_to_string(&path).is_ok_and(|t| smoky_sigma::convert::is_rule_file(&t))
+}
+
 /// Проверить файлы и папки. `progress(проверено, всего, файл)`.
 pub fn scan_files(
     targets: &[PathBuf],
@@ -838,8 +855,36 @@ pub fn scan_files(
     });
     let trusted_skipped = before - summary.detections.len();
 
+    // Собственные правила Sigma — не угроза и не должны уйти в карантин
+    let rules_dir = paths::sigma_dir().join("rules");
+    let (own, detections): (Vec<_>, Vec<_>) = std::mem::take(&mut summary.detections)
+        .into_iter()
+        .partition(|d| is_own_sigma_rule(Path::new(&d.path), &rules_dir));
+    summary.detections = detections;
+
     let mut findings = smoky_scanner::scan::findings(&summary);
     findings.extend(extra);
+    if !own.is_empty() {
+        let data: Vec<_> = own
+            .iter()
+            .take(200)
+            .map(|d| {
+                let rules: Vec<_> = d.matches.iter().map(|m| &m.rule).collect();
+                serde_json::json!({ "path": d.path, "sha256": d.sha256, "rules": rules })
+            })
+            .collect();
+        findings.push(
+            Finding::new(
+                "File Scan",
+                Severity::Info,
+                format!(
+                    "Matches in smoky's own Sigma rules ignored: {} file(s) — the rules quote signs of malware",
+                    own.len()
+                ),
+            )
+            .with_data(data),
+        );
+    }
     if trusted_skipped > 0 {
         findings.push(
             Finding::new(
@@ -932,5 +977,38 @@ mod community_tests {
         if !smoky_core::community::SIGMA.is_empty() {
             assert!(engine.rules().len() + engine.correlations().len() > before);
         }
+    }
+}
+
+#[cfg(test)]
+mod own_rules_tests {
+    use super::is_own_sigma_rule;
+
+    #[test]
+    fn only_real_rules_in_the_rules_folder_are_own() {
+        let d = std::env::temp_dir().join(format!("smoky-own-sigma-{}", std::process::id()));
+        let rules = d.join("rules");
+        std::fs::create_dir_all(rules.join("windows")).unwrap();
+        let rule = "title: Miner\nlogsource:\n    category: process_creation\ndetection:\n    selection:\n        CommandLine|contains: 'stratum+tcp://'\n    condition: selection\n";
+        let put = |p: std::path::PathBuf, text: &str| {
+            std::fs::write(&p, text).unwrap();
+            p
+        };
+        let good = put(rules.join("windows").join("a.yml"), rule);
+        assert!(is_own_sigma_rule(&good, &rules));
+        // Не правило, правило с довеском, другое расширение, другая папка
+        for (p, text) in [
+            (rules.join("b.yml"), "powershell -enc AAAA".to_owned()),
+            (
+                rules.join("c.yml"),
+                format!("{rule}---\npowershell -enc AAAA\n"),
+            ),
+            (rules.join("d.ps1"), rule.to_owned()),
+            (d.join("e.yml"), rule.to_owned()),
+        ] {
+            let p = put(p, &text);
+            assert!(!is_own_sigma_rule(&p, &rules), "{}", p.display());
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

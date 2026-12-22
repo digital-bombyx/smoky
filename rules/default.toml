@@ -531,6 +531,217 @@ mitre = "T1105"
 score = 20
 all = ["download", "launch"]
 
+[office]
+# Документы Office и RTF: исходники макросов VBA и строки, которые
+# собирает document.rs (@template, @object, @external, @dde, @xlm,
+# @xlm-auto, @package, @rtf-autoload). Нормализация и оценка — как у
+# [scripts]. Макрос сам по себе не находка: в рабочих документах их много.
+report_score = 50
+max_score = 75
+
+[[office.indicators]]
+id = "auto_run"
+reason = "Macro runs by itself when the document is opened or closed"
+mitre = "T1204.002"
+score = 10
+pattern = '\bsub\s+(?:autoopen|autoexec|autoclose|autonew|auto_open|auto_close|document_open|document_close|document_new|workbook_open|workbook_activate|workbook_beforeclose|\w+_painted|\w+_layout)\b'
+
+[[office.indicators]]
+id = "launch"
+reason = "Macro starts programs"
+mitre = "T1059.005"
+score = 15
+pattern = '\bshell\s*\(|\bshell\s+["a-z]|wscript\.shell|shell\.application|win32_process|shellexecute|createprocess'
+
+[[office.indicators]]
+id = "interpreter"
+reason = "Macro calls PowerShell, cmd or another command interpreter"
+mitre = "T1059"
+score = 15
+pattern = '\bpowershell\b|\bpwsh\b|\bmshta\b|\bcertutil\b|\bregsvr32\b|\brundll32\b|\bbitsadmin\b|\bwmic\b|\bcmd(?:\.exe)?\s+/[ck]\b|\b[cw]script(?:\.exe)?\s+["/a-z]'
+
+[[office.indicators]]
+id = "download"
+reason = "Macro downloads data from the internet"
+mitre = "T1105"
+score = 10
+pattern = 'urldownloadtofile|(?:msxml2|microsoft)\.(?:server)?xmlhttp|winhttp\.winhttprequest|internetopenurl'
+
+[[office.indicators]]
+id = "drop"
+reason = "Macro writes a program or script to disk"
+mitre = "T1105"
+score = 10
+pattern = 'savetofile|\.(?:exe|dll|scr|ps1|vbs|js|hta|bat)"'
+
+[[office.indicators]]
+id = "memory"
+reason = "Macro runs code in memory (Win32 API)"
+mitre = "T1055"
+score = 35
+pattern = '\b(?:nt)?(?:virtualalloc|allocatevirtualmemory)(?:ex)?\b|\bcreate(?:remote)?thread\b|\bwriteprocessmemory\b|\bqueueuserapc\b'
+
+[[office.indicators]]
+id = "obfuscated"
+reason = "Macro hides its strings"
+mitre = "T1027"
+score = 10
+pattern = 'strreverse\s*\(|(?:chrw?\$?\s*\([^()\n]{1,24}\)\s*[&+]\s*){6}'
+
+[[office.indicators]]
+id = "macro_security"
+reason = "Macro turns off Office macro protection"
+mitre = "T1562.001"
+score = 50
+pattern = '\baccessvbom\b|\bvbawarnings\b'
+
+[[office.indicators]]
+id = "remote_template"
+reason = "Loads a template from a remote address when opened"
+mitre = "T1221"
+score = 60
+pattern = '@template (?:https?://|\\\\\S+@(?:ssl|\d+))'
+
+[[office.indicators]]
+id = "remote_object"
+reason = "Loads a web page as an object when opened"
+mitre = "T1221"
+score = 65
+pattern = '@(?:object|external) (?:mhtml:|x-usc:|https?://\S+(?:!|\.hta\b|\.html?\b))'
+
+[[office.indicators]]
+id = "protocol_handler"
+reason = "Uses a Windows protocol abused to run commands (ms-msdt, search-ms)"
+mitre = "T1203"
+score = 70
+pattern = '@\w+ [^\n]*\b(?:ms-msdt|search-ms):'
+
+[[office.indicators]]
+id = "dde"
+reason = "Runs a command through DDE when opened"
+mitre = "T1559.002"
+score = 65
+pattern = '@dde [^\n]*\b(?:cmd|powershell|pwsh|mshta|msiexec|regsvr32|rundll32|certutil|wscript|cscript|bitsadmin)\b'
+
+[[office.indicators]]
+id = "package"
+reason = "Contains an embedded program or script"
+mitre = "T1204.002"
+score = 65
+pattern = '@package [^\n]*\.(?:exe|dll|scr|com|pif|cpl|msi|ps1|vbs|vbe|js|jse|wsf|hta|bat|cmd|lnk|jar)\s*\n'
+
+[[office.indicators]]
+id = "rtf_autoload"
+reason = "Embedded object loads by itself when the document is opened"
+mitre = "T1203"
+score = 55
+pattern = '@rtf-autoload'
+
+[[office.indicators]]
+id = "xlm_auto"
+reason = "Excel 4.0 macro runs by itself when the workbook is opened"
+mitre = "T1204.002"
+score = 10
+pattern = '@xlm-auto'
+
+[[office.indicators]]
+id = "xlm_exec"
+reason = "Excel 4.0 macro starts programs or calls Windows functions"
+mitre = "T1059.005"
+score = 30
+pattern = '@xlm [^\n]*\b(?:exec|call|register)\s*\('
+
+[[office.combos]]
+id = "auto_launch"
+reason = "Opening the document starts a program"
+mitre = "T1204.002"
+score = 40
+all = ["auto_run", "launch"]
+
+[[office.combos]]
+id = "auto_download"
+reason = "Opening the document downloads and saves a file"
+mitre = "T1105"
+score = 40
+all = ["auto_run", "download", "drop"]
+
+[[office.combos]]
+id = "auto_memory"
+reason = "Opening the document runs code in memory"
+mitre = "T1055"
+score = 45
+all = ["auto_run", "memory"]
+
+[[office.combos]]
+id = "xlm_auto_exec"
+reason = "Opening the workbook starts a program"
+mitre = "T1204.002"
+score = 45
+all = ["xlm_auto", "xlm_exec"]
+
+[pdf]
+# PDF: словари и JavaScript, в том числе из сжатых потоков; имена вида
+# /J#53 раскодированы. JavaScript при открытии сам по себе не находка:
+# так формы печатаются и заполняются.
+report_score = 50
+max_score = 75
+
+[[pdf.indicators]]
+id = "launch"
+reason = "Starts a program or opens a file on the computer"
+mitre = "T1204.002"
+score = 40
+pattern = '/s\s*/launch\b'
+
+[[pdf.indicators]]
+id = "launch_command"
+reason = "The program is a command interpreter or an executable file"
+mitre = "T1059"
+score = 40
+pattern = '(?s)/launch\b.{0,400}?(?:\bcmd\b|powershell|mshta|rundll32|regsvr32|\.(?:exe|scr|bat|vbs|js|hta|ps1|lnk)\s*\))'
+
+[[pdf.indicators]]
+id = "auto_action"
+reason = "Acts by itself when opened"
+mitre = "T1204.002"
+score = 5
+pattern = '/openaction\b|/aa\s*<<'
+
+[[pdf.indicators]]
+id = "export_launch"
+reason = "JavaScript opens an attached file"
+mitre = "T1204.002"
+score = 55
+pattern = '(?s)exportdataobject\s*\(.{0,200}?nlaunch\s*:\s*[12]'
+
+[[pdf.indicators]]
+id = "exploit"
+reason = "JavaScript calls functions known from Adobe Reader exploits"
+mitre = "T1203"
+score = 65
+pattern = '''collab\.(?:collectemailinfo|geticon)\s*\(|media\.newplayer\s*\(\s*null|spell\.customdictionaryopen\s*\(|util\.printf\s*\(\s*["']%\d{4,}|unescape\s*\(\s*["']%u[0-9a-f]{4}%u'''
+
+[[pdf.indicators]]
+id = "hidden_code"
+reason = "JavaScript decodes and runs hidden code"
+mitre = "T1027"
+score = 45
+pattern = '(?s)\beval\s*\(.{0,200}?(?:unescape|fromcharcode|getannots|\.producer|\.title)'
+
+[[pdf.indicators]]
+id = "attached_program"
+reason = "Contains an attached program or script"
+mitre = "T1204.002"
+score = 50
+pattern = '(?s)/type\s*/filespec\b.{0,200}?/u?f\s*\([^)\n]{0,200}\.(?:exe|dll|scr|com|pif|msi|ps1|vbs|vbe|js|jse|wsf|hta|bat|cmd|lnk|jar)\)'
+
+[[pdf.combos]]
+id = "auto_hidden_code"
+reason = "Hidden code runs when the document is opened"
+mitre = "T1027"
+score = 20
+all = ["auto_action", "hidden_code"]
+
 [fim]
 # Контроль целостности: эти файлы хэшируются при каждом триаже, изменения
 # показываются в следующем отчёте. Новая версия с доверенной подписью

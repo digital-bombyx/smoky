@@ -111,7 +111,8 @@ fn string(map: &serde_yaml::Mapping, key: &str) -> String {
 /// `30s`, `10m`, `1h`, `2d` → секунды.
 pub fn parse_timespan(s: &str) -> Option<i64> {
     let s = s.trim();
-    let (num, unit) = s.split_at(s.len().checked_sub(1)?);
+    let (at, _) = s.char_indices().next_back()?;
+    let (num, unit) = s.split_at(at);
     let n: i64 = num.trim().parse().ok()?;
     let mult = match unit {
         "s" => 1,

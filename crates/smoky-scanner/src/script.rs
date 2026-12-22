@@ -100,7 +100,11 @@ pub fn normalize(text: &str) -> String {
 
 /// Признаки и сочетания, найденные в скрипте: (id, причина, MITRE, оценка).
 pub fn indicators(data: &[u8], rules: &ScriptRules) -> Vec<(String, String, String, u32)> {
-    let text = normalize(&decode(data));
+    text_indicators(&decode(data), rules)
+}
+
+fn text_indicators(text: &str, rules: &ScriptRules) -> Vec<(String, String, String, u32)> {
+    let text = normalize(text);
     let mut found: Vec<(String, String, String, u32)> = rules
         .indicators
         .iter()
@@ -131,14 +135,24 @@ pub fn score(found: &[(String, String, String, u32)], rules: &ScriptRules) -> u3
 
 /// Совпадение для отчёта, если признаки набрали порог.
 pub fn heuristic_match(data: &[u8], rules: &ScriptRules, location: &str) -> Option<RuleMatch> {
-    let found = indicators(data, rules);
+    text_match(&decode(data), rules, "SMOKY_Script_Heuristics", location)
+}
+
+/// То же для готового текста: скрипт, макрос, содержимое документа.
+pub fn text_match(
+    text: &str,
+    rules: &ScriptRules,
+    rule: &str,
+    location: &str,
+) -> Option<RuleMatch> {
+    let found = text_indicators(text, rules);
     let score = score(&found, rules);
     if found.is_empty() || score < rules.report_score {
         return None;
     }
     let mitre: BTreeSet<&str> = found.iter().map(|f| f.2.as_str()).collect();
     Some(RuleMatch {
-        rule: "SMOKY_Script_Heuristics".into(),
+        rule: rule.into(),
         namespace: "smoky-heuristics".into(),
         description: found
             .iter()

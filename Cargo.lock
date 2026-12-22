@@ -5197,11 +5197,13 @@ dependencies = [
 name = "smoky-scanner"
 version = "0.5.1"
 dependencies = [
+ "cfb",
  "chrono",
  "flate2",
  "goblin",
  "hex",
  "md-5 0.10.6",
+ "regex",
  "serde",
  "serde_json",
  "sha2 0.10.9",

@@ -751,6 +751,32 @@ pub fn merge(old: &IocSet, fresh: Vec<(&str, FeedResult)>) -> IocSet {
     set
 }
 
+/// Что делать с ошибками abuse.ch: голый код ответа ни о чём не говорит.
+/// CSCB здесь не помощник: он скачивается и с неверным ключом.
+fn abuse_hints(sources: &[IocSource]) -> Vec<&'static str> {
+    let failed = |codes: &[&str]| {
+        sources
+            .iter()
+            .filter(|s| [THREATFOX, URLHAUS, CSCB, MALWAREBAZAAR].contains(&s.name.as_str()))
+            .any(|s| codes.iter().any(|c| s.error.ends_with(c)))
+    };
+    let mut out = Vec::new();
+    if failed(&["http status: 401", "http status: 403"]) {
+        out.push(
+            "abuse.ch не принял ключ. Проверьте Auth-Key в настройках smoky («Онлайн-проверка»): \
+             скопируйте его заново на https://auth.abuse.ch. Если ключ верный, попробуйте задать \
+             прокси в настройках («Сеть»)",
+        );
+    }
+    if failed(&["http status: 429"]) {
+        out.push(
+            "abuse.ch просит подождать: списки скачивали слишком часто. Прежние списки \
+             сохранены, повторите позже",
+        );
+    }
+    out
+}
+
 /// Скачать фиды и сохранить набор в `dir`. `abuse_key` — Auth-Key
 /// abuse.ch; без него — только Feodo Tracker.
 pub fn update(
@@ -849,6 +875,9 @@ pub fn update(
         } else {
             log(&format!("IOC: {} — ошибка: {}", s.name, s.error));
         }
+    }
+    for hint in abuse_hints(&set.sources) {
+        log(&format!("IOC: {hint}"));
     }
     if set.sources.iter().all(|s| !s.error.is_empty()) {
         return Err(UpdateError::Http(
@@ -1045,6 +1074,24 @@ mod tests {
         assert!(valid_key("abcDEF123"));
         assert!(!valid_key("abc/../x"));
         assert!(!valid_key(""));
+    }
+
+    #[test]
+    fn abuse_errors_get_a_hint() {
+        let src = |name: &str, error: &str| IocSource {
+            name: name.into(),
+            count: 0,
+            error: error.into(),
+        };
+        let hints = |s: &[IocSource]| abuse_hints(s).join("\n");
+        let forbidden = "https://x/<key>/full.csv.zip: http status: 403";
+        let h = hints(&[src(THREATFOX, forbidden), src(URLHAUS, forbidden)]);
+        assert_eq!(h.lines().count(), 1);
+        assert!(h.contains("не принял ключ"));
+        let h = hints(&[src(MALWAREBAZAAR, "https://x: http status: 429")]);
+        assert!(h.contains("подождать"));
+        // Без ключа abuse.ch подсказка про ключ не к месту
+        assert!(hints(&[src(LOLDRIVERS, forbidden), src(URLHAUS, "")]).is_empty());
     }
 
     #[test]

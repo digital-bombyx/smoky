@@ -15,7 +15,6 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
   - Windows Update: security updates not installed, no update check for over 30 days, the update service turned off, a restart pending. It reads the local data of the update agent and sends nothing.
 - A process connected to the address that a known C2 domain resolved to is now an ALERT naming the process (a WARN for browsers, whose shared CDN addresses also serve other sites). Before, such a domain in the DNS cache was only a WARN, with no process.
 - Command lines of running processes: deleting shadow copies or turning off recovery, and turning off Microsoft Defender (`Set-MpPreference -Disable… $true`, `sc stop WinDefend`).
-
 - Stolen and abused code signing certificates: with the abuse.ch key `update-ioc` downloads their [code signing certificate blocklist](https://bazaar.abuse.ch) (CSCB). A valid signature made with a listed certificate is no longer trusted, so it doesn't lower the level of findings, and the program itself is a WARN in the system check and the file scan. Not an ALERT: a stolen certificate also has a real owner with real programs.
 - Addresses that spread malware in the last 30 days, from [URLhaus](https://urlhaus.abuse.ch) (same key), compared offline with:
   - where running programs, autostart entries and scanned files were downloaded from (Mark of the Web);
@@ -23,16 +22,21 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
   - names in the DNS cache.
 
   A full address match is an ALERT, a match by site only is a WARN, since many listed sites are hacked ordinary ones. Shared platforms (GitHub, cloud storage and the like) are matched by full address only.
+- File scan: Office, RTF and PDF documents are checked for what they do by themselves when opened: macros that run on opening and start a program, download a file or run code in memory; remote templates and web pages; DDE commands; Excel 4.0 macros; embedded programs; PDF actions that start programs and JavaScript that runs hidden code. A macro or JavaScript alone is not a finding, and the result is a WARN at most.
+- File scan: programs saved with an image, text or document extension, and programs hidden inside images, PDF, RTF or WAV files, are a WARN.
 - Release checksums are signed with Ed25519: `smoky-<version>-files.sha256` and `SHA256SUMS.txt` get a `.sig` file next to them. The self-check verifies the signature of its file list every time, so malware can't add its own hash to the copy saved on disk. How to check a download by hand: [CODE_SIGNING.md](CODE_SIGNING.md).
 
 ### Changed
 
+- `update-ioc` explains the errors of abuse.ch: 403 means the key wasn't accepted, 429 that the lists were downloaded too often.
 - Shortened forms of `-WindowStyle Hidden` (`-w h`, `-win hidden`) are recognised in command lines and scripts.
 - `cmd.exe` started by a browser to run an extension's native messaging host (password managers and the like) no longer counts as started by a risky parent.
 - The built-in rules (`rules/default.toml`) and the registry keys of the new checks are stored encoded in the exe and decoded at start, like the YARA database. Together, the UAC bypass keys, antivirus domains and shadow copy commands made browsers flag the build as malware.
 
 ### Fixed
 
+- File scan: smoky's own downloaded Sigma rules are no longer reported as threats. They quote signs of malware, and YARA rules matched that text. Only files that are whole Sigma rules in smoky's rule folder are left out, and the report lists them as an INFO.
+- File scan: a file whose name ends in non-Latin letters without an extension (for example a Russian name) could stop the whole scan with an error, since 0.4.0. An internal error on one file no longer stops the scan either: the file is listed as skipped.
 - A third-party antivirus whose files are gone but which is still registered in Windows Security Center is now a WARN when Defender doesn't respond either. Before, it was an INFO, as if the computer were protected.
 - Memory scan: .NET assemblies without a file in the memory of a .NET program are now an INFO instead of a WARN. This is how .NET programs load libraries bundled into their exe. A native module without a file, a .NET assembly in a native process (such as `execute-assembly` into `rundll32`) or a YARA match next to it still give a WARN or higher. Prompted by a report about Intel XTU's service (#72).
 

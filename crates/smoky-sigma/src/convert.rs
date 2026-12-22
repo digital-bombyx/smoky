@@ -770,6 +770,27 @@ fn finish(mut rule: Mapping, level: &Option<String>, tau: Mapping, agg: Option<A
     rule.into()
 }
 
+/// Весь текст — правила Sigma и ничего больше: каждый документ YAML разобран
+/// и описывает правило, корреляцию или общую часть «коллекции».
+pub fn is_rule_file(contents: &str) -> bool {
+    use serde::Deserialize;
+    let mut docs = 0;
+    for doc in serde_yaml::Deserializer::from_str(contents) {
+        let Ok(Yaml::Mapping(m)) = Yaml::deserialize(doc) else {
+            return false;
+        };
+        let has = |k: &str| m.contains_key(k);
+        if !(has("title") && has("logsource") && has("detection")
+            || has("title") && has("correlation")
+            || has("action"))
+        {
+            return false;
+        }
+        docs += 1;
+    }
+    docs > 0
+}
+
 /// Переводит текст одного файла Sigma в одно или несколько правил tau
 /// (несколько — у «коллекций» правил с `action: global`).
 pub fn convert(contents: &str) -> Result<Vec<Yaml>> {
