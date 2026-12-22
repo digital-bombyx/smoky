@@ -6,6 +6,7 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 
 ### Added
 
+- AI assistant: smoky can be connected to any program with MCP support, not only Claude. Settings connect LM Studio and Jan, which run local models, so reports don't leave the computer, and give a ready block for other programs. The new `--compact` mode of the MCP server keeps answers within 8 KB for models with a small context.
 - System settings checks:
   - the hosts file: antivirus and Windows Update domains blocked is a WARN; antivirus, update, bank or account domains sent to another address is an ALERT;
   - policies that forbid Task Manager, Registry Editor or the command prompt;

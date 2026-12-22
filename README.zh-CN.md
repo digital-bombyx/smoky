@@ -256,7 +256,7 @@ smoky 不和 Defender 竞争，而是补上 Defender 不展示的部分。保持
 | 签名 | 开放的 YARA 规则（[YARA Forge](https://github.com/YARAHQ/yara-forge)）加上你自己的 `.yar`，可选 ClamAV | 闭源的 Microsoft 签名、云端和机器学习 |
 | 文件完整性 | ✅ 系统二进制、驱动、`hosts` 的哈希；已签名的更新不打扰 | ❌ |
 | 第二引擎 | 可选，ClamAV 与 YARA 并用 | ❌ 单引擎 |
-| 向 AI 询问结果 | ✅ 供 Claude Desktop 和 Claude Code 使用的本地 MCP 服务器，只读 | ❌ 家庭版 Windows 没有；Security Copilot 只在付费企业版 Defender 中 |
+| 向 AI 询问结果 | ✅ 本地 MCP 服务器，适用于任何支持 MCP 的 AI 程序，包括本地模型，只读 | ❌ 家庭版 Windows 没有；Security Copilot 只在付费企业版 Defender 中 |
 | 事件排查 | ✅ 进程、持久化、日志、网络、配置汇总在一份报告里 | ❌ 只针对单个威胁报警 |
 | 解释原因 | ✅ 每条发现都有理由和 MITRE ATT&CK 技术 | 部分：威胁名称和类别 |
 | 与上次相比的变化 | ✅ 新的自启动项、服务、任务、端口、管理员、排除项 | ❌ |
@@ -272,21 +272,30 @@ smoky 不和 Defender 竞争，而是补上 Defender 不展示的部分。保持
 
 ## 🤖 AI 助手 (MCP)
 
-smoky 内置了 [MCP](https://modelcontextprotocol.io) 服务器，所以你可以直接在对话中向 Claude 询问结果："我最近一次排查里有什么值得担心的？"、"上周以来有什么变化？"、"这个进程正常吗？"。它可以配合使用普通订阅的 **Claude Desktop** 应用（不需要 API 密钥），也可以配合 Claude Code。
+smoky 内置了 [MCP](https://modelcontextprotocol.io) 服务器，所以你可以直接在对话中向 AI 询问结果："我最近一次排查里有什么值得担心的？"、"上周以来有什么变化？"、"这个进程正常吗？"。它适用于任何支持 MCP 的程序，既可以使用云端模型，也可以使用**本地模型：这样你的报告不会离开电脑**。
 
-- **连接：** "设置 → AI 助手"。
-  - 勾选"连接到 Claude"会把 smoky 同时写入两处：用于 Claude Desktop 对话的 `claude_desktop_config.json`，以及用于 Claude Code 的 `~/.claude.json`（用户范围），即命令行和 Claude Desktop 中的 Code 标签页，它们不读取对话的配置。
-  - 然后从托盘退出 Claude Desktop 再重新打开（用于对话），或为 Claude Code 新开一个会话。
-  - 如果你想自己执行，同一页面可以复制 `claude mcp add -s user …` 命令。
-- **手动配置：** 添加到 `claude_desktop_config.json`：
+- **连接：** "设置 → AI 助手"，每个程序一个复选框，然后重启该程序。
+  - **LM Studio** 和 **Jan** 运行本地模型。请加载支持工具（function calling）的模型。它们以简短回答模式连接，见下文。
+  - **Claude** 使用普通订阅即可，不需要 API 密钥。复选框会把 smoky 同时写入用于 Claude Desktop 对话的 `claude_desktop_config.json` 和用于 Claude Code 的 `~/.claude.json`（用户范围），即命令行和 Claude Desktop 中的 Code 标签页，它们不读取对话的配置。
+- **其他任何程序：** 把同一页面上的配置复制到该程序的 MCP 设置中。Cursor（`~/.cursor/mcp.json`）、Gemini CLI（`~/.gemini/settings.json`）等许多程序都使用这种格式：
   ```json
   { "mcpServers": { "smoky": { "command": "C:\\path\\to\\smoky.exe", "args": ["--mcp"] } } }
   ```
-  （`smoky-cli.exe mcp` 也可以）。
+  - 使用本地模型时，请在 `args` 中再加上 `"--compact"`。
+  - VS Code（`mcp.json`）使用相同的条目，但放在 `servers` 而不是 `mcpServers` 下。
+  - Codex（`~/.codex/config.toml`）：
+    ```toml
+    [mcp_servers.smoky]
+    command = 'C:\path\to\smoky.exe'
+    args = ["--mcp"]
+    ```
+  - `smoky-cli.exe mcp`（`mcp --compact`）也可以。
+- **简短回答（`--compact`）：** 适合上下文较小的本地模型。每个回答最多 8 KB，而不是 120 KB：每次返回 10 条发现，过长的文本和列表会被截断并注明省略了多少。大模型不需要这个参数。
+- **小模型更容易出错：** 可能把恶意软件说成无害，或者相反，也更容易被植入的文本欺骗。按其建议操作之前请再核实。
 - **工具：** `status`、`list_reports`、`get_report`（按严重级别、类别、文本筛选）、`get_finding`（完整详情）、`list_quarantine`、`scan_files`、`lookup_hashes`（每个会话最多 10 次调用，以保护你的 API 配额）。
 - **设计上只读：** 助手不能删除、恢复、隔离或修改规则。也不能运行排查：它需要管理员权限，请在应用中运行。
 - **发现属于不可信数据：** 文件名、命令行和注册表值由机器上的程序写入，其中可能包括恶意软件，因此植入的字符串可能试图对助手"说话"（提示注入）。服务器会告诉助手只把它们当作证据，把每个结果标记为不可信，把隐藏字符和文本方向字符显示为 `[U+XXXX]`，并截断过长的字符串。
-- **隐私：** 助手读取的内容会发送给 AI 服务提供商。发现中包含命令行、路径和用户名。
+- **隐私：** 使用本地模型时，你的报告保留在电脑上。使用云端模型时，助手读取的内容会发送给其服务提供商。发现中包含命令行、路径和用户名。
 - 仅适用于桌面应用：claude.ai 网站和手机应用无法访问本地服务器，你的报告也不应该暴露到互联网上。
 
 ## 📦 运行
