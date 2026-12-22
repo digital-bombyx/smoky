@@ -6,8 +6,9 @@
 
 use smoky_core::snapshot::DnsEntry;
 
+/// `None` — кэш прочитать не удалось (служба DNS-клиента выключена, сбой WMI).
 #[cfg(windows)]
-pub fn collect() -> Vec<DnsEntry> {
+pub fn collect() -> Option<Vec<DnsEntry>> {
     use serde::Deserialize;
     use wmi::WMIConnection;
 
@@ -21,13 +22,12 @@ pub fn collect() -> Vec<DnsEntry> {
         status: Option<u32>,
     }
 
-    let Ok(con) = WMIConnection::with_namespace_path(r"ROOT\StandardCimv2") else {
-        return Vec::new();
-    };
+    let con = WMIConnection::with_namespace_path(r"ROOT\StandardCimv2").ok()?;
     let rows: Vec<Row> = con
         .raw_query("SELECT Entry, Name, Data, TimeToLive, Status FROM MSFT_DNSClientCache")
-        .unwrap_or_default();
-    rows.into_iter()
+        .ok()?;
+    let out = rows
+        .into_iter()
         .filter(|r| r.status == Some(0) && r.time_to_live.unwrap_or(0) > 0)
         .filter_map(|r| {
             Some(DnsEntry {
@@ -37,10 +37,11 @@ pub fn collect() -> Vec<DnsEntry> {
                 ttl: r.time_to_live.unwrap_or(0),
             })
         })
-        .collect()
+        .collect();
+    Some(out)
 }
 
 #[cfg(not(windows))]
-pub fn collect() -> Vec<DnsEntry> {
-    Vec::new()
+pub fn collect() -> Option<Vec<DnsEntry>> {
+    None
 }

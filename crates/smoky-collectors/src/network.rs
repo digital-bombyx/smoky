@@ -5,11 +5,10 @@ use netstat2::{
 };
 use smoky_core::snapshot::{Connection, TcpState};
 
-pub fn collect() -> Vec<Connection> {
+/// `None` — таблицу соединений прочитать не удалось.
+pub fn collect() -> Option<Vec<Connection>> {
     let af = AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6;
-    let Ok(sockets) = get_sockets_info(af, ProtocolFlags::TCP) else {
-        return Vec::new();
-    };
+    let sockets = get_sockets_info(af, ProtocolFlags::TCP).ok()?;
     let mut out = Vec::new();
     for s in sockets {
         let ProtocolSocketInfo::Tcp(tcp) = s.protocol_socket_info else {
@@ -31,5 +30,5 @@ pub fn collect() -> Vec<Connection> {
             });
         }
     }
-    out
+    Some(out)
 }

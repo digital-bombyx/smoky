@@ -521,6 +521,17 @@ pub struct WindowsUpdateStatus {
     pub searched: bool,
 }
 
+/// Имена источников в [`SystemSnapshot::unread`]. Попадают в отчёты —
+/// не переименовывать.
+pub mod source {
+    pub const NETWORK: &str = "network";
+    pub const DNS: &str = "dns";
+    pub const PIPES: &str = "pipes";
+    pub const WMI: &str = "wmi";
+    pub const BITS: &str = "bits";
+    pub const REGISTRY: &str = "registry";
+}
+
 /// Всё, что собрали коллекторы за один проход.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SystemSnapshot {
@@ -573,6 +584,21 @@ pub struct SystemSnapshot {
     /// `None` — агент обновлений не ответил (служба выключена и т.п.).
     #[serde(default)]
     pub windows_update: Option<WindowsUpdateStatus>,
+    /// Записей hosts больше предела: сохранены не все.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hosts_truncated: bool,
+    /// Источники, которые прочитать не удалось или удалось не полностью
+    /// (имена из [`source`]). Без отметки пустой список неотличим от
+    /// «ничего нет». В старых снимках поля нет.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<String>,
+}
+
+impl SystemSnapshot {
+    /// Источник (имя из [`source`]) не прочитан или прочитан не полностью.
+    pub fn is_unread(&self, source: &str) -> bool {
+        self.unread.iter().any(|s| s == source)
+    }
 }
 
 /// DLL, загруженная в процесс.
@@ -629,6 +655,20 @@ pub struct RemovableDrive {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unread_sources_are_optional_in_json() {
+        // Полный снимок не меняет вида, а снимок без новых полей читается
+        let mut json = serde_json::to_value(SystemSnapshot::default()).unwrap();
+        assert!(json.get("unread").is_none());
+        assert!(json.get("hosts_truncated").is_none());
+        let s: SystemSnapshot = serde_json::from_value(json.clone()).unwrap();
+        assert!(!s.is_unread(source::DNS));
+        json["unread"] = serde_json::json!(["dns", "from a newer version"]);
+        let s: SystemSnapshot = serde_json::from_value(json).unwrap();
+        assert!(s.is_unread(source::DNS));
+        assert!(!s.is_unread(source::WMI));
+    }
 
     #[test]
     fn base_name() {
