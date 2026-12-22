@@ -900,19 +900,32 @@ pub async fn audit_revert() -> Res<smoky_app::audit::AuditStatus> {
 /// Флаг запуска MCP-сервера: `smoky.exe --mcp`.
 pub const MCP_FLAG: &str = "--mcp";
 
+/// Программа, к которой smoky подключается сам.
+#[derive(Serialize)]
+pub struct McpApp {
+    /// `claude`, `lmstudio` или `jan`.
+    id: &'static str,
+    /// Есть на этом компьютере.
+    found: bool,
+    /// smoky прописан и указывает на этот exe.
+    connected: bool,
+}
+
 #[derive(Serialize)]
 pub struct McpStatus {
-    /// Claude Desktop установлен (есть папка его настроек).
-    claude_desktop: bool,
-    /// Claude Code уже запускался (есть `~/.claude.json`).
-    claude_code: bool,
-    /// smoky прописан во всех найденных конфигах (чаты Claude Desktop и
-    /// Claude Code) и указывает на этот exe. Если хоть где-то нет —
-    /// false: галочка допишет недостающее.
-    connected: bool,
+    apps: Vec<McpApp>,
     /// Команда для Claude Code (если удобнее подключить вручную).
     claude_code_command: String,
+    /// Блок `mcpServers` для любой другой программы.
+    config: String,
+    /// То же с краткими ответами, для локальных моделей.
+    config_compact: String,
 }
+
+const LOCAL_APPS: [(&str, smoky_app::mcp::local_apps::App); 2] = [
+    ("lmstudio", smoky_app::mcp::local_apps::App::LmStudio),
+    ("jan", smoky_app::mcp::local_apps::App::Jan),
+];
 
 fn this_exe() -> Res<PathBuf> {
     std::env::current_exe().map_err(|e| e.to_string())
@@ -925,58 +938,101 @@ fn desktop_configs() -> Vec<PathBuf> {
         .collect()
 }
 
-#[tauri::command]
-pub fn mcp_status() -> Res<McpStatus> {
-    let exe = this_exe()?;
+/// Чаты Claude Desktop и Claude Code — одной строкой: если хоть в одном из
+/// найденных конфигов smoky нет, галочка снята и допишет недостающее.
+fn claude_status(exe: &Path) -> McpApp {
     let configs = desktop_configs();
     let code = smoky_app::mcp::claude_code::config_path();
-    let desktop_ok = configs
-        .iter()
-        .all(|c| smoky_app::mcp::claude_desktop::is_registered(c, &exe));
-    let code_ok = code
-        .as_deref()
-        .is_none_or(|c| smoky_app::mcp::claude_code::is_registered(c, &exe));
+    let found = !configs.is_empty() || code.is_some();
+    McpApp {
+        id: "claude",
+        found,
+        connected: found
+            && configs
+                .iter()
+                .chain(&code)
+                .all(|c| smoky_app::mcp::claude_desktop::is_registered(c, exe)),
+    }
+}
+
+fn config_block(exe: &Path, args: &[&str]) -> String {
+    let v = serde_json::json!({
+        "mcpServers": { "smoky": { "command": exe.display().to_string(), "args": args } }
+    });
+    serde_json::to_string_pretty(&v).unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn mcp_status() -> Res<McpStatus> {
+    use smoky_app::mcp::{local_apps, COMPACT_FLAG};
+    let exe = this_exe()?;
+    let mut apps = vec![claude_status(&exe)];
+    for (id, app) in LOCAL_APPS {
+        let config = local_apps::config_path(app);
+        apps.push(McpApp {
+            id,
+            found: config.is_some(),
+            connected: config.is_some_and(|c| local_apps::is_registered(&c, &exe)),
+        });
+    }
     Ok(McpStatus {
-        claude_desktop: !configs.is_empty(),
-        claude_code: code.is_some(),
-        connected: (!configs.is_empty() || code.is_some()) && desktop_ok && code_ok,
+        apps,
         // -s user: без него сервер виден только в папке, где выполнили команду
         claude_code_command: format!(
             "claude mcp add -s user smoky -- \"{}\" {MCP_FLAG}",
             exe.display()
         ),
+        config: config_block(&exe, &[MCP_FLAG]),
+        config_compact: config_block(&exe, &[MCP_FLAG, COMPACT_FLAG]),
     })
 }
 
-/// Прописать smoky везде, где он нужен: в чаты Claude Desktop
-/// (`claude_desktop_config.json`) и в Claude Code (`~/.claude.json`, область
-/// user — CLI и вкладка Code в Claude Desktop). Вкладка Code не читает
+fn local_app(id: &str) -> Res<(smoky_app::mcp::local_apps::App, PathBuf)> {
+    LOCAL_APPS
+        .iter()
+        .find(|(i, _)| *i == id)
+        .and_then(|(_, a)| Some((*a, smoky_app::mcp::local_apps::config_path(*a)?)))
+        .ok_or_else(|| "@no_ai_app".into())
+}
+
+/// Прописать smoky в программе. Для Claude — и в чаты Claude Desktop
+/// (`claude_desktop_config.json`), и в Claude Code (`~/.claude.json`, область
+/// user — CLI и вкладка Code в Claude Desktop): вкладка Code не читает
 /// конфиг чатов, поэтому одного файла мало.
 #[tauri::command]
-pub fn mcp_connect() -> Res<()> {
+pub fn mcp_connect(app: String) -> Res<()> {
+    use smoky_app::mcp::{claude_code, claude_desktop, local_apps, COMPACT_FLAG};
     let exe = this_exe()?;
+    if app != "claude" {
+        let (a, config) = local_app(&app)?;
+        return local_apps::register(a, &config, &exe, &[MCP_FLAG, COMPACT_FLAG]);
+    }
     let configs = desktop_configs();
-    let code = smoky_app::mcp::claude_code::config_path();
+    let code = claude_code::config_path();
     if configs.is_empty() && code.is_none() {
-        return Err("@no_claude_desktop".into());
+        return Err("@no_ai_app".into());
     }
     for c in configs {
-        smoky_app::mcp::claude_desktop::register(&c, &exe, &[MCP_FLAG])?;
+        claude_desktop::register(&c, &exe, &[MCP_FLAG])?;
     }
     if let Some(c) = code {
-        smoky_app::mcp::claude_code::register(&c, &exe, &[MCP_FLAG])?;
+        claude_code::register(&c, &exe, &[MCP_FLAG])?;
     }
     Ok(())
 }
 
-/// Убрать smoky и из чатов Claude Desktop, и из Claude Code.
+/// Убрать smoky из программы.
 #[tauri::command]
-pub fn mcp_disconnect() -> Res<()> {
-    for c in desktop_configs() {
-        smoky_app::mcp::claude_desktop::unregister(&c)?;
+pub fn mcp_disconnect(app: String) -> Res<()> {
+    use smoky_app::mcp::{claude_code, claude_desktop};
+    if app != "claude" {
+        return claude_desktop::unregister(&local_app(&app)?.1);
     }
-    if let Some(c) = smoky_app::mcp::claude_code::config_path() {
-        smoky_app::mcp::claude_code::unregister(&c)?;
+    for c in desktop_configs() {
+        claude_desktop::unregister(&c)?;
+    }
+    if let Some(c) = claude_code::config_path() {
+        claude_code::unregister(&c)?;
     }
     Ok(())
 }

@@ -10,6 +10,7 @@ import {
   type AuditStatus,
   type ClamInfo,
   type KeyService,
+  type McpApp,
   type McpStatus,
   type SchedulePlan,
   type ScheduleStatus,
@@ -797,63 +798,78 @@ function NetworkSettings() {
   );
 }
 
-/** Подключение smoky к Claude Desktop / Claude Code по MCP. */
+/** Подключение smoky к ИИ-ассистентам по MCP: Claude, LM Studio, Jan, другие. */
 function McpSettings() {
   const { t } = useI18n();
   const [st, setSt] = useState<McpStatus | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<McpApp["id"] | null>(null);
+  const [compact, setCompact] = useState(true);
   const refresh = () => api.mcpStatus().then(setSt).catch((e) => setErr(errorText(e)));
   useEffect(() => {
     refresh();
   }, []);
   if (!st)
     return err ? <ErrorLine text={err} /> : <div className="muted small">{t("common.loading")}</div>;
-  // Одна галочка на всё: чаты Claude Desktop и Claude Code (CLI, вкладка Code)
-  const toggle = async (on: boolean) => {
-    setConfirm(false);
+  const toggle = async (app: McpApp["id"], on: boolean) => {
+    setConfirm(null);
+    setNote(null);
     try {
       setErr(null);
-      if (on) await api.mcpConnect();
-      else await api.mcpDisconnect();
-      setNote(t(on ? "settings.aiRestart" : "settings.aiOffRestart"));
+      if (on) await api.mcpConnect(app);
+      else await api.mcpDisconnect(app);
+      if (app === "claude") setNote(t(on ? "settings.aiRestart" : "settings.aiOffRestart"));
+      else setNote(t(on ? "settings.aiLocalOn" : "settings.aiLocalOff"));
       await refresh();
     } catch (e) {
       setErr(errorText(e));
     }
   };
-  const copy = async () => {
+  const copy = async (text: string, done: string) => {
     try {
-      await navigator.clipboard.writeText(st.claude_code_command);
-      setNote(t("settings.aiCopied"));
+      await navigator.clipboard.writeText(text);
+      setNote(done);
     } catch (e) {
       setErr(errorText(e));
     }
   };
+  const config = compact ? st.config_compact : st.config;
+  const privacy = (app: McpApp["id"]) =>
+    t(app === "claude" ? "settings.aiConfirmText" : "settings.aiLocalText");
   return (
     <div className="stack">
-      <div className="muted small">{t("settings.aiConfirmText")}</div>
-      {st.claude_desktop || st.claude_code ? (
-        <label className="check">
+      <div className="muted small">{t("settings.aiPrivacy")}</div>
+      {st.apps.map((a) => (
+        <label key={a.id} className={a.found ? "check" : "check muted"}>
           <input
             type="checkbox"
-            checked={st.connected}
+            checked={a.connected}
+            disabled={!a.found}
             // Включение — только после подтверждения
-            onChange={(e) => (e.target.checked ? setConfirm(true) : toggle(false))}
+            onChange={(e) => (e.target.checked ? setConfirm(a.id) : toggle(a.id, false))}
           />
-          {t("settings.aiDesktop")}
+          {t(`settings.ai.${a.id}`)}
+          {!a.found && ` · ${t("settings.aiNotFound")}`}
         </label>
-      ) : (
-        <div className="small muted">
-          {t("settings.aiNoDesktop")} <LinkButton href="https://claude.ai/download">claude.ai/download</LinkButton>
-        </div>
-      )}
+      ))}
+      <div className="small">{t("settings.aiOther")}</div>
+      <label className="check small">
+        <input type="checkbox" checked={compact} onChange={(e) => setCompact(e.target.checked)} />
+        {t("settings.aiCompact")}
+      </label>
+      <pre className="small mono muted" style={{ margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
+        {config}
+      </pre>
       <div className="row" style={{ gap: 8 }}>
-        <code className="small mono muted cmd" title={st.claude_code_command}>
-          {st.claude_code_command}
-        </code>
-        <button className="btn sm" onClick={copy}>
+        <button className="btn sm" onClick={() => copy(config, t("settings.aiCopiedConfig"))}>
+          {t("settings.aiCopyConfig")}
+        </button>
+        <button
+          className="btn sm"
+          title={st.claude_code_command}
+          onClick={() => copy(st.claude_code_command, t("settings.aiCopied"))}
+        >
           {t("settings.aiCopy")}
         </button>
       </div>
@@ -862,12 +878,12 @@ function McpSettings() {
       <div className="muted small">{t("settings.aiHint")}</div>
       {confirm && (
         <ConfirmDialog
-          title={t("settings.aiConfirmTitle")}
+          title={t("settings.aiConfirmTitle", { app: t(`settings.ai.${confirm}`) })}
           confirm={t("settings.aiConfirm")}
-          onConfirm={() => toggle(true)}
-          onCancel={() => setConfirm(false)}
+          onConfirm={() => toggle(confirm, true)}
+          onCancel={() => setConfirm(null)}
         >
-          <p>{t("settings.aiConfirmText")}</p>
+          <p>{privacy(confirm)}</p>
           <p className="muted small">{t("settings.aiHint")}</p>
         </ConfirmDialog>
       )}

@@ -256,7 +256,7 @@ smoky doesn't compete with Defender, it fills in what Defender doesn't show. Kee
 | Signatures | open YARA rules ([YARA Forge](https://github.com/YARAHQ/yara-forge)) plus your own `.yar`, optionally ClamAV | closed Microsoft signatures, cloud and ML |
 | File integrity | ✅ hashes of system binaries, drivers, `hosts`; signed updates kept quiet | ❌ |
 | Second engine | optional ClamAV next to YARA | ❌ one engine |
-| Ask an AI about the results | ✅ local MCP server for Claude Desktop and Claude Code, read-only | ❌ in home Windows; Security Copilot only in paid enterprise Defender |
+| Ask an AI about the results | ✅ local MCP server for any AI program with MCP support, including local models, read-only | ❌ in home Windows; Security Copilot only in paid enterprise Defender |
 | Incident triage | ✅ processes, persistence, logs, network, configuration in one report | ❌ alerts on individual threats only |
 | Explains why | ✅ every finding has a reason and MITRE ATT&CK techniques | partly: threat name and category |
 | What changed since last time | ✅ new autoruns, services, tasks, ports, admins, exclusions | ❌ |
@@ -272,21 +272,30 @@ smoky doesn't compete with Defender, it fills in what Defender doesn't show. Kee
 
 ## 🤖 AI assistant (MCP)
 
-smoky has a built-in [MCP](https://modelcontextprotocol.io) server, so you can ask Claude about your results right in the chat: "what's alarming in my latest triage?", "what changed since last week?", "is this process legit?". It works with the **Claude Desktop** app on a regular subscription, no API key needed, and with Claude Code.
+smoky has a built-in [MCP](https://modelcontextprotocol.io) server, so you can ask an AI about your results right in the chat: "what's alarming in my latest triage?", "what changed since last week?", "is this process legit?". It works with any program that supports MCP, both with cloud models and with **local ones: then your reports never leave the computer**.
 
-- **Connect:** Settings → AI assistant.
-  - One checkbox, "Connect to Claude", writes smoky to both places: `claude_desktop_config.json` for Claude Desktop chats and `~/.claude.json` (user scope) for Claude Code, meaning the CLI and the Code tab in Claude Desktop, which don't read the chat config.
-  - Then quit Claude Desktop from the tray and open it again for chats, or start a new session for Claude Code.
-  - The same page copies `claude mcp add -s user …` if you'd rather run it yourself.
-- **Manually:** add to `claude_desktop_config.json`:
+- **Connect:** Settings → AI assistant, one checkbox per program, then restart that program.
+  - **LM Studio** and **Jan** run local models. Load a model that supports tools (function calling). They are connected with short answers, see below.
+  - **Claude** needs no API key, a regular subscription is enough. The checkbox writes smoky to both `claude_desktop_config.json` for Claude Desktop chats and `~/.claude.json` (user scope) for Claude Code, meaning the CLI and the Code tab in Claude Desktop, which don't read the chat config.
+- **Any other program:** copy the block from the same page into its MCP settings. This form is used by Cursor (`~/.cursor/mcp.json`), Gemini CLI (`~/.gemini/settings.json`) and many others:
   ```json
   { "mcpServers": { "smoky": { "command": "C:\\path\\to\\smoky.exe", "args": ["--mcp"] } } }
   ```
-  (`smoky-cli.exe mcp` works too).
+  - For a local model, add `"--compact"` to `args`.
+  - VS Code (`mcp.json`) has the same entry under `servers` instead of `mcpServers`.
+  - Codex (`~/.codex/config.toml`):
+    ```toml
+    [mcp_servers.smoky]
+    command = 'C:\path\to\smoky.exe'
+    args = ["--mcp"]
+    ```
+  - `smoky-cli.exe mcp` (`mcp --compact`) works too.
+- **Short answers (`--compact`):** for local models with a small context. An answer takes at most 8 KB instead of 120 KB: findings come 10 at a time, long texts and lists are cut and say how much was left out. Leave the flag out for large models.
+- **Small models make mistakes** more often: they can call malware harmless or the other way round, and are easier to fool with planted text. Double-check their advice before you act on it.
 - **Tools:** `status`, `list_reports`, `get_report` (filter by severity, category, text), `get_finding` (full details), `list_quarantine`, `scan_files`, `lookup_hashes` (at most 10 calls per session, to protect your API quota).
 - **Read-only by design:** the assistant can't delete, restore, quarantine or change rules. Triage isn't available either: it needs administrator rights, run it in the app.
 - **Findings are untrusted data:** file names, command lines and registry values are written by whatever is on the machine, including malware, so a planted string could try to talk to the assistant (prompt injection). The server tells the assistant to treat them as evidence only, marks every result as untrusted, shows hidden and text-direction characters as `[U+XXXX]` and cuts very long strings.
-- **Privacy:** what the assistant reads goes to the AI provider. Findings contain command lines, paths and user names.
+- **Privacy:** with a local model your reports stay on the computer. With a cloud model, what the assistant reads goes to its provider. Findings contain command lines, paths and user names.
 - Only for the desktop app: the claude.ai website and the phone app can't reach a local server, and your reports shouldn't be exposed to the internet.
 
 ## 📦 Running
@@ -382,7 +391,7 @@ Detection rules live in [`rules/default.toml`](rules/default.toml) and are built
 
 ## 🗺️ Roadmap
 
-- **More languages.** smoky speaks English and Russian for now. Translations are welcome as pull requests: the app's texts, including the "what is it / what to do" explanations for every finding, are in [`apps/smoky-ui/src/i18n.tsx`](apps/smoky-ui/src/i18n.tsx), and a translated README is welcome too (there is already a [Chinese one](README.zh-CN.md)). Not sure where to start? Open an issue and we'll help.
+- **More languages.** smoky speaks English and Russian for now. Translations are welcome as pull requests: the app's texts, including the "what is it / what to do" explanations for every finding, are in [`apps/smoky-ui/src/i18n.tsx`](apps/smoky-ui/src/i18n.tsx), and a translated README is welcome too (there is already a [Chinese one](README.zh-CN.md)). The [website](https://db-smoky.site/) is in English, Russian and Chinese; another language is one JSON file in [`site/i18n/`](site/i18n). Not sure where to start? Open an issue and we'll help.
 
 Taking on a roadmap item, or already working on one? Open an issue for it (see [CONTRIBUTING.md](CONTRIBUTING.md#working-on-something-from-the-roadmap)), so others can see it's taken.
 

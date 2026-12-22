@@ -54,6 +54,18 @@ add("Real-time protection is DISABLED", "Защита в реальном вре
 add("Tamper Protection is DISABLED", "Защита от подделки (Tamper Protection) ОТКЛЮЧЕНА");
 add("Defender status unavailable — may be replaced or stopped", "Состояние Defender недоступно — возможно, его заменили или остановили");
 add(
+  "Defender is not active — third-party antivirus registered: {}",
+  "Defender не работает — зарегистрирован сторонний антивирус: {1}",
+);
+add(
+  "Defender real-time protection is off — third-party antivirus registered: {}",
+  "Защита Defender в реальном времени выключена — зарегистрирован сторонний антивирус: {1}",
+);
+add(
+  "Defender is not active — registered antivirus could not be verified (no signed product exe): {}",
+  "Defender не работает, а зарегистрированный антивирус подтвердить не удалось (нет подписанного exe продукта): {1}",
+);
+add(
   "Defender real-time protection is off — registered antivirus could not be verified (no signed product exe): {}",
   "Защита Defender в реальном времени выключена, а зарегистрированный антивирус подтвердить не удалось (нет подписанного exe продукта): {1}",
 );

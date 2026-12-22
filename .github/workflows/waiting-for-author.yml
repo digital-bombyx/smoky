@@ -1,0 +1,24 @@
+name: Снять waiting-for-author
+
+# Автор issue ответил — ждать больше нечего, метка снимается сама.
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  unlabel:
+    if: >-
+      github.event.issue.state == 'open' &&
+      github.event.comment.user.login == github.event.issue.user.login &&
+      contains(github.event.issue.labels.*.name, 'waiting-for-author')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Снять метку
+        env:
+          GH_TOKEN: ${{ github.token }}
+          URL: ${{ github.event.issue.html_url }}
+        run: gh issue edit "$URL" --remove-label waiting-for-author
