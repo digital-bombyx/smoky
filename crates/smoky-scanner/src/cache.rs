@@ -1,16 +1,19 @@
 //! Кэш чистых файлов между проверками.
 //!
 //! Файл, который уже проверили той же базой и с теми же настройками и
-//! который с тех пор не менялся (тот же размер и время изменения), второй
-//! раз не читается. Результат от этого не меняется: проверка
+//! который с тех пор не менялся (тот же размер, время изменения и время
+//! изменения записи NTFS), второй раз не читается. Результат от этого не меняется: проверка
 //! детерминирована. Запоминаются только чистые файлы, целиком
 //! проверенные: находки и файлы с пропущенным содержимым архива
 //! проверяются каждый раз.
 //!
 //! «Штамп» — отпечаток базы правил и настроек. Сменилась база (обновление
 //! YARA Forge, свой `.yar`) или версия smoky — кэш сбрасывается целиком.
-//! Запись старше [`MAX_AGE_SECS`] не используется: раз в неделю файл
-//! перепроверяется, даже если время изменения подделали.
+//! Время изменения (mtime) программа может вернуть назад после записи в
+//! файл (timestomping). Время изменения записи NTFS (ChangeTime) обычным
+//! API не выставить, поэтому оно тоже входит в отпечаток. Запись старше
+//! [`MAX_AGE_SECS`] не используется: раз в неделю файл перепроверяется в
+//! любом случае.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -29,6 +32,10 @@ struct Entry {
     size: u64,
     /// Время изменения, наносекунды от эпохи Unix.
     mtime: i64,
+    /// ChangeTime NTFS (FILETIME). У записей старых версий — 0: такие
+    /// файлы один раз перепроверяются.
+    #[serde(default)]
+    ctime: i64,
     /// Когда проверен, секунды от эпохи Unix.
     checked: i64,
 }
@@ -58,6 +65,64 @@ fn mtime(meta: &std::fs::Metadata) -> Option<i64> {
     i64::try_from(d.as_nanos()).ok()
 }
 
+/// ChangeTime NTFS: меняется при любой записи в файл и при смене его
+/// атрибутов, и его не выставить через `SetFileTime`. `None` — файл не
+/// открыть или другая ОС.
+#[cfg(windows)]
+fn change_time(path: &Path) -> Option<i64> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        FileBasicInfo, GetFileInformationByHandleEx, FILE_BASIC_INFO,
+    };
+    const FILE_READ_ATTRIBUTES: u32 = 0x80;
+    const FILE_SHARE_ALL: u32 = 0x7;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let f = std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_ALL)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+        .ok()?;
+    let mut info = FILE_BASIC_INFO::default();
+    unsafe {
+        GetFileInformationByHandleEx(
+            HANDLE(f.as_raw_handle()),
+            FileBasicInfo,
+            (&mut info as *mut FILE_BASIC_INFO).cast(),
+            std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+        )
+        .ok()?;
+    }
+    Some(info.ChangeTime)
+}
+
+#[cfg(not(windows))]
+fn change_time(_path: &Path) -> Option<i64> {
+    None
+}
+
+/// Отпечаток файла для кэша, снятый до проверки: если файл поменяется во
+/// время проверки, при следующем запуске отпечаток не совпадёт.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileState {
+    size: u64,
+    mtime: i64,
+    ctime: i64,
+}
+
+impl FileState {
+    /// `None` — у файла нет времени изменения (такой не кэшируем).
+    pub fn of(path: &Path, meta: &std::fs::Metadata) -> Option<Self> {
+        Some(Self {
+            size: meta.len(),
+            mtime: mtime(meta)?,
+            ctime: change_time(path).unwrap_or(0),
+        })
+    }
+}
+
 /// Пути Windows не различают регистр.
 fn key(path: &Path) -> String {
     path.to_string_lossy().to_lowercase()
@@ -80,27 +145,27 @@ impl ScanCache {
     }
 
     /// Файл уже проверен этой базой, чист и с тех пор не менялся.
-    pub fn is_clean(&self, path: &Path, meta: &std::fs::Metadata) -> bool {
-        let Some(m) = mtime(meta) else { return false };
+    pub fn is_clean(&self, path: &Path, state: &FileState) -> bool {
         let Ok(entries) = self.entries.lock() else {
             return false;
         };
         entries.get(&key(path)).is_some_and(|e| {
-            e.size == meta.len() && e.mtime == m && now() - e.checked < MAX_AGE_SECS
+            e.size == state.size
+                && e.mtime == state.mtime
+                && e.ctime == state.ctime
+                && now() - e.checked < MAX_AGE_SECS
         })
     }
 
-    /// Запомнить чистый файл. `meta` — снятые до проверки: если файл
-    /// поменялся во время проверки, при следующем запуске размер или
-    /// время не совпадут.
-    pub fn mark_clean(&self, path: &Path, meta: &std::fs::Metadata) {
-        let Some(m) = mtime(meta) else { return };
+    /// Запомнить чистый файл. `state` — снятый до проверки.
+    pub fn mark_clean(&self, path: &Path, state: &FileState) {
         if let Ok(mut entries) = self.entries.lock() {
             entries.insert(
                 key(path),
                 Entry {
-                    size: meta.len(),
-                    mtime: m,
+                    size: state.size,
+                    mtime: state.mtime,
+                    ctime: state.ctime,
                     checked: now(),
                 },
             );
@@ -195,23 +260,50 @@ mod tests {
         let store = d.join("cache.bin");
 
         let c = ScanCache::load(&store, "s1");
-        let meta = std::fs::metadata(&f).unwrap();
-        assert!(!c.is_clean(&f, &meta));
-        c.mark_clean(&f, &meta);
-        assert!(c.is_clean(&f, &meta));
+        let state = |p: &Path| FileState::of(p, &std::fs::metadata(p).unwrap()).unwrap();
+        let st = state(&f);
+        assert!(!c.is_clean(&f, &st));
+        c.mark_clean(&f, &st);
+        assert!(c.is_clean(&f, &st));
         c.save().unwrap();
 
         // Тот же штамп — помнит, регистр пути не важен
         let c = ScanCache::load(&store, "s1");
         let upper = PathBuf::from(f.to_string_lossy().to_uppercase());
-        assert!(c.is_clean(&upper, &meta));
+        assert!(c.is_clean(&upper, &st));
         // Другой штамп — пусто
         assert!(ScanCache::load(&store, "s2").is_empty());
 
         // Файл изменился — проверяем снова
         std::fs::write(&f, "hello, world").unwrap();
-        let meta2 = std::fs::metadata(&f).unwrap();
-        assert!(!c.is_clean(&f, &meta2));
+        assert!(!c.is_clean(&f, &state(&f)));
+    }
+
+    /// Запись в файл с возвратом размера и времени изменения (timestomping)
+    /// всё равно сбрасывает кэш: ChangeTime так не вернуть.
+    #[cfg(windows)]
+    #[test]
+    fn timestomped_file_is_rescanned() {
+        let d = tmp("stomp");
+        let f = d.join("a.bin");
+        std::fs::write(&f, "AAAA").unwrap();
+        let store = d.join("cache.bin");
+        let c = ScanCache::load(&store, "s");
+        let before = std::fs::metadata(&f).unwrap();
+        let st = FileState::of(&f, &before).unwrap();
+        c.mark_clean(&f, &st);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::fs::write(&f, "BBBB").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_modified(before.modified().unwrap())
+            .unwrap();
+        let after = std::fs::metadata(&f).unwrap();
+        assert_eq!(after.len(), before.len());
+        assert_eq!(after.modified().unwrap(), before.modified().unwrap());
+        assert!(!c.is_clean(&f, &FileState::of(&f, &after).unwrap()));
     }
 
     #[test]

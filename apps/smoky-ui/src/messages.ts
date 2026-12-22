@@ -33,6 +33,13 @@ const values: Record<string, string> = {
   "Connection to a known botnet C2 server": "Подключение к известному серверу C2 ботнета",
   "Connection to an address listed as a botnet C2 server (different port)":
     "Подключение к адресу из списка серверов C2 ботнетов (другой порт)",
+  "Process connected to the address of a known botnet C2 domain":
+    "Процесс подключён к адресу известного домена C2 ботнета",
+  "Browser connected to the address of a known botnet C2 domain (a shared CDN address can also serve other sites)":
+    "Браузер подключён к адресу известного домена C2 ботнета (общий адрес CDN может обслуживать и другие сайты)",
+  "Task Manager": "диспетчер задач",
+  "Registry Editor": "редактор реестра",
+  "Command Prompt": "командная строка",
 };
 const v = (s: string) => values[s] ?? s;
 
@@ -78,6 +85,52 @@ add(
 );
 add("Security event log was cleared in last 24h ({})", "Журнал безопасности очищен за последние 24 часа ({1})");
 add("Security event log unavailable", "Журнал безопасности недоступен");
+
+// ── hosts, политики, UAC, ассоциации, Windows Update ──
+add(
+  "Hosts file redirects security, bank or account domains to another address ({})",
+  "Файл hosts перенаправляет домены антивирусов, банков или учётных записей на другой адрес ({1})",
+);
+add("Hosts file blocks antivirus or Windows Update domains ({})", "Файл hosts блокирует домены антивирусов или Windows Update ({1})");
+add("Hosts file points {} other domain(s) to fixed addresses — verify", "Файл hosts направляет на заданные адреса другие домены ({1}) — проверьте");
+add(
+  "No redirects or blocks of antivirus, update, bank or account domains in hosts",
+  "В hosts нет перенаправлений и блокировок доменов антивирусов, обновлений, банков и учётных записей",
+);
+add("No system tools blocked by policy", "Политики не запрещают системные инструменты");
+add("Policy blocks system tools: {}", (g) => `Политика запрещает системные инструменты: ${g[1].split(", ").map(v).join(", ")}`);
+add("UAC is turned off (EnableLUA = 0)", "Контроль учётных записей (UAC) выключен (EnableLUA = 0)");
+add(
+  "UAC elevates administrators without asking (ConsentPromptBehaviorAdmin = 0)",
+  "UAC повышает права администраторов без запроса (ConsentPromptBehaviorAdmin = 0)",
+);
+add(
+  "UAC bypass set up in the registry: a program Windows elevates without asking will run another command",
+  "В реестре подготовлен обход UAC: программа, которую Windows запускает с правами без запроса, выполнит чужую команду",
+);
+add(
+  "Opening folders is redirected to another command in HKCU (a UAC bypass trick; some file managers do it too)",
+  "Открытие папок перенаправлено на другую команду в HKCU (приём обхода UAC; так делают и некоторые файловые менеджеры)",
+);
+add("No tampering with UAC found", "Вмешательства в UAC не найдено");
+add("No hijack of the .exe file association", "Ассоциация файлов .exe не подменена");
+add(
+  "The .exe file association is changed: every program start goes through another command",
+  "Ассоциация файлов .exe изменена: каждый запуск программы проходит через чужую команду",
+);
+add("Windows Update service is disabled", "Служба Windows Update отключена");
+add("Windows Update status is unavailable: the update agent didn't answer", "Состояние Windows Update неизвестно: агент обновлений не ответил");
+add(
+  "Windows Update last checked for updates {} days ago: the list of missing updates is out of date",
+  "Windows Update последний раз искал обновления {1} дн. назад: список недостающих обновлений устарел",
+);
+add("Security updates are not installed ({})", "Не установлены обновления безопасности ({1})");
+add("A restart is pending to finish installing updates", "Для завершения установки обновлений нужна перезагрузка");
+add("No pending security updates", "Неустановленных обновлений безопасности нет");
+add(
+  "No pending security updates (as of the last update check on {})",
+  "Неустановленных обновлений безопасности нет (по последней проверке обновлений {1})",
+);
 
 // ── Автозапуск, задания, службы, IFEO, WMI ──
 add("Startup folders are empty", "Папки автозагрузки пусты");

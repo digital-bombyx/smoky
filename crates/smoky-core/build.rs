@@ -1,5 +1,6 @@
 //! Встраивает правила сообщества из `rules/community/` (YARA и Sigma):
 //! список файлов собирается при сборке, новые файлы подхватываются сами.
+//! И кодирует `rules/default.toml` (см. `src/hidden.rs`).
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -37,7 +38,24 @@ fn list(name: &str, files: &[PathBuf]) -> String {
     s
 }
 
+/// Ключ XOR, как `smoky_core::hidden::KEY`.
+const KEY: &[u8] = b"smoky-signatures-are-not-malware";
+
+/// `rules/default.toml` в exe лежит закодированным: см. `src/hidden.rs`.
+fn encode_default_rules(out_dir: &Path) {
+    let src = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap())
+        .join("../../rules/default.toml");
+    println!("cargo:rerun-if-changed={}", src.display());
+    let mut data = std::fs::read(&src).unwrap();
+    for (i, b) in data.iter_mut().enumerate() {
+        *b ^= KEY[i % KEY.len()];
+    }
+    std::fs::write(out_dir.join("default.toml.bin"), data).unwrap();
+}
+
 fn main() {
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    encode_default_rules(&out_dir);
     let root =
         PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../rules/community");
     let fp = root.join("false-positives.toml");
@@ -47,6 +65,5 @@ fn main() {
         "SIGMA",
         &files(&root.join("sigma"), &["yml", "yaml"]),
     ));
-    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("community.rs");
-    std::fs::write(out, code).unwrap();
+    std::fs::write(out_dir.join("community.rs"), code).unwrap();
 }

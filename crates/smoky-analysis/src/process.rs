@@ -30,6 +30,27 @@ fn starts_with_ci(s: &str, prefix: &str) -> bool {
         && s[..prefix.len()].eq_ignore_ascii_case(prefix)
 }
 
+/// Браузер запускает хост native messaging: `cmd.exe /d /c "host.exe"
+/// chrome-extension://<id>/`. Так работают менеджеры паролей и подобные
+/// расширения.
+fn is_native_messaging_host(parent: &ProcessInfo, child: &ProcessInfo) -> bool {
+    const BROWSERS: &[&str] = &[
+        "msedge.exe",
+        "chrome.exe",
+        "brave.exe",
+        "vivaldi.exe",
+        "opera.exe",
+        "browser.exe",
+        "chromium.exe",
+        "firefox.exe",
+        "librewolf.exe",
+        "waterfox.exe",
+    ];
+    let cmd = child.cmdline.to_ascii_lowercase();
+    BROWSERS.iter().any(|b| parent.name.eq_ignore_ascii_case(b))
+        && (cmd.contains("chrome-extension://") || cmd.contains("moz-extension://"))
+}
+
 /// Скоринг контекста одного процесса: путь, родитель, командная строка.
 pub fn score_context(
     p: &ProcessInfo,
@@ -52,9 +73,12 @@ pub fn score_context(
         }
     }
 
-    // conhost.exe всегда порождается консольными приложениями — не улика
+    // conhost.exe всегда порождается консольными приложениями — не улика.
+    // Браузер запускает хост расширения (менеджер паролей и т.п.) через
+    // cmd.exe с адресом расширения в командной строке (native messaging)
     if let Some(parent) = parent {
         if !p.name.eq_ignore_ascii_case("conhost.exe")
+            && !is_native_messaging_host(parent, p)
             && rules
                 .processes
                 .risky_parents
@@ -742,6 +766,43 @@ mod tests {
             owner: Some("u".into()),
             start_time: 0,
         }
+    }
+
+    #[test]
+    fn browser_native_messaging_host_is_not_a_risky_child() {
+        let rules = Rules::builtin();
+        let edge = proc(
+            10,
+            1,
+            "msedge.exe",
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            "",
+        );
+        let host = proc(
+            11,
+            10,
+            "cmd.exe",
+            r"C:\Windows\System32\cmd.exe",
+            r#"C:\Windows\system32\cmd.exe /d /s /c ""C:\Program Files\Bitwarden\native.exe" chrome-extension://nngceckbapebfimnlniiiahkandclblb/ --parent-window=0""#,
+        );
+        let s = snap(vec![edge.clone(), host.clone()]);
+        let c = score_context(&host, Some(&edge), &s, &rules);
+        assert!(
+            !c.reasons.iter().any(|r| r.starts_with("Risky parent")),
+            "{:?}",
+            c.reasons
+        );
+
+        // Без адреса расширения — по-прежнему подозрительно
+        let shell = proc(
+            12,
+            10,
+            "cmd.exe",
+            r"C:\Windows\System32\cmd.exe",
+            "cmd.exe /c whoami",
+        );
+        let c = score_context(&shell, Some(&edge), &s, &rules);
+        assert!(c.reasons.iter().any(|r| r.starts_with("Risky parent")));
     }
 
     #[test]
