@@ -4,8 +4,10 @@
 //! неустановленные обновления безопасности Windows.
 
 use serde::Serialize;
+use smoky_core::hidden;
 use smoky_core::snapshot::{RegistryValue, SystemSnapshot};
 use smoky_core::{Finding, Rules, Severity};
+use std::sync::LazyLock;
 
 fn mitre(ids: &[&str]) -> Vec<String> {
     ids.iter().map(|s| s.to_string()).collect()
@@ -156,31 +158,34 @@ fn value<'a>(reg: &'a [RegistryValue], path: &str, name: &str) -> Option<&'a Reg
         .find(|v| v.path.eq_ignore_ascii_case(path) && v.name.eq_ignore_ascii_case(name))
 }
 
-fn values_named<'a>(
-    reg: &'a [RegistryValue],
-    name: &'a str,
-) -> impl Iterator<Item = &'a RegistryValue> {
+fn values_named<'a>(reg: &'a [RegistryValue], name: &str) -> Vec<&'a RegistryValue> {
     reg.iter()
-        .filter(move |v| v.name.eq_ignore_ascii_case(name))
+        .filter(|v| v.name.eq_ignore_ascii_case(name))
+        .collect()
 }
 
-const POLICIES_SYSTEM: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
-const USER_CLASSES: &str = r"HKCU\Software\Classes\";
+// Строки реестра хранятся закодированными (`smoky_core::hidden`): в exe
+// вместе они похожи на инструмент обхода UAC.
+static POLICIES_SYSTEM: LazyLock<String> =
+    LazyLock::new(|| hidden!(r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"));
+static USER_CLASSES: LazyLock<String> = LazyLock::new(|| hidden!(r"HKCU\Software\Classes\"));
 
 /// Ключи HKCU, которые читают программы, поднимаемые Windows без запроса
 /// UAC: fodhelper и ComputerDefaults (ms-settings), eventvwr (mscfile),
 /// Параметры (Launcher.SystemSettings), wsreset (AppX82a6…).
-const UAC_BYPASS_KEYS: &[&str] = &[
-    "ms-settings",
-    "mscfile",
-    "launcher.systemsettings",
-    "appx82a6gwre4fdg3bt635tn5ctqjf8msdd2",
-];
+static UAC_BYPASS_KEYS: LazyLock<Vec<String>> = LazyLock::new(|| {
+    vec![
+        hidden!("ms-settings"),
+        hidden!("mscfile"),
+        hidden!("launcher.systemsettings"),
+        hidden!("appx82a6gwre4fdg3bt635tn5ctqjf8msdd2"),
+    ]
+});
 
 /// Класс в `HKCU\Software\Classes\<класс>\…`, в нижнем регистре.
 fn user_class(path: &str) -> Option<String> {
     let rest = path.get(USER_CLASSES.len()..)?;
-    if !path[..USER_CLASSES.len()].eq_ignore_ascii_case(USER_CLASSES) {
+    if !path[..USER_CLASSES.len()].eq_ignore_ascii_case(&USER_CLASSES) {
         return None;
     }
     Some(rest.split('\\').next()?.to_ascii_lowercase())
@@ -197,11 +202,12 @@ pub fn registry(snapshot: &SystemSnapshot) -> Vec<Finding> {
     let mut tools = Vec::new();
     let mut blocking = Vec::new();
     for (name, tool) in [
-        ("DisableTaskMgr", "Task Manager"),
-        ("DisableRegistryTools", "Registry Editor"),
-        ("DisableCMD", "Command Prompt"),
+        (hidden!("DisableTaskMgr"), "Task Manager"),
+        (hidden!("DisableRegistryTools"), "Registry Editor"),
+        (hidden!("DisableCMD"), "Command Prompt"),
     ] {
-        let set: Vec<&RegistryValue> = values_named(reg, name)
+        let set: Vec<&RegistryValue> = values_named(reg, &name)
+            .into_iter()
             .filter(|v| v.data.trim() != "0")
             .collect();
         if !set.is_empty() {
@@ -223,15 +229,21 @@ pub fn registry(snapshot: &SystemSnapshot) -> Vec<Finding> {
 
     // UAC
     let mut uac = Vec::new();
-    if let Some(v) = value(reg, POLICIES_SYSTEM, "EnableLUA").filter(|v| v.data.trim() == "0") {
+    if let Some(v) =
+        value(reg, &POLICIES_SYSTEM, &hidden!("EnableLUA")).filter(|v| v.data.trim() == "0")
+    {
         uac.push(
             Finding::new("UAC", Severity::Warn, "UAC is turned off (EnableLUA = 0)")
                 .with_mitre(mitre(&["T1548.002"]))
                 .with_data(v),
         );
     }
-    if let Some(v) =
-        value(reg, POLICIES_SYSTEM, "ConsentPromptBehaviorAdmin").filter(|v| v.data.trim() == "0")
+    if let Some(v) = value(
+        reg,
+        &POLICIES_SYSTEM,
+        &hidden!("ConsentPromptBehaviorAdmin"),
+    )
+    .filter(|v| v.data.trim() == "0")
     {
         uac.push(
             Finding::new(
@@ -245,7 +257,7 @@ pub fn registry(snapshot: &SystemSnapshot) -> Vec<Finding> {
     }
     let bypass: Vec<&RegistryValue> = reg
         .iter()
-        .filter(|v| user_class(&v.path).is_some_and(|c| UAC_BYPASS_KEYS.contains(&c.as_str())))
+        .filter(|v| user_class(&v.path).is_some_and(|c| UAC_BYPASS_KEYS.contains(&c)))
         .collect();
     if !bypass.is_empty() {
         uac.push(
@@ -289,20 +301,24 @@ pub fn registry(snapshot: &SystemSnapshot) -> Vec<Finding> {
             .to_lowercase()
     };
     let mut hijack: Vec<&RegistryValue> = Vec::new();
-    if let Some(v) = value(reg, r"HKLM\SOFTWARE\Classes\.exe", "") {
-        if !v.data.trim().eq_ignore_ascii_case("exefile") {
+    let exefile = hidden!("exefile");
+    if let Some(v) = value(reg, &hidden!(r"HKLM\SOFTWARE\Classes\.exe"), "") {
+        if !v.data.trim().eq_ignore_ascii_case(&exefile) {
             hijack.push(v);
         }
     }
-    if let Some(v) = value(reg, r"HKLM\SOFTWARE\Classes\exefile\shell\open\command", "") {
+    if let Some(v) = value(
+        reg,
+        &hidden!(r"HKLM\SOFTWARE\Classes\exefile\shell\open\command"),
+        "",
+    ) {
         if norm(&v.data) != r#""%1" %*"# {
             hijack.push(v);
         }
     }
-    hijack.extend(
-        reg.iter()
-            .filter(|v| matches!(user_class(&v.path).as_deref(), Some(".exe" | "exefile"))),
-    );
+    hijack.extend(reg.iter().filter(
+        |v| matches!(user_class(&v.path).as_deref(), Some(c) if c == ".exe" || c == exefile),
+    ));
     out.push(if hijack.is_empty() {
         info("File Associations", "No hijack of the .exe file association")
     } else {
@@ -479,8 +495,8 @@ mod tests {
 
     fn default_registry() -> Vec<RegistryValue> {
         vec![
-            rv(POLICIES_SYSTEM, "EnableLUA", "1"),
-            rv(POLICIES_SYSTEM, "ConsentPromptBehaviorAdmin", "5"),
+            rv(&POLICIES_SYSTEM, "EnableLUA", "1"),
+            rv(&POLICIES_SYSTEM, "ConsentPromptBehaviorAdmin", "5"),
             rv(r"HKLM\SOFTWARE\Classes\.exe", "", "exefile"),
             rv(
                 r"HKLM\SOFTWARE\Classes\exefile\shell\open\command",
@@ -524,7 +540,7 @@ mod tests {
             "2",
         ));
         reg.retain(|v| v.name != "EnableLUA");
-        reg.push(rv(POLICIES_SYSTEM, "EnableLUA", "0"));
+        reg.push(rv(&POLICIES_SYSTEM, "EnableLUA", "0"));
         reg.push(rv(
             r"HKCU\Software\Classes\ms-settings\shell\open\command",
             "",

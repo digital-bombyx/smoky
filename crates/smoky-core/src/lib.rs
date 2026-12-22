@@ -10,6 +10,7 @@ pub mod entropy;
 pub mod filename;
 pub mod finding;
 pub mod hashdb;
+pub mod hidden;
 pub mod ioc;
 pub mod lnk;
 pub mod motw;

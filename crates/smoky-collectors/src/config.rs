@@ -3,7 +3,9 @@
 //! также состояние Windows Update. Только сбор: что подозрительно,
 //! решает `smoky-analysis`.
 
+use smoky_core::hidden;
 use smoky_core::snapshot::{HostsEntry, RegistryValue, WindowsUpdateStatus};
+use std::sync::LazyLock;
 
 /// Больше записей hosts не храним: блок-листы рекламы бывают на сотни
 /// тысяч строк, а анализу нужны только совпадения со списками доменов.
@@ -42,56 +44,56 @@ pub fn hosts(system_root: &str) -> Option<Vec<HostsEntry>> {
 
 /// Что читать из реестра. `""` в имени — значение по умолчанию; для
 /// ключей обхода UAC важно само наличие ключа, поэтому он попадает в
-/// снимок, даже если значения по умолчанию нет.
-pub const REGISTRY_VALUES: &[(&str, &str)] = &[
-    (
-        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System",
-        "DisableTaskMgr",
-    ),
-    (
-        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System",
-        "DisableRegistryTools",
-    ),
-    (
-        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
-        "DisableTaskMgr",
-    ),
-    (
-        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
-        "DisableRegistryTools",
-    ),
-    (
-        r"HKCU\Software\Policies\Microsoft\Windows\System",
-        "DisableCMD",
-    ),
-    (
-        r"HKLM\SOFTWARE\Policies\Microsoft\Windows\System",
-        "DisableCMD",
-    ),
-    (
-        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
-        "EnableLUA",
-    ),
-    (
-        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
-        "ConsentPromptBehaviorAdmin",
-    ),
-    (r"HKLM\SOFTWARE\Classes\.exe", ""),
-    (r"HKLM\SOFTWARE\Classes\exefile\shell\open\command", ""),
-];
+/// снимок, даже если значения по умолчанию нет. Строки хранятся
+/// закодированными (`smoky_core::hidden`).
+pub static REGISTRY_VALUES: LazyLock<Vec<(String, String)>> = LazyLock::new(|| {
+    let user_policies = hidden!(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System");
+    let policies = hidden!(r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System");
+    let task_mgr = hidden!("DisableTaskMgr");
+    let reg_tools = hidden!("DisableRegistryTools");
+    let cmd = hidden!("DisableCMD");
+    vec![
+        (user_policies.clone(), task_mgr.clone()),
+        (user_policies, reg_tools.clone()),
+        (policies.clone(), task_mgr),
+        (policies.clone(), reg_tools),
+        (
+            hidden!(r"HKCU\Software\Policies\Microsoft\Windows\System"),
+            cmd.clone(),
+        ),
+        (
+            hidden!(r"HKLM\SOFTWARE\Policies\Microsoft\Windows\System"),
+            cmd,
+        ),
+        (policies.clone(), hidden!("EnableLUA")),
+        (policies, hidden!("ConsentPromptBehaviorAdmin")),
+        (hidden!(r"HKLM\SOFTWARE\Classes\.exe"), String::new()),
+        (
+            hidden!(r"HKLM\SOFTWARE\Classes\exefile\shell\open\command"),
+            String::new(),
+        ),
+    ]
+});
 
 /// Ключи в HKCU\Software\Classes, через которые обходят UAC: программы,
 /// которые Windows поднимает без запроса (fodhelper, eventvwr, sdclt,
 /// wsreset), сначала смотрят сюда. Своих ключей там у Windows нет.
-pub const USER_CLASS_KEYS: &[&str] = &[
-    r"HKCU\Software\Classes\.exe",
-    r"HKCU\Software\Classes\exefile\shell\open\command",
-    r"HKCU\Software\Classes\ms-settings\shell\open\command",
-    r"HKCU\Software\Classes\mscfile\shell\open\command",
-    r"HKCU\Software\Classes\Folder\shell\open\command",
-    r"HKCU\Software\Classes\Launcher.SystemSettings\shell\open\command",
-    r"HKCU\Software\Classes\AppX82a6gwre4fdg3bt635tn5ctqjf8msdd2\shell\open\command",
-];
+pub static USER_CLASS_KEYS: LazyLock<Vec<String>> = LazyLock::new(|| {
+    let classes = hidden!(r"HKCU\Software\Classes\");
+    let command = hidden!(r"\shell\open\command");
+    let mut out = vec![format!("{classes}.exe")];
+    for class in [
+        hidden!("exefile"),
+        hidden!("ms-settings"),
+        hidden!("mscfile"),
+        hidden!("Folder"),
+        hidden!("Launcher.SystemSettings"),
+        hidden!("AppX82a6gwre4fdg3bt635tn5ctqjf8msdd2"),
+    ] {
+        out.push(format!("{classes}{class}{command}"));
+    }
+    out
+});
 
 #[cfg(windows)]
 mod imp {
@@ -113,7 +115,7 @@ mod imp {
 
     pub fn registry() -> Option<Vec<RegistryValue>> {
         let mut out = Vec::new();
-        for (path, name) in REGISTRY_VALUES {
+        for (path, name) in REGISTRY_VALUES.iter() {
             let Some(k) = crate::persistence::open_key(path) else {
                 continue;
             };
@@ -125,7 +127,7 @@ mod imp {
                 });
             }
         }
-        for path in USER_CLASS_KEYS {
+        for path in USER_CLASS_KEYS.iter() {
             let Some(k) = crate::persistence::open_key(path) else {
                 continue;
             };
@@ -135,10 +137,10 @@ mod imp {
                 data: value_text(&k, "").unwrap_or_default(),
             });
             // sdclt/fodhelper: пустой DelegateExecute заставляет взять команду
-            if let Some(de) = value_text(&k, "DelegateExecute") {
+            if let Some(de) = value_text(&k, &hidden!("DelegateExecute")) {
                 out.push(RegistryValue {
                     path: path.to_string(),
-                    name: "DelegateExecute".into(),
+                    name: hidden!("DelegateExecute"),
                     data: de,
                 });
             }

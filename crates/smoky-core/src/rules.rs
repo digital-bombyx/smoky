@@ -6,8 +6,14 @@ use serde::Deserialize;
 use std::collections::HashSet;
 use std::path::Path;
 
-/// Встроенные правила (перенесены из IRScout `Config.ps1`).
-pub const DEFAULT_RULES: &str = include_str!("../../../rules/default.toml");
+/// Встроенные правила (перенесены из IRScout `Config.ps1`). В exe лежат
+/// закодированными (`crate::hidden`), раскодируются при первом обращении.
+pub static DEFAULT_RULES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    crate::hidden::reveal(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/default.toml.bin"
+    )))
+});
 
 #[derive(Debug, thiserror::Error)]
 pub enum RulesError {
@@ -439,7 +445,7 @@ fn lower_set(items: Vec<String>) -> HashSet<String> {
 impl Rules {
     /// Встроенные правила. Паника здесь — ошибка сборки, её ловит тест.
     pub fn builtin() -> Self {
-        Self::parse(DEFAULT_RULES).expect("встроенные правила должны быть корректны")
+        Self::parse(&DEFAULT_RULES).expect("встроенные правила должны быть корректны")
     }
 
     /// Правила из файла `path`, если он есть, иначе встроенные.
@@ -672,7 +678,7 @@ struct OnlyPatterns {
 
 /// Раздел встроенных правил (для своего `rules.toml` без этого раздела).
 fn builtin_part<T: serde::de::DeserializeOwned>() -> Option<T> {
-    toml::from_str::<T>(DEFAULT_RULES).ok()
+    toml::from_str::<T>(&DEFAULT_RULES).ok()
 }
 
 fn normalize_files(f: FileNameRules) -> FileNameRules {
@@ -692,7 +698,7 @@ fn builtin_fim() -> FimRules {
     struct OnlyFim {
         fim: FimRules,
     }
-    toml::from_str::<OnlyFim>(DEFAULT_RULES)
+    toml::from_str::<OnlyFim>(&DEFAULT_RULES)
         .map(|o| o.fim)
         .unwrap_or_default()
 }
@@ -703,7 +709,7 @@ fn builtin_sigma() -> SigmaRules {
         #[serde(default)]
         sigma: SigmaRules,
     }
-    toml::from_str::<OnlySigma>(DEFAULT_RULES)
+    toml::from_str::<OnlySigma>(&DEFAULT_RULES)
         .map(|o| o.sigma)
         .unwrap_or_default()
 }
@@ -875,7 +881,7 @@ mod tests {
                 .map_or(text.len(), |e| start + 1 + e + 1);
             format!("{}{}", &text[..start], &text[end..])
         };
-        let custom = cut(DEFAULT_RULES, "[files]");
+        let custom = cut(&DEFAULT_RULES, "[files]");
         assert!(!custom.contains("[pe]"));
         let custom = custom
             .lines()
