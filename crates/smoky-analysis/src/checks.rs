@@ -9,7 +9,7 @@
 use crate::process::is_suspicious_service;
 use crate::{winpath, FileInspector};
 use serde::Serialize;
-use smoky_core::snapshot::{DnsEntry, IfeoEntry, PrefetchEntry, SystemSnapshot};
+use smoky_core::snapshot::{source, DnsEntry, IfeoEntry, PrefetchEntry, SystemSnapshot};
 use smoky_core::{Finding, Rules, Severity};
 use std::collections::BTreeMap;
 
@@ -80,7 +80,14 @@ pub fn dns(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
         );
     }
     if unique.is_empty() {
-        out.push(info(CAT, "No suspicious DNS entries found"));
+        out.push(info(
+            CAT,
+            if snapshot.is_unread(source::DNS) {
+                "DNS cache could not be read"
+            } else {
+                "No suspicious DNS entries found"
+            },
+        ));
     }
     out
 }
@@ -108,7 +115,14 @@ pub fn pipes(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
         })
         .collect();
     if hits.is_empty() {
-        vec![info(CAT, "No suspicious named pipes found")]
+        vec![info(
+            CAT,
+            if snapshot.is_unread(source::PIPES) {
+                "Named pipes could not be read"
+            } else {
+                "No suspicious named pipes found"
+            },
+        )]
     } else {
         vec![Finding::new(
             CAT,
@@ -181,7 +195,7 @@ pub fn prefetch(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
 /// Раскрыть `%windir%`, `%SystemRoot%`, `%ProgramFiles%` в пути (в XML
 /// задач они не раскрыты). Сравнение по ASCII-регистру: позиции считаются
 /// в той же строке, поэтому не-ASCII символы (`İ`) не сдвигают границы.
-fn expand_vars(s: &str, env: &smoky_core::snapshot::EnvPaths) -> String {
+pub(crate) fn expand_vars(s: &str, env: &smoky_core::snapshot::EnvPaths) -> String {
     let pf86 = format!("{} (x86)", env.program_files);
     let vars: [(&str, &str); 5] = [
         ("%windir%", &env.system_root),

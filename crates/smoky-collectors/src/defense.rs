@@ -61,7 +61,9 @@ mod imp {
         con.raw_query(query).ok()
     }
 
-    pub fn wmi_subscriptions() -> WmiSubscriptions {
+    /// Подписки и признак, что прочитаны все классы: при сбое WMI пустой
+    /// список не значит «подписок нет».
+    pub fn wmi_subscriptions() -> (WmiSubscriptions, bool) {
         const NS: &str = r"ROOT\subscription";
 
         #[derive(Deserialize)]
@@ -92,41 +94,44 @@ mod imp {
             consumer: Option<String>,
         }
 
-        let filters =
-            wmi_query::<Filter>(NS, "SELECT Name, Query, QueryLanguage FROM __EventFilter")
-                .unwrap_or_default()
-                .into_iter()
-                .map(|f| WmiFilter {
-                    name: f.name.unwrap_or_default(),
-                    query: f.query.unwrap_or_default(),
-                    query_language: f.query_language.unwrap_or_default(),
-                })
-                .collect();
+        fn rows<T>(complete: &mut bool, found: Option<Vec<T>>) -> Vec<T> {
+            *complete &= found.is_some();
+            found.unwrap_or_default()
+        }
+        let mut complete = true;
 
-        let mut consumers: Vec<WmiConsumer> = wmi_query::<CmdConsumer>(
+        let found = wmi_query::<Filter>(NS, "SELECT Name, Query, QueryLanguage FROM __EventFilter");
+        let filters = rows(&mut complete, found)
+            .into_iter()
+            .map(|f| WmiFilter {
+                name: f.name.unwrap_or_default(),
+                query: f.query.unwrap_or_default(),
+                query_language: f.query_language.unwrap_or_default(),
+            })
+            .collect();
+
+        let found = wmi_query::<CmdConsumer>(
             NS,
             "SELECT Name, CommandLineTemplate, ExecutablePath FROM CommandLineEventConsumer",
-        )
-        .unwrap_or_default()
-        .into_iter()
-        .map(|c| WmiConsumer {
-            name: c.name.unwrap_or_default(),
-            kind: "CommandLineEventConsumer".into(),
-            command: c
-                .command_line_template
-                .filter(|s| !s.is_empty())
-                .or(c.executable_path)
-                .unwrap_or_default(),
-        })
-        .collect();
-        consumers.extend(
-            wmi_query::<ScriptConsumer>(
-                NS,
-                "SELECT Name, ScriptText, ScriptFileName FROM ActiveScriptEventConsumer",
-            )
-            .unwrap_or_default()
+        );
+        let mut consumers: Vec<WmiConsumer> = rows(&mut complete, found)
             .into_iter()
             .map(|c| WmiConsumer {
+                name: c.name.unwrap_or_default(),
+                kind: "CommandLineEventConsumer".into(),
+                command: c
+                    .command_line_template
+                    .filter(|s| !s.is_empty())
+                    .or(c.executable_path)
+                    .unwrap_or_default(),
+            })
+            .collect();
+        let found = wmi_query::<ScriptConsumer>(
+            NS,
+            "SELECT Name, ScriptText, ScriptFileName FROM ActiveScriptEventConsumer",
+        );
+        consumers.extend(rows(&mut complete, found).into_iter().map(|c| {
+            WmiConsumer {
                 name: c.name.unwrap_or_default(),
                 kind: "ActiveScriptEventConsumer".into(),
                 command: c
@@ -134,24 +139,27 @@ mod imp {
                     .filter(|s| !s.is_empty())
                     .or(c.script_text)
                     .unwrap_or_default(),
-            }),
-        );
+            }
+        }));
 
-        let bindings =
-            wmi_query::<Binding>(NS, "SELECT Filter, Consumer FROM __FilterToConsumerBinding")
-                .unwrap_or_default()
-                .into_iter()
-                .map(|b| WmiBinding {
-                    filter: b.filter.unwrap_or_default(),
-                    consumer: b.consumer.unwrap_or_default(),
-                })
-                .collect();
+        let found =
+            wmi_query::<Binding>(NS, "SELECT Filter, Consumer FROM __FilterToConsumerBinding");
+        let bindings = rows(&mut complete, found)
+            .into_iter()
+            .map(|b| WmiBinding {
+                filter: b.filter.unwrap_or_default(),
+                consumer: b.consumer.unwrap_or_default(),
+            })
+            .collect();
 
-        WmiSubscriptions {
-            filters,
-            consumers,
-            bindings,
-        }
+        (
+            WmiSubscriptions {
+                filters,
+                consumers,
+                bindings,
+            },
+            complete,
+        )
     }
 
     const DEFENDER_NS: &str = r"ROOT\Microsoft\Windows\Defender";
@@ -355,7 +363,7 @@ mod imp {
             "SystemRoot",
             "windir",
         ] {
-            if let Ok(val) = std::env::var(var) {
+            if let Some(val) = crate::system::env_var(var) {
                 let pat = format!("%{var}%");
                 if let Some(pos) = out.to_ascii_lowercase().find(&pat.to_ascii_lowercase()) {
                     out.replace_range(pos..pos + pat.len(), &val);
@@ -580,8 +588,9 @@ mod imp {
             .is_ok_and(|v| v == 0)
     }
 
-    /// Задания BITS всех пользователей (без прав — только свои).
-    pub fn bits_jobs() -> Vec<BitsJob> {
+    /// Задания BITS всех пользователей (без прав — только свои). `None` —
+    /// служба BITS не ответила.
+    pub fn bits_jobs() -> Option<Vec<BitsJob>> {
         use windows::Win32::Networking::BackgroundIntelligentTransferService::{
             BackgroundCopyManager, IBackgroundCopyManager, BG_JOB_ENUM_ALL_USERS, BG_JOB_STATE,
         };
@@ -610,19 +619,16 @@ mod imp {
         crate::com_init();
         let mut out = Vec::new();
         unsafe {
-            let Ok(mgr) = CoCreateInstance::<_, IBackgroundCopyManager>(
+            let mgr = CoCreateInstance::<_, IBackgroundCopyManager>(
                 &BackgroundCopyManager,
                 None,
                 CLSCTX_LOCAL_SERVER,
-            ) else {
-                return out;
-            };
-            let Ok(jobs) = mgr
+            )
+            .ok()?;
+            let jobs = mgr
                 .EnumJobs(BG_JOB_ENUM_ALL_USERS)
                 .or_else(|_| mgr.EnumJobs(0))
-            else {
-                return out;
-            };
+                .ok()?;
             loop {
                 let mut one = [None];
                 let mut fetched = 0u32;
@@ -654,7 +660,7 @@ mod imp {
                 });
             }
         }
-        out
+        Some(out)
     }
 }
 
@@ -662,8 +668,8 @@ mod imp {
 pub use imp::{bits_jobs, defense_config, wmi_subscriptions};
 
 #[cfg(not(windows))]
-pub fn wmi_subscriptions() -> WmiSubscriptions {
-    WmiSubscriptions::default()
+pub fn wmi_subscriptions() -> (WmiSubscriptions, bool) {
+    (WmiSubscriptions::default(), false)
 }
 
 #[cfg(not(windows))]
@@ -672,8 +678,8 @@ pub fn defense_config() -> DefenseConfig {
 }
 
 #[cfg(not(windows))]
-pub fn bits_jobs() -> Vec<BitsJob> {
-    Vec::new()
+pub fn bits_jobs() -> Option<Vec<BitsJob>> {
+    None
 }
 
 #[cfg(test)]

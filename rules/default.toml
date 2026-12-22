@@ -905,6 +905,7 @@ skip_ids = []
 # Телеметрию Microsoft (*.data.microsoft.com и т.п.) сюда не включаем:
 # её блокируют сами пользователи. GitHub тоже: там, где его режут через
 # DNS, в hosts прописывают его настоящие адреса (GitHub520 и подобные).
+# Steam — по той же причине. Такие записи остаются видны как INFO.
 security = [
     # Антивирусы и сервисы проверки файлов
     "kaspersky.com", "kaspersky.ru", "kaspersky-labs.com", "drweb.com", "drweb.ru",
@@ -922,7 +923,7 @@ security = [
 sensitive = [
     # Учётные записи
     "login.live.com", "login.microsoftonline.com", "account.microsoft.com",
-    "accounts.google.com", "appleid.apple.com", "steamcommunity.com", "steampowered.com",
+    "accounts.google.com", "appleid.apple.com",
     # Платежи и криптовалюта
     "paypal.com", "binance.com", "coinbase.com", "kraken.com", "blockchain.com",
     # Банки и госуслуги России

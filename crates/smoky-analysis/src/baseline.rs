@@ -6,7 +6,7 @@
 
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
-use smoky_core::snapshot::{SystemSnapshot, TcpState};
+use smoky_core::snapshot::{source, SystemSnapshot, TcpState};
 use smoky_core::{Finding, Severity};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -35,6 +35,8 @@ pub struct Baseline {
 impl Baseline {
     /// Свести снимок к строкам, стабильным между запусками.
     pub fn from_snapshot(s: &SystemSnapshot) -> Self {
+        // Не прочитанное в этот раз не сохраняем: иначе следующая проверка
+        // покажет все прежние записи как новые
         let mut items: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut put = |cat: &str, it: Box<dyn Iterator<Item = String> + '_>| {
             items.insert(cat.to_string(), it.collect());
@@ -179,6 +181,12 @@ impl Baseline {
                     .map(|f| format!("{}={}", f.name, f.enabled)),
             ),
         );
+
+        for (src, cat) in [(source::WMI, "WMI"), (source::NETWORK, "Listening")] {
+            if s.is_unread(src) {
+                items.remove(cat);
+            }
+        }
 
         Self {
             created: s.collected_at,
@@ -397,6 +405,24 @@ mod tests {
         });
         let f = diff(Some(&old), &Baseline::from_snapshot(&s));
         assert!(f.message.starts_with("No changes"));
+    }
+
+    #[test]
+    fn unread_source_is_not_a_change() {
+        let full = Baseline::from_snapshot(&snap());
+        let mut s = snap();
+        s.connections.clear();
+        // Список и правда пуст — порт закрылся
+        let f = diff(Some(&full), &Baseline::from_snapshot(&s));
+        assert!(!f.message.starts_with("No changes"));
+        // Соединения не прочитались — ни сейчас, ни в следующий раз
+        // изменением это не считается
+        s.unread = vec![source::NETWORK.into(), source::WMI.into()];
+        let partial = Baseline::from_snapshot(&s);
+        assert!(!partial.items.contains_key("WMI"));
+        for (old, new) in [(&full, &partial), (&partial, &full)] {
+            assert!(diff(Some(old), new).message.starts_with("No changes"));
+        }
     }
 
     #[test]
