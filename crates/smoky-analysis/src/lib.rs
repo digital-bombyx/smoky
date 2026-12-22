@@ -15,6 +15,7 @@ pub mod ioc;
 pub mod known_samples;
 pub mod lures;
 pub mod process;
+pub mod settings;
 pub mod sideload;
 pub mod sigma;
 pub mod usb;
@@ -57,6 +58,9 @@ pub fn analyze(
     findings.extend(defense::defender(snapshot, rules, files));
     findings.extend(defense::events(snapshot));
     findings.extend(defense::config(snapshot, rules));
+    findings.extend(settings::hosts(snapshot, rules));
+    findings.extend(settings::registry(snapshot));
+    findings.extend(settings::windows_update(snapshot));
     findings.extend(browser::extensions(snapshot));
     findings.extend(browser::credential_access(snapshot));
     findings.extend(sideload::check(snapshot, files));

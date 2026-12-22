@@ -806,7 +806,7 @@ fn main() -> ExitCode {
             }
         },
         Command::DumpRules => {
-            print!("{}", smoky_core::rules::DEFAULT_RULES);
+            print!("{}", *smoky_core::rules::DEFAULT_RULES);
             ExitCode::SUCCESS
         }
     }

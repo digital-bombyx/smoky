@@ -128,8 +128,10 @@ pattern = 'DownloadString|DownloadFile|WebClient'
 reason = "Web download in cmdline"
 points = 3
 
+# PowerShell принимает любое начало имени ключа и значения: -w h,
+# -win hidden, -WindowStyle Hidden
 [[processes.suspicious_args]]
-pattern = '-WindowStyle\s+Hidden|-NonInteractive'
+pattern = '-w(?:i(?:n(?:d(?:o(?:w(?:s(?:t(?:y(?:le?)?)?)?)?)?)?)?)?)?\s+h(?:i(?:d(?:d(?:en?)?)?)?)?\b|-NonInteractive'
 reason = "Hidden window / non-interactive"
 points = 2
 
@@ -169,6 +171,21 @@ points = 4
 [[processes.suspicious_args]]
 pattern = '(downloadfile|invoke-webrequest|\biwr\b|\bcurl\b|\bwget\b|start-bitstransfer|bitsadmin)[^\n]*\\start menu\\programs\\startup'
 reason = "Downloads a file straight into a Startup folder"
+points = 5
+
+# Удаление теневых копий и отключение восстановления: шаг шифровальщика
+# перед шифрованием. Такие процессы живут секунды, но иногда их застаёт
+# проверка.
+[[processes.suspicious_args]]
+pattern = 'vssadmin(?:\.exe)?"?\s+delete\s+shadows|shadowcopy\s+delete|wbadmin(?:\.exe)?"?\s+delete\s+(?:catalog|systemstatebackup)|bcdedit(?:\.exe)?"?\s.*(?:recoveryenabled\s+no|bootstatuspolicy\s+ignoreallfailures)'
+reason = "Deletes shadow copies or turns off recovery"
+points = 5
+
+# Отключение Microsoft Defender из командной строки ($false и 0 — это
+# включение)
+[[processes.suspicious_args]]
+pattern = 'set-mppreference\b.*-disable[a-z]+(?:\s+|:)(?:\$true|1)\b|\bsc(?:\.exe)?"?\s+(?:stop|config|delete)\s+windefend\b'
+reason = "Turns off Microsoft Defender from the command line"
 points = 5
 
 # Адрес без доменного имени: сам по себе слабый признак (локальные
@@ -447,7 +464,7 @@ id = "hidden"
 reason = "Starts hidden windows"
 mitre = "T1564.003"
 score = 10
-pattern = '\s-w(?:indowstyle)?\s+h(?:idden)?\b|\.run\s*\(?[^\n]*,\s*0\s*,\s*(?:true|false)\s*\)?'
+pattern = '\s-w(?:i(?:n(?:d(?:o(?:w(?:s(?:t(?:y(?:le?)?)?)?)?)?)?)?)?)?\s+h(?:i(?:d(?:d(?:en?)?)?)?)?\b|\.run\s*\(?[^\n]*,\s*0\s*,\s*(?:true|false)\s*\)?'
 
 [[scripts.indicators]]
 id = "char_obfuscation"
@@ -664,3 +681,37 @@ window_days = 7
 # id правил, которые не применять: шумят на этой машине. id есть в данных
 # находки (rule_id).
 skip_ids = []
+
+[hosts]
+# Домены, подмену которых в файле hosts показываем (сравнение по имени и
+# всем поддоменам). Блокировка (0.0.0.0, 127.0.0.1) доменов из security —
+# WARN: так вредоносы отрезают антивирус от обновлений. Перенаправление
+# на чужой адрес любого домена из обоих списков — ALERT (фарминг).
+# Телеметрию Microsoft (*.data.microsoft.com и т.п.) сюда не включаем:
+# её блокируют сами пользователи. GitHub тоже: там, где его режут через
+# DNS, в hosts прописывают его настоящие адреса (GitHub520 и подобные).
+security = [
+    # Антивирусы и сервисы проверки файлов
+    "kaspersky.com", "kaspersky.ru", "kaspersky-labs.com", "drweb.com", "drweb.ru",
+    "eset.com", "esetnod32.ru", "eset.ru", "avast.com", "avg.com", "bitdefender.com",
+    "bitdefender.net", "malwarebytes.com", "mcafee.com", "norton.com", "symantec.com",
+    "trendmicro.com", "sophos.com", "f-secure.com", "withsecure.com", "avira.com",
+    "pandasecurity.com", "emsisoft.com", "comodo.com", "gdata.de", "clamav.net",
+    "virustotal.com", "hybrid-analysis.com", "abuse.ch", "any.run",
+    # Windows Update, Defender, SmartScreen
+    "windowsupdate.com", "update.microsoft.com", "windowsupdate.microsoft.com",
+    "delivery.mp.microsoft.com", "download.microsoft.com",
+    "definitionupdates.microsoft.com", "wdcp.microsoft.com", "wdcpalt.microsoft.com",
+    "smartscreen.microsoft.com", "smartscreen-prod.microsoft.com", "urs.microsoft.com",
+]
+sensitive = [
+    # Учётные записи
+    "login.live.com", "login.microsoftonline.com", "account.microsoft.com",
+    "accounts.google.com", "appleid.apple.com", "steamcommunity.com", "steampowered.com",
+    # Платежи и криптовалюта
+    "paypal.com", "binance.com", "coinbase.com", "kraken.com", "blockchain.com",
+    # Банки и госуслуги России
+    "sberbank.ru", "sber.ru", "tbank.ru", "tinkoff.ru", "vtb.ru", "alfabank.ru",
+    "gazprombank.ru", "raiffeisen.ru", "yoomoney.ru", "qiwi.com", "gosuslugi.ru",
+    "nalog.gov.ru",
+]

@@ -1018,6 +1018,61 @@ const categories: Record<string, { ru: string; what: [string, string]; todo?: [s
     what: ["Windows Firewall is off or allows too much.", "Брандмауэр Windows отключён или пропускает лишнее."],
     todo: ["Turn the firewall on for every profile.", "Включите брандмауэр для всех профилей."],
   },
+  "Hosts File": {
+    ru: "Файл hosts",
+    what: [
+      "The hosts file sends domain names to fixed addresses, bypassing DNS. Malware uses it to cut antivirus off from updates or to send you to a fake bank or login page.",
+      "Файл hosts направляет имена доменов на заданные адреса в обход DNS. Вредоносы так отрезают антивирус от обновлений или подсовывают поддельную страницу банка или входа.",
+    ],
+    todo: [
+      "Open C:\\Windows\\System32\\drivers\\etc\\hosts as administrator and remove lines you didn't add; then scan the computer. Ad and telemetry blockers write such lines too.",
+      "Откройте C:\\Windows\\System32\\drivers\\etc\\hosts от администратора и удалите строки, которых вы не добавляли, затем проверьте компьютер. Такие строки пишут и блокировщики рекламы и телеметрии.",
+    ],
+  },
+  "System Policies": {
+    ru: "Политики",
+    what: [
+      "A policy forbids Task Manager, Registry Editor or the command prompt. Malware does this so you can't find and remove it.",
+      "Политика запрещает диспетчер задач, редактор реестра или командную строку. Так вредоносы мешают себя найти и удалить.",
+    ],
+    todo: [
+      "On a work computer this may be your administrator's group policy. Otherwise remove the listed values from the registry and scan the computer.",
+      "На рабочем компьютере это может быть групповая политика администратора. Иначе удалите указанные значения из реестра и проверьте компьютер.",
+    ],
+  },
+  UAC: {
+    ru: "Контроль учётных записей (UAC)",
+    what: [
+      "User Account Control asks before a program gets administrator rights. It is turned off, set not to ask, or the registry is prepared to bypass it through a program Windows elevates on its own.",
+      "Контроль учётных записей спрашивает, прежде чем программа получит права администратора. Он выключен, настроен не спрашивать, или в реестре подготовлен его обход через программу, которую Windows поднимает сама.",
+    ],
+    todo: [
+      "Turn UAC back on (Control Panel → User Accounts → Change User Account Control settings). Delete keys under HKCU\\Software\\Classes you don't recognise and scan the program they point to.",
+      "Включите UAC обратно («Панель управления» → «Учётные записи» → «Изменить параметры контроля учётных записей»). Незнакомые ключи в HKCU\\Software\\Classes удалите, а программу, на которую они указывают, проверьте.",
+    ],
+  },
+  "File Associations": {
+    ru: "Ассоциации файлов",
+    what: [
+      "The command Windows uses to start .exe files is changed, so every program launch runs another program first.",
+      "Изменена команда, которой Windows запускает файлы .exe: перед каждой программой сначала запускается чужая.",
+    ],
+    todo: [
+      "Restore the default (exefile, \"%1\" %*) and scan the program that was put there.",
+      "Верните стандартное значение (exefile, \"%1\" %*) и проверьте программу, которую туда прописали.",
+    ],
+  },
+  "Windows Update": {
+    ru: "Обновления Windows",
+    what: [
+      "Security updates close the holes malware gets in through. Some aren't installed, Windows hasn't checked for updates for a long time, or the update service is off.",
+      "Обновления безопасности закрывают дыры, через которые проникают вредоносы. Часть не установлена, Windows давно не искала обновления или служба обновлений выключена.",
+    ],
+    todo: [
+      "Open Settings → Windows Update and install the updates. If you didn't turn the service off yourself, malware may have.",
+      "Откройте «Параметры» → «Центр обновления Windows» и установите обновления. Если вы не выключали службу сами, это мог сделать вредонос.",
+    ],
+  },
   RDP: {
     ru: "Удалённый рабочий стол",
     what: ["Remote Desktop is enabled.", "Удалённый рабочий стол включён."],
@@ -1174,6 +1229,8 @@ const steps: Record<string, string> = {
   "Checking loaded drivers": "Проверяю загруженные драйверы",
   "Checking removable drives": "Проверяю съёмные диски",
   "Listing DLLs loaded into processes": "Собираю DLL, загруженные в процессы",
+  "Checking system settings (hosts, policies, Windows Update)":
+    "Проверяю настройки системы (hosts, политики, обновления Windows)",
   "Checking file integrity": "Проверяю целостность системных файлов",
   "Scanning process memory with YARA": "Проверяю память процессов сигнатурами",
 };
@@ -1198,10 +1255,12 @@ const mitre: Record<string, [string, string]> = {
   "T1078.001": ["Default Accounts", "Учётные записи по умолчанию"],
   T1090: ["Proxy", "Прокси"],
   T1110: ["Brute Force", "Подбор пароля"],
+  T1112: ["Modify Registry", "Изменение реестра"],
   "T1136.001": ["Local Account", "Создание локальной учётной записи"],
   T1197: ["BITS Jobs", "Задания BITS"],
   T1218: ["System Binary Proxy Execution", "Запуск через системные программы"],
   "T1543.003": ["Windows Service", "Служба Windows"],
+  "T1546.001": ["Change Default File Association", "Подмена ассоциации файлов"],
   "T1546.003": ["WMI Event Subscription", "Подписка WMI"],
   "T1546.008": ["Accessibility Features", "Специальные возможности"],
   "T1546.012": ["Image File Execution Options Injection", "Подмена через IFEO"],
@@ -1209,9 +1268,11 @@ const mitre: Record<string, [string, string]> = {
   "T1546.015": ["Component Object Model Hijacking", "Перехват COM"],
   "T1547.001": ["Registry Run Keys / Startup Folder", "Автозапуск через реестр"],
   "T1547.004": ["Winlogon Helper DLL", "Вспомогательная DLL Winlogon"],
+  "T1548.002": ["Bypass User Account Control", "Обход контроля учётных записей"],
   "T1553.002": ["Code Signing", "Подпись кода"],
   "T1562.001": ["Disable or Modify Tools", "Отключение средств защиты"],
   "T1562.004": ["Disable or Modify System Firewall", "Отключение брандмауэра"],
+  "T1565.001": ["Stored Data Manipulation", "Подмена хранимых данных"],
   "T1568.002": ["Domain Generation Algorithms", "Генерация доменов (DGA)"],
   T1573: ["Encrypted Channel", "Шифрованный канал"],
   T1620: ["Reflective Code Loading", "Рефлективная загрузка кода"],

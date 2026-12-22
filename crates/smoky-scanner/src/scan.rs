@@ -395,8 +395,14 @@ fn scan_one(
             opts.max_file_size / (1024 * 1024)
         ));
     }
-    if opts.cache.as_ref().is_some_and(|c| c.is_clean(path, &meta)) {
-        return (Outcome::Cached(size), Vec::new());
+    let cache_state = opts
+        .cache
+        .as_ref()
+        .and_then(|_| crate::cache::FileState::of(path, &meta));
+    if let (Some(c), Some(st)) = (&opts.cache, &cache_state) {
+        if c.is_clean(path, st) {
+            return (Outcome::Cached(size), Vec::new());
+        }
     }
     let mut magic = [0u8; 4];
     let magic_len = std::fs::File::open(path)
@@ -565,8 +571,8 @@ fn scan_one(
         // В кэш — только целиком проверенное и без убранных совпадений:
         // иначе счёт убранных пропал бы со следующей проверки
         if extra.is_empty() {
-            if let Some(c) = &opts.cache {
-                c.mark_clean(path, &meta);
+            if let (Some(c), Some(st)) = (&opts.cache, &cache_state) {
+                c.mark_clean(path, st);
             }
         }
         return (Outcome::Clean(size), extra);

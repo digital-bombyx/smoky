@@ -456,6 +456,43 @@ pub struct DriverInfo {
     pub sha256: String,
 }
 
+/// Строка файла hosts: адрес и имена, которые на него указывают.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostsEntry {
+    pub ip: String,
+    pub names: Vec<String>,
+}
+
+/// Значение реестра из фиксированного списка, который читает коллектор:
+/// политики, UAC, ассоциация `.exe`, ключи обхода UAC. `name` пустое —
+/// значение по умолчанию (или проверяется само наличие ключа).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegistryValue {
+    /// Полный путь ключа: `HKCU\Software\…`, `HKLM\SOFTWARE\…`.
+    pub path: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Данные строкой: число для DWORD, текст для строк.
+    pub data: String,
+}
+
+/// Состояние Windows Update по локальным данным агента обновлений
+/// (без запроса к серверам Microsoft).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WindowsUpdateStatus {
+    /// Названия неустановленных обновлений безопасности и критических.
+    pub pending_security: Vec<String>,
+    /// Прочие неустановленные обновления (без антивирусных баз).
+    pub pending_other: u32,
+    /// Ждёт перезагрузки, чтобы закончить установку.
+    pub reboot_required: bool,
+    /// Последний успешный поиск обновлений. `None` — неизвестно.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_search: Option<DateTime<Local>>,
+    /// Локальный поиск выполнен: без него списки выше пусты.
+    pub searched: bool,
+}
+
 /// Всё, что собрали коллекторы за один проход.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SystemSnapshot {
@@ -498,6 +535,16 @@ pub struct SystemSnapshot {
     /// нельзя).
     #[serde(default)]
     pub modules: Vec<LoadedModule>,
+    /// Записи файла hosts. `None` — файл не прочитать.
+    #[serde(default)]
+    pub hosts: Option<Vec<HostsEntry>>,
+    /// Политики, UAC и ассоциации из реестра. `None` — не собирались
+    /// (не Windows).
+    #[serde(default)]
+    pub registry: Option<Vec<RegistryValue>>,
+    /// `None` — агент обновлений не ответил (служба выключена и т.п.).
+    #[serde(default)]
+    pub windows_update: Option<WindowsUpdateStatus>,
 }
 
 /// DLL, загруженная в процесс.

@@ -24,7 +24,7 @@ mod imp {
     /// пользователя: при UAC «через плечо» (пароль другого администратора)
     /// процесс с правами работает от чужой учётной записи, и его HKCU — не
     /// тот, где закрепился вредонос.
-    fn open(path: &str) -> Option<RegKey> {
+    pub(crate) fn open(path: &str) -> Option<RegKey> {
         let (hive, sub) = path.split_once('\\')?;
         match hive.to_ascii_uppercase().as_str() {
             "HKLM" | "HKEY_LOCAL_MACHINE" => RegKey::predef(HKEY_LOCAL_MACHINE)
@@ -334,6 +334,9 @@ mod imp {
         out
     }
 }
+
+#[cfg(windows)]
+pub(crate) use imp::open as open_key;
 
 #[cfg(not(windows))]
 mod imp {
