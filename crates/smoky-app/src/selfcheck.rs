@@ -604,6 +604,12 @@ mod tests {
     const TEST_KEY: &str = "-----BEGIN PUBLIC KEY-----\r\nMCowBQYDK2VwAyEAmUB7ssVW++VbFu3TbcpYorssfBFvRCNMkNq3byq+AZE=\r\n-----END PUBLIC KEY-----";
     const TEST_SIG: &str = "D83494C15C3392FFF3BD60DC72E1241C0E80E5CD4D1A34935E1C153386E8B9D5B20E16172C0A2B470B9B20660CB77FD9B9C97A8265A888A98EF101CC0EC2E40A";
 
+    /// Испорченный файл ключа молча отключил бы проверку подписи.
+    #[test]
+    fn built_in_release_key_is_valid() {
+        assert!(release_key().is_some());
+    }
+
     #[test]
     fn openssl_signature() {
         let key = VerifyingKey::from_public_key_pem(TEST_KEY).unwrap();
