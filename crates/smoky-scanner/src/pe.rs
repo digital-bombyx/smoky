@@ -24,6 +24,10 @@ const MIN_ENTROPY_BYTES: usize = 4096;
 /// Оверлей меньше этого не считаем признаком.
 const MIN_OVERLAY_BYTES: usize = 64 * 1024;
 
+/// Больше секций у настоящих программ почти не бывает, а поддельный
+/// заголовок может объявить 65 тысяч.
+const MAX_SECTIONS: usize = 96;
+
 /// Один признак.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Indicator {
@@ -32,11 +36,28 @@ pub struct Indicator {
     pub mitre: String,
 }
 
+/// Копия файла, в заголовке которого не больше [`MAX_SECTIONS`] секций;
+/// `None` — их и так не больше. Разбор импорта и экспорта в goblin
+/// перебирает секции для каждого имени.
+fn fewer_sections(data: &[u8]) -> Option<Vec<u8>> {
+    let lfanew = u32::from_le_bytes(data.get(0x3c..0x40)?.try_into().ok()?) as usize;
+    let at = lfanew.checked_add(6)?;
+    let count = u16::from_le_bytes(data.get(at..at.checked_add(2)?)?.try_into().ok()?);
+    (usize::from(count) > MAX_SECTIONS).then(|| {
+        let mut d = data.to_vec();
+        d[at..at + 2].copy_from_slice(&(MAX_SECTIONS as u16).to_le_bytes());
+        d
+    })
+}
+
 /// Признаки PE-файла. `None` — это не PE или он не разбирается.
 pub fn indicators(data: &[u8], rules: &PeRules) -> Option<Vec<Indicator>> {
     if data.len() < 64 || &data[..2] != b"MZ" {
         return None;
     }
+    let fewer = fewer_sections(data);
+    let truncated = fewer.is_some();
+    let data = fewer.as_deref().unwrap_or(data);
     let opts = goblin::pe::options::ParseOptions::default()
         .with_parse_mode(goblin::options::ParseMode::Permissive)
         .with_parse_resources(false)
@@ -109,8 +130,9 @@ pub fn indicators(data: &[u8], rules: &PeRules) -> Option<Vec<Indicator>> {
         });
     }
 
-    // Точка входа вне секций с кодом или в последней секции
-    if pe.entry != 0 && pe.sections.len() > 1 {
+    // Точка входа вне секций с кодом или в последней секции. Когда видны
+    // не все секции, судить о ней и об оверлее нельзя
+    if !truncated && pe.entry != 0 && pe.sections.len() > 1 {
         let entry = pe.entry;
         let pos = pe.sections.iter().position(|s| {
             let size = s.virtual_size.max(s.size_of_raw_data);
@@ -138,7 +160,9 @@ pub fn indicators(data: &[u8], rules: &PeRules) -> Option<Vec<Indicator>> {
         }
     }
 
-    // Сжатый или зашифрованный код
+    // Сжатый или зашифрованный код. У настоящих файлов секции не
+    // перекрываются, у поддельных все могут указывать на весь файл
+    let mut budget = data.len().saturating_mul(4);
     let hot: Vec<String> = pe
         .sections
         .iter()
@@ -146,6 +170,7 @@ pub fn indicators(data: &[u8], rules: &PeRules) -> Option<Vec<Indicator>> {
         .filter(|(s, _)| s.characteristics & IMAGE_SCN_MEM_EXECUTE != 0)
         .filter_map(|(s, n)| {
             let bytes = raw(data, s.pointer_to_raw_data, s.size_of_raw_data)?;
+            budget = budget.checked_sub(bytes.len())?;
             let e = entropy(bytes);
             (bytes.len() >= MIN_ENTROPY_BYTES && e > HIGH_ENTROPY).then(|| format!("{n} {e:.2}"))
         })
@@ -172,7 +197,7 @@ pub fn indicators(data: &[u8], rules: &PeRules) -> Option<Vec<Indicator>> {
         .and_then(|o| o.data_directories.get_certificate_table().copied())
         .filter(|d| d.size > 0 && d.virtual_address as usize >= end)
         .map_or(data.len(), |d| (d.virtual_address as usize).min(data.len()));
-    if end > 0 && cert_start > end && cert_start - end >= MIN_OVERLAY_BYTES {
+    if !truncated && end > 0 && cert_start > end && cert_start - end >= MIN_OVERLAY_BYTES {
         let overlay = &data[end..cert_start];
         let e = entropy(overlay);
         if e > 7.5 {
@@ -627,6 +652,36 @@ pub(crate) mod tests {
         assert!(m.description.contains("Process injection"));
         assert!(m.reference.contains("T1055"));
         assert!(m.reference.contains("T1027.002"));
+    }
+
+    #[test]
+    fn thousands_of_overlapping_sections_are_cheap() {
+        let r = Rules::builtin().pe;
+        // 60 тысяч исполняемых секций, каждая — весь файл
+        let table = 0x80 + 24 + 224;
+        let count = 60_000usize;
+        let mut pe = packed_injector();
+        pe.resize(0x400, 0);
+        let first: Vec<u8> = pe[table..table + 40].to_vec();
+        pe.resize(table + count * 40, 0);
+        pe.extend(noise(16 * 1024 * 1024));
+        let size = pe.len() as u32;
+        pe[0x86..0x88].copy_from_slice(&(count as u16).to_le_bytes());
+        for i in 0..count {
+            let s = &mut pe[table + i * 40..table + (i + 1) * 40];
+            s.copy_from_slice(&first);
+            s[16..20].copy_from_slice(&size.to_le_bytes());
+            s[20..24].copy_from_slice(&0u32.to_le_bytes());
+            s[36..40].copy_from_slice(&RWX.to_le_bytes());
+        }
+        let start = std::time::Instant::now();
+        let found = indicators(&pe, &r).unwrap();
+        // Без предела — 240 ГБ чтения из памяти
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+        assert!(
+            found.iter().any(|i| i.reason.contains("High-entropy")),
+            "{found:?}"
+        );
     }
 
     #[test]
