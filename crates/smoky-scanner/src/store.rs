@@ -9,6 +9,8 @@
 //!
 //! Свои правила из `custom\` остаются обычным текстом: их пишет человек.
 
+pub mod guard;
+
 /// Метка закодированного файла.
 const MAGIC: &[u8] = b"SMOKYDB1";
 const KEY: &[u8] = b"smoky-signatures-are-not-malware";
@@ -50,8 +52,14 @@ pub fn write(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
 }
 
 /// Записать файл атомарно: во временный рядом, затем переименовать.
+///
+/// С правами администратора — через [`guard::write`]: каталог пользователя
+/// могли подменить ссылкой на чужое место.
 pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
+    if guard::elevated() {
+        return guard::write(path, data);
+    }
     let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let tmp = dir.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4().simple()));

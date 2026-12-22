@@ -60,6 +60,12 @@ fn now() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
+/// Запись ещё действительна. Дата из будущего — нет: с ней файл не
+/// перепроверялся бы никогда.
+fn fresh(checked: i64, now: i64) -> bool {
+    (0..MAX_AGE_SECS).contains(&now.saturating_sub(checked))
+}
+
 fn mtime(meta: &std::fs::Metadata) -> Option<i64> {
     let d = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
     i64::try_from(d.as_nanos()).ok()
@@ -153,7 +159,7 @@ impl ScanCache {
             e.size == state.size
                 && e.mtime == state.mtime
                 && e.ctime == state.ctime
-                && now() - e.checked < MAX_AGE_SECS
+                && fresh(e.checked, now())
         })
     }
 
@@ -190,7 +196,7 @@ impl ScanCache {
         }
         let mut entries = self.entries.lock().map(|e| e.clone()).unwrap_or_default();
         let t = now();
-        entries.retain(|_, e| t - e.checked < MAX_AGE_SECS);
+        entries.retain(|_, e| fresh(e.checked, t));
         if entries.len() > MAX_ENTRIES {
             let mut by_age: Vec<(String, Entry)> = entries.into_iter().collect();
             by_age.sort_by_key(|e| std::cmp::Reverse(e.1.checked));
@@ -308,6 +314,17 @@ mod tests {
         assert_eq!(after.len(), before.len());
         assert_eq!(after.modified().unwrap(), before.modified().unwrap());
         assert!(!c.is_clean(&f, &FileState::of(&f, &after).unwrap()));
+    }
+
+    #[test]
+    fn old_and_future_entries_expire() {
+        let t = 1_800_000_000;
+        assert!(fresh(t, t));
+        assert!(fresh(t - MAX_AGE_SECS + 1, t));
+        assert!(!fresh(t - MAX_AGE_SECS, t));
+        assert!(!fresh(t + 1, t));
+        assert!(!fresh(i64::MAX, t));
+        assert!(!fresh(i64::MIN, t));
     }
 
     #[test]
