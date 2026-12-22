@@ -380,7 +380,7 @@ pwsh -File .\scripts\build-portable.ps1
 
 ## 🗺️ 路线图
 
-- **更多语言。** smoky 目前支持英文和俄文。欢迎以 pull request 的形式贡献翻译，中文界面也非常欢迎：应用的文本，包括每条发现的"这是什么 / 该怎么办"说明，都在 [`apps/smoky-ui/src/i18n.tsx`](apps/smoky-ui/src/i18n.tsx) 中。不知道从哪里开始？开一个 issue，我们会帮忙。
+- **更多语言。** smoky 目前支持英文和俄文。欢迎以 pull request 的形式贡献翻译，中文界面也非常欢迎：应用的文本，包括每条发现的"这是什么 / 该怎么办"说明，都在 [`apps/smoky-ui/src/i18n.tsx`](apps/smoky-ui/src/i18n.tsx) 中。[网站](https://db-smoky.site/zh-CN/)有英文、俄文和中文版本；再添加一种语言只需在 [`site/i18n/`](site/i18n) 中增加一个 JSON 文件。不知道从哪里开始？开一个 issue，我们会帮忙。
 
 想要实现或已经在实现路线图中的某一项？请为它开一个 issue（见 [CONTRIBUTING.md](CONTRIBUTING.md#working-on-something-from-the-roadmap)），让其他人知道这一项已经有人在做。
 

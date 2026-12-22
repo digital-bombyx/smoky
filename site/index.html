@@ -8,10 +8,16 @@
 <meta name="theme-color" content="#0a0508">
 <link rel="icon" type="image/png" href="assets/favicon.png">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="canonical" href="https://db-smoky.site/">
+<link rel="alternate" hreflang="en" href="https://db-smoky.site/">
+<link rel="alternate" hreflang="ru" href="https://db-smoky.site/ru/">
+<link rel="alternate" hreflang="zh-CN" href="https://db-smoky.site/zh-CN/">
+<link rel="alternate" hreflang="x-default" href="https://db-smoky.site/">
 <meta property="og:type" content="website">
+<meta property="og:url" content="https://db-smoky.site/">
 <meta property="og:title" content="smoky — the antivirus that only runs when you ask">
 <meta property="og:description" content="Open-source on-demand antivirus and incident triage for Windows. YARA-X, ClamAV, MITRE ATT&CK. No background service, no telemetry.">
-<meta property="og:image" content="assets/og.png">
+<meta property="og:image" content="https://db-smoky.site/assets/og.png">
 <meta name="twitter:card" content="summary_large_image">
 <style>
 :root {
@@ -83,6 +89,11 @@ h2 { font-size: clamp(40px, 7vw, 92px); }
 .bar nav { display: flex; gap: 18px; margin-left: auto; font-size: 14px; flex-wrap: wrap; }
 .bar nav a { text-decoration: none; }
 .bar nav a:hover { color: var(--acid); text-decoration: underline; text-decoration-thickness: 2px; }
+.langs { display: flex; border: 2px solid var(--line); font-size: 13px; line-height: 1; flex: none; }
+.langs a { padding: 8px 9px; text-decoration: none; color: var(--dim); }
+.langs a + a { border-left: 2px solid var(--line); }
+.langs a:hover { background: var(--hover); color: var(--ink); }
+.langs a[aria-current] { background: var(--crimson); color: var(--ink); }
 .ver { font-size: 12px; border: 2px solid var(--acid); color: var(--acid); padding: 2px 8px; transform: rotate(-3deg); }
 
 /* ── hero ────────────────────────────────────────────── */
@@ -218,7 +229,27 @@ footer h3 { font-size: 18px; margin-bottom: 12px; }
 footer ul { list-style: none; margin: 0; padding: 0; }
 footer li { margin: 6px 0; }
 footer p { color: var(--dim); margin: 0 0 10px; }
-.giant { font: 700 clamp(90px, 22vw, 330px)/.75 var(--display); letter-spacing: -.07em; text-transform: lowercase; color: transparent; -webkit-text-stroke: 2px var(--line); margin: 70px 0 0; white-space: nowrap; user-select: none; }
+.giant { font: 700 clamp(90px, 22vw, 330px)/.75 var(--display); letter-spacing: -.07em; text-transform: lowercase; color: transparent; -webkit-text-stroke: 2px var(--line); margin: 70px 0 0; white-space: nowrap; user-select: none; pointer-events: none; /* the glyph box is taller than the line and covers the links above */ }
+
+/* ── other languages ─────────────────────────────────── */
+/* Russian: longer words, and Й and Ё need room above the line */
+:lang(ru) h2 { font-size: clamp(32px, 5.4vw, 72px); line-height: 1.02; }
+:lang(ru) h3 { line-height: 1.05; }
+:lang(ru) .card h3 { font-size: 22px; }
+:lang(ru) .nots div { font-size: clamp(18px, 1.75vw, 22px); line-height: 1.15; }
+:lang(ru) .hero .lead { max-width: 20ch; }
+:lang(ru) .dl h3 { font-size: clamp(28px, 8vw, 40px); }
+:lang(ru) .bar nav { gap: 14px; }
+:lang(zh) h2, :lang(zh) h3 { letter-spacing: 0; line-height: 1.12; }
+:lang(zh) h2 { font-size: clamp(36px, 5.8vw, 76px); }
+:root:lang(zh) {
+  --display: "Arial Black", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+  --mono: "Cascadia Mono", Consolas, "Microsoft YaHei", "PingFang SC", "Noto Sans SC", monospace;
+}
+:lang(zh) .hero .lead { max-width: 22ch; }
+.hero h1:lang(ru), .hero h1:lang(zh) { line-height: .8; }
+:lang(ru) .term .you::before { content: "вы › "; }
+:lang(zh) .term .you::before { content: "你 › "; }
 
 /* ── responsive ──────────────────────────────────────── */
 @media (max-width: 960px) {
@@ -239,6 +270,7 @@ footer p { color: var(--dim); margin: 0 0 10px; }
 }
 @media (max-width: 620px) {
   .bar nav { display: none; }
+  .langs { margin-left: auto; }
   section { padding: 70px 0; }
   .grid { grid-template-columns: 1fr; }
   .wide { grid-column: auto; }
@@ -274,6 +306,11 @@ footer p { color: var(--dim); margin: 0 0 10px; }
       <a href="#get">Download</a>
       <a href="https://github.com/digital-bombyx/smoky">GitHub ↗</a>
     </nav>
+    <div class="langs" role="group" aria-label="Language">
+      <a data-lang="en" hreflang="en" lang="en" title="English" aria-current="page" href="./">EN</a>
+      <a data-lang="ru" hreflang="ru" lang="ru" title="Русский" href="ru/">RU</a>
+      <a data-lang="zh-CN" hreflang="zh-CN" lang="zh-CN" title="简体中文" href="zh-CN/">中文</a>
+    </div>
   </div>
 </header>
 
@@ -506,7 +543,7 @@ footer p { color: var(--dim); margin: 0 0 10px; }
       </div>
     </div>
     <div class="cli">
-      <button class="copy" type="button" data-copy="cli-code">copy</button>
+      <button class="copy" type="button" data-copy="cli-code" data-done="copied" data-fail="select it">copy</button>
 <pre id="cli-code"><span class="c"># prefer the terminal? same engine, same reports</span>
 <span class="p">&gt;</span> smoky-cli triage                        <span class="c"># check the system (as administrator)</span>
 <span class="p">&gt;</span> smoky-cli update-rules                  <span class="c"># YARA Forge rules</span>
@@ -539,7 +576,7 @@ footer p { color: var(--dim); margin: 0 0 10px; }
         <li><a href="https://github.com/digital-bombyx/smoky/blob/main/SECURITY.md">Security policy</a></li>
         <li><a href="https://github.com/digital-bombyx/smoky/blob/main/CODE_SIGNING.md">Code signing policy</a></li>
         <li><a href="https://github.com/digital-bombyx/smoky/blob/main/CONTRIBUTING.md">Contributing</a></li>
-        <li><a href="https://github.com/digital-bombyx/smoky/blob/main/README.ru.md">По-русски</a></li>
+        <li><a href="https://github.com/digital-bombyx/smoky/blob/main/README.md">Documentation</a></li>
       </ul>
     </div>
   </div>
@@ -547,13 +584,18 @@ footer p { color: var(--dim); margin: 0 0 10px; }
 </footer>
 
 <script>
+  // Switching the language keeps the section that is open
+  for (const a of document.querySelectorAll("[data-lang]")) {
+    a.addEventListener("click", () => { a.hash = location.hash; });
+  }
   for (const b of document.querySelectorAll("[data-copy]")) {
+    const label = b.textContent;
     b.addEventListener("click", async () => {
       const text = document.getElementById(b.dataset.copy).innerText
         .split("\n").filter((l) => l.startsWith(">")).map((l) => l.slice(2).replace(/\s+#.*$/, "")).join("\n");
-      try { await navigator.clipboard.writeText(text); b.textContent = "copied"; }
-      catch { b.textContent = "select it"; }
-      setTimeout(() => (b.textContent = "copy"), 1600);
+      try { await navigator.clipboard.writeText(text); b.textContent = b.dataset.done; }
+      catch { b.textContent = b.dataset.fail; }
+      setTimeout(() => (b.textContent = label), 1600);
     });
   }
 </script>
