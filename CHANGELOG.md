@@ -21,6 +21,10 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 - `cmd.exe` started by a browser to run an extension's native messaging host (password managers and the like) no longer counts as started by a risky parent.
 - The built-in rules (`rules/default.toml`) and the registry keys of the new checks are stored encoded in the exe and decoded at start, like the YARA database. Together, the UAC bypass keys, antivirus domains and shadow copy commands made browsers flag the build as malware.
 
+### Fixed
+
+- Memory scan: .NET assemblies without a file in the memory of a .NET program are now an INFO instead of a WARN. This is how .NET programs load libraries bundled into their exe. A native module without a file, a .NET assembly in a native process (such as `execute-assembly` into `rundll32`) or a YARA match next to it still give a WARN or higher. Prompted by a report about Intel XTU's service (#72).
+
 ### Security
 
 - The clean-file cache also compares the NTFS change time, which programs can't set back. A file rewritten with its size and modification time restored is scanned again.

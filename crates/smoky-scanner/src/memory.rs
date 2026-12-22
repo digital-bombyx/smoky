@@ -88,18 +88,73 @@ pub struct MemoryHit {
     /// Участков, доступных сразу на запись и выполнение. Сами по себе
     /// не находка (так работает любой JIT), но в паре с ней — подсказка.
     pub rwx_regions: usize,
+    /// Программа .NET, и все модули без файла — сборки .NET: так она
+    /// загружает библиотеки, вшитые в её exe (Costura и подобные).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dotnet: bool,
 }
 
 /// «Правило» для целого PE-модуля в частной исполняемой памяти.
 pub const PE_IMAGE_RULE: &str = "SMOKY_Memory_PE_Image";
 
-fn pe_image_match(count: usize) -> RuleMatch {
+/// Сборка .NET: в заголовке PE заполнен каталог дескриптора CLR (№ 14).
+/// Заголовок в памяти и в файле устроен одинаково.
+pub fn is_dotnet_image(data: &[u8]) -> bool {
+    let u16_at = |o: usize| {
+        data.get(o..o.checked_add(2)?)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+    };
+    let u32_at = |o: usize| {
+        data.get(o..o.checked_add(4)?)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let Some(pe) = u32_at(0x3c).map(|v| v as usize) else {
+        return false;
+    };
+    if !crate::clamsig::is_pe(data) {
+        return false;
+    }
+    let opt = pe + 24;
+    let (count_at, dirs) = match u16_at(opt) {
+        Some(0x10b) => (opt + 92, opt + 96),
+        Some(0x20b) => (opt + 108, opt + 112),
+        _ => return false,
+    };
+    if u32_at(count_at).is_none_or(|n| n <= 14) {
+        return false;
+    }
+    let entry = dirs + 14 * 8;
+    matches!(
+        (u32_at(entry), u32_at(entry + 4)),
+        (Some(rva), Some(size)) if rva != 0 && size != 0
+    )
+}
+
+/// exe процесса — программа .NET (по заголовку файла на диске).
+fn exe_is_dotnet(exe: Option<&str>) -> bool {
+    use std::io::Read;
+    let Some(path) = exe else { return false };
+    let mut head = vec![0u8; 4096];
+    let Ok(n) = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)) else {
+        return false;
+    };
+    is_dotnet_image(&head[..n])
+}
+
+fn pe_image_match(count: usize, dotnet: bool) -> RuleMatch {
+    let description = if dotnet {
+        format!(
+            ".NET assemblies in private executable memory, not backed by a file ({count} region(s)), in a .NET program: this is how .NET programs load libraries bundled into their exe (Costura and the like), and also how some loaders run code from memory"
+        )
+    } else {
+        format!(
+            "Executable module (PE image) in private executable memory, not backed by a file ({count} region(s)): a sign of code injection"
+        )
+    };
     RuleMatch {
         rule: PE_IMAGE_RULE.into(),
         namespace: "smoky-heuristics".into(),
-        description: format!(
-            "Executable module (PE image) in private executable memory, not backed by a file ({count} region(s)): a sign of code injection"
-        ),
+        description,
         author: "smoky".into(),
         // WARN: без правила YARA это ещё не приговор
         score: 60,
@@ -159,6 +214,7 @@ fn scan_process(
     let mut hits = Vec::new();
     let mut rwx = 0;
     let mut pe_images = Vec::new();
+    let mut all_dotnet = true;
     let res = reader.for_each_region(t.pid, opts.max_region, &mut |base, protect, data| {
         regions += 1;
         bytes += data.len() as u64;
@@ -167,6 +223,7 @@ fn scan_process(
         }
         // Целый PE-модуль, у которого нет файла: reflective DLL, hollowing
         if crate::clamsig::is_pe(data) {
+            all_dotnet &= is_dotnet_image(data);
             pe_images.push(RegionHit {
                 base: format!("0x{base:x}"),
                 size: data.len(),
@@ -223,19 +280,24 @@ fn scan_process(
         }
         hits.retain(|h| !h.rules.is_empty());
     }
+    // Сборки .NET без файла у программы .NET — обычное дело (вшитые
+    // библиотеки). Нативный модуль без файла или сборка .NET в нативном
+    // процессе (execute-assembly в rundll32 и т.п.) остаются WARN.
+    let dotnet = !pe_images.is_empty() && all_dotnet && exe_is_dotnet(t.exe.as_deref());
     if !pe_images.is_empty() {
-        matches.push(pe_image_match(pe_images.len()));
+        matches.push(pe_image_match(pe_images.len(), dotnet));
         hits.extend(pe_images);
     }
     matches.sort_by_key(|m| std::cmp::Reverse(m.score));
     // У браузеров и Electron свой JIT: одного модуля в памяти мало
     let jit = opts.jit.iter().any(|j| j.eq_ignore_ascii_case(&t.name));
     let only_pe = matches.iter().all(|m| m.rule == PE_IMAGE_RULE);
+    let dotnet = dotnet && only_pe;
     let hit = (!matches.is_empty()).then(|| MemoryHit {
         pid: t.pid,
         name: t.name.clone(),
         exe: t.exe.clone(),
-        severity: if jit && only_pe {
+        severity: if (jit || dotnet) && only_pe {
             Severity::Info
         } else {
             severity(matches[0].score)
@@ -243,6 +305,7 @@ fn scan_process(
         matches,
         regions: hits,
         rwx_regions: rwx,
+        dotnet,
     });
     Outcome::Scanned {
         regions,
@@ -324,7 +387,9 @@ pub fn findings(summary: &MemorySummary) -> Vec<Finding> {
                 1 => String::new(),
                 n => format!(" (+{} more)", n - 1),
             };
-            let what = if h.matches[0].rule == PE_IMAGE_RULE {
+            let what = if h.dotnet {
+                ".NET assembly".to_string()
+            } else if h.matches[0].rule == PE_IMAGE_RULE {
                 "executable module".to_string()
             } else {
                 h.matches[0].rule.clone()
@@ -481,6 +546,73 @@ mod tests {
         let f = findings(&s);
         assert!(f.iter().any(|f| f.message
             == "app.exe (PID 1) — executable module in executable memory without a file"));
+    }
+
+    /// Заголовок PE32 с каталогом CLR (сборка .NET) или без него.
+    fn pe32(dotnet: bool) -> Vec<u8> {
+        let mut pe = vec![0u8; 0x400];
+        pe[..2].copy_from_slice(b"MZ");
+        pe[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        pe[0x80..0x84].copy_from_slice(b"PE\0\0");
+        let opt = 0x80 + 24;
+        pe[opt..opt + 2].copy_from_slice(&0x10bu16.to_le_bytes());
+        pe[opt + 92..opt + 96].copy_from_slice(&16u32.to_le_bytes());
+        if dotnet {
+            let e = opt + 96 + 14 * 8;
+            pe[e..e + 4].copy_from_slice(&0x2008u32.to_le_bytes());
+            pe[e + 4..e + 8].copy_from_slice(&0x48u32.to_le_bytes());
+        }
+        pe
+    }
+
+    #[test]
+    fn dotnet_assemblies_in_a_dotnet_program_are_info() {
+        assert!(is_dotnet_image(&pe32(true)));
+        assert!(!is_dotnet_image(&pe32(false)));
+        assert!(!is_dotnet_image(b"MZ"));
+
+        let dir = std::env::temp_dir().join(format!("smoky-mem-dotnet-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let managed = dir.join("Service.exe");
+        let native = dir.join("rundll32.exe");
+        std::fs::write(&managed, pe32(true)).unwrap();
+        std::fs::write(&native, pe32(false)).unwrap();
+        let target = |pid: u32, exe: &std::path::Path| Target {
+            pid,
+            name: exe.file_name().unwrap().to_string_lossy().into(),
+            exe: Some(exe.to_string_lossy().into()),
+        };
+        let reader = Fake(vec![
+            // .NET-программа со вшитой сборкой
+            (1, vec![pe32(true)]),
+            // .NET-программа, но рядом нативный модуль без файла
+            (2, vec![pe32(true), pe32(false)]),
+            // Сборка .NET в нативном процессе (execute-assembly)
+            (3, vec![pe32(true)]),
+            // Сборка .NET и сработавшее правило YARA
+            (4, vec![pe32(true), b"WEAK-MARK".to_vec()]),
+        ]);
+        let s = scan(
+            &rules(),
+            &[
+                target(1, &managed),
+                target(2, &managed),
+                target(3, &native),
+                target(4, &managed),
+            ],
+            &reader,
+            &MemoryOptions::default(),
+            &|_, _, _| {},
+        );
+        let sev = |pid| s.hits.iter().find(|h| h.pid == pid).unwrap().severity;
+        assert_eq!(sev(1), Severity::Info);
+        assert_eq!(sev(2), Severity::Warn);
+        assert_eq!(sev(3), Severity::Warn);
+        assert_eq!(sev(4), Severity::Warn);
+        let f = findings(&s);
+        assert!(f.iter().any(|f| f.message
+            == "Service.exe (PID 1) — .NET assembly in executable memory without a file"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
