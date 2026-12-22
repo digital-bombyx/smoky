@@ -326,6 +326,7 @@ add(
 );
 add("Built-in ClamAV engine unavailable, using clamd: {}", "Встроенный движок ClamAV недоступен, работает clamd: {1}");
 add("ClamAV failed: {}", "Ошибка ClamAV: {1}");
+add("Matches in smoky's own Sigma rules ignored: {} file(s) — the rules quote signs of malware", "Пропущены совпадения в правилах Sigma самой smoky, файлов: {1} — в правилах перечислены признаки вредоносов");
 add("{} match(es) ignored as known false positives (community list)", "Пропущено совпадений — известных ложных срабатываний (список сообщества): {1}");
 add("{} moved to quarantine (id {})", "{1} перемещён в карантин (id {2})");
 add("Failed to quarantine: {}", "Не удалось поместить в карантин: {1}");

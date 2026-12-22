@@ -34,6 +34,7 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 
 ### Fixed
 
+- File scan: smoky's own downloaded Sigma rules are no longer reported as threats. They quote signs of malware, and YARA rules matched that text. Only files that are whole Sigma rules in smoky's rule folder are left out, and the report lists them as an INFO.
 - File scan: a file whose name ends in non-Latin letters without an extension (for example a Russian name) could stop the whole scan with an error, since 0.4.0. An internal error on one file no longer stops the scan either: the file is listed as skipped.
 - Memory scan: .NET assemblies without a file in the memory of a .NET program are now an INFO instead of a WARN. This is how .NET programs load libraries bundled into their exe. A native module without a file, a .NET assembly in a native process (such as `execute-assembly` into `rundll32`) or a YARA match next to it still give a WARN or higher. Prompted by a report about Intel XTU's service (#72).
 
