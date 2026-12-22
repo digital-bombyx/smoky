@@ -252,6 +252,12 @@ footer p { color: var(--dim); margin: 0 0 10px; }
 :lang(zh) .term .you::before { content: "你 › "; }
 
 /* ── responsive ──────────────────────────────────────── */
+@media (max-width: 1020px) {
+  /* logo, version and languages; the sections go to a second row */
+  .bar .wrap { flex-wrap: wrap; row-gap: 10px; padding-block: 12px; }
+  .langs { margin-left: auto; }
+  .bar nav { order: 1; width: 100%; margin: 0; gap: 4px 14px; }
+}
 @media (max-width: 960px) {
   .hero .wrap, .ai, .get { grid-template-columns: 1fr; }
   .grid { grid-template-columns: 1fr 1fr; }
@@ -270,7 +276,7 @@ footer p { color: var(--dim); margin: 0 0 10px; }
 }
 @media (max-width: 620px) {
   .bar nav { display: none; }
-  .langs { margin-left: auto; }
+  .bar .wrap { flex-wrap: nowrap; gap: 14px; padding-block: 0; }
   section { padding: 70px 0; }
   .grid { grid-template-columns: 1fr; }
   .wide { grid-column: auto; }
@@ -301,7 +307,7 @@ footer p { color: var(--dim); margin: 0 0 10px; }
     <nav aria-label="Sections">
       <a href="#checks">What it checks</a>
       <a href="#screens">Screens</a>
-      <a href="#ai">Ask Claude</a>
+      <a href="#ai">Ask your AI</a>
       <a href="#vs">vs Defender</a>
       <a href="#get">Download</a>
       <a href="https://github.com/digital-bombyx/smoky">GitHub ↗</a>
@@ -453,16 +459,16 @@ footer p { color: var(--dim); margin: 0 0 10px; }
   <div class="wrap ai">
     <div>
       <p class="kicker"><b>04</b> / mcp server</p>
-      <h2>Ask Claude<br>what it found.</h2>
+      <h2>Ask your AI<br>what it found.</h2>
       <ul class="checks">
-        <li>Local MCP server for Claude Desktop and Claude Code. One checkbox connects both.</li>
+        <li>Local MCP server for any assistant that speaks MCP: Claude, LM Studio, Jan, Cursor and others.</li>
         <li>Read-only by design: it can't delete, restore, quarantine or change rules.</li>
-        <li>Works on a regular Claude subscription, no API key.</li>
-        <li>Nothing is exposed to the internet: the server lives on your machine.</li>
+        <li>One checkbox connects Claude Desktop and Claude Code. Other apps need one command: <code>smoky.exe --mcp</code>.</li>
+        <li>The server lives on your machine and isn't open to the internet. With a local model your reports stay there too; a cloud one sends what it reads to its provider.</li>
       </ul>
     </div>
-    <div class="term" role="img" aria-label="Example chat: Claude summarises the latest smoky check">
-      <div class="top"><i></i><i></i><i></i>&nbsp;claude · smoky <span style="margin-left:auto;font-weight:400">example</span></div>
+    <div class="term" role="img" aria-label="Example chat: an AI assistant summarises the latest smoky check">
+      <div class="top"><i></i><i></i><i></i>&nbsp;mcp · smoky <span style="margin-left:auto;font-weight:400">example</span></div>
       <div class="body">
         <div class="you">anything alarming in my last check?</div>
         <div class="bot"><span class="alert">1 alert:</span> an unsigned <code>svchost.exe</code> running from <code>AppData\Roaming</code>, with an outbound connection on port 4444. That's process masquerading (T1036.005). Scan the file and check its hash online.</div>
