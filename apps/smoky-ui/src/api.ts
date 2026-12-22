@@ -180,8 +180,8 @@ export const api = {
   auditApply: () => invoke<AuditStatus>("audit_apply"),
   auditRevert: () => invoke<AuditStatus>("audit_revert"),
   mcpStatus: () => invoke<McpStatus>("mcp_status"),
-  mcpConnect: () => invoke<void>("mcp_connect"),
-  mcpDisconnect: () => invoke<void>("mcp_disconnect"),
+  mcpConnect: (app: string) => invoke<void>("mcp_connect", { app }),
+  mcpDisconnect: (app: string) => invoke<void>("mcp_disconnect", { app }),
   shellStatus: () => invoke<ShellStatus>("shell_status"),
   shellRegister: (lang: string) => invoke<void>("shell_register", { lang }),
   shellUnregister: () => invoke<void>("shell_unregister"),
@@ -258,12 +258,18 @@ export interface UpdateStatus {
   auto_check: boolean;
 }
 
-export interface McpStatus {
-  claude_desktop: boolean;
-  claude_code: boolean;
-  /** smoky прописан и в чатах Claude Desktop, и в Claude Code (где они есть). */
+export interface McpApp {
+  id: "claude" | "lmstudio" | "jan";
+  found: boolean;
   connected: boolean;
+}
+
+export interface McpStatus {
+  apps: McpApp[];
   claude_code_command: string;
+  /** Блок mcpServers для любой другой программы; compact — краткие ответы. */
+  config: string;
+  config_compact: string;
 }
 
 export interface ClamInfo {

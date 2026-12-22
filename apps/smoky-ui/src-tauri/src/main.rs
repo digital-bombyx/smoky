@@ -23,10 +23,11 @@ fn main() {
             std::process::exit(i32::from(shell::register(lang).is_err()))
         }
         Some(shell::UNREGISTER_FLAG) => std::process::exit(i32::from(shell::unregister().is_err())),
-        // MCP-сервер для Claude Desktop и других клиентов: stdin/stdout
+        // MCP-сервер для ИИ-ассистентов: stdin/stdout
         // приходят каналами от клиента, окно не открывается
         Some(commands::MCP_FLAG) => {
-            std::process::exit(i32::from(smoky_app::mcp::serve_stdio().is_err()))
+            let compact = args.iter().any(|a| a == smoky_app::mcp::COMPACT_FLAG);
+            std::process::exit(i32::from(smoky_app::mcp::serve_stdio(compact).is_err()))
         }
         _ => {}
     }

@@ -113,9 +113,14 @@ enum Command {
         #[arg(long)]
         report: Option<PathBuf>,
     },
-    /// MCP-сервер по stdio: ИИ-ассистент (Claude Desktop, Claude Code)
-    /// читает отчёты и карантин, проверяет файлы. Ничего не удаляет.
-    Mcp,
+    /// MCP-сервер по stdio: ИИ-ассистент (Claude, LM Studio, Jan и другие
+    /// программы с MCP) читает отчёты и карантин, проверяет файлы. Ничего не
+    /// удаляет.
+    Mcp {
+        /// Краткие ответы — для локальных моделей с небольшим контекстом
+        #[arg(long)]
+        compact: bool,
+    },
     /// Скачать свежую базу YARA Forge
     UpdateRules {
         /// Пакет: core (меньше ложных срабатываний), extended или full
@@ -798,7 +803,7 @@ fn main() -> ExitCode {
                 ExitCode::from(3)
             }
         },
-        Command::Mcp => match smoky_app::mcp::serve_stdio() {
+        Command::Mcp { compact } => match smoky_app::mcp::serve_stdio(compact) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("smoky mcp: {e}");
