@@ -21,7 +21,7 @@ Since 0.6.0 the checksums are signed with smoky's own Ed25519 key. This is separ
 2. Check the signature with OpenSSL 3 (Git for Windows includes it): `openssl pkeyutl -verify -rawin -pubin -inkey release-key.pub.pem -in SHA256SUMS.txt -sigfile SHA256SUMS.txt.sig`. It must print `Signature Verified Successfully`.
 3. Compare `Get-FileHash .\smoky-<version>-setup-x64.exe` with the line in `SHA256SUMS.txt`.
 
-`smoky-<version>-files.sha256`, the list the self-check uses, is signed the same way. The private key is a secret of this repository's GitHub Actions, and only the release job that signs reads it. So the signature protects against a changed file, not against a takeover of the repository itself. Nor does it prove that the build was clean: the release job signs the hashes of whatever the build job produced, so a compromised dependency or build tool would end up in signed files. To limit that, the build job runs without the key and without write access to the repository, and dependency versions are pinned in `Cargo.lock` and `package-lock.json`.
+`smoky-<version>-files.sha256`, the list the self-check uses, is signed the same way. The private key is a secret of this repository's GitHub Actions, and only the release job that signs reads it. So the signature protects against a changed file, not against a takeover of the repository itself. Nor does it prove that the build was clean: the release job signs the hashes of whatever the build job produced, so a compromised dependency or build tool would end up in signed files. To limit that, the build job runs without the key and without write access to the repository, dependency versions are pinned in `Cargo.lock` and `package-lock.json`, and the GitHub Actions used by the workflows are pinned to exact commits.
 
 ## Team roles
 
@@ -48,7 +48,7 @@ smoky has no telemetry, no accounts and no background service. It connects to th
 | Update the ClamAV database (`update-clamav`, button in the app) | ClamAV mirrors (`database.clamav.net`) via the bundled `freshclam` | a normal download request |
 | Update threat feeds (`update-ioc`) | [abuse.ch](https://abuse.ch) ThreatFox, Feodo Tracker, URLhaus and MalwareBazaar, [LOLDrivers](https://www.loldrivers.io) | a download request; requests to abuse.ch, except Feodo Tracker, include the user's own abuse.ch key |
 | Hash reputation (off by default, needs the user's own key) | [MalwareBazaar](https://bazaar.abuse.ch) and/or [VirusTotal](https://www.virustotal.com) | SHA-256 hashes of found files only, never the files |
-| AI assistant (off by default) | Claude Desktop or Claude Code on the same computer, then the AI provider the user chose | whatever the assistant reads from reports: findings may contain paths, command lines and user names |
+| AI assistant (off by default) | the AI program on the same computer that the user connected, then its provider, unless the model is local | whatever the assistant reads from reports: findings may contain paths, command lines and user names |
 
 The privacy policies of these services apply to what they receive. A proxy set in Settings → Network is used for all of the above.
 

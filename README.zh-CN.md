@@ -22,6 +22,8 @@
 ![Sigma](https://img.shields.io/badge/Sigma-SigmaHQ-b0179c?style=flat&labelColor=0a0508)
 ![License](https://img.shields.io/badge/license-GPL--3.0-e0103a?style=flat&labelColor=0a0508)
 
+**[⬇️ 下载最新版本](https://github.com/digital-bombyx/smoky/releases/latest)** · [如何安装](#-运行)
+
 </div>
 
 > [!NOTE]
@@ -70,6 +72,8 @@
 
 - 发现已知恶意软件：YARA 签名（[YARA Forge](https://github.com/YARAHQ/yara-forge) 和你自己的规则）、MalwareBazaar 样本哈希列表，以及可选的 ClamAV。
 - 发现攻击在系统中留下的痕迹：持久化、可疑进程及其父进程链、内存中注入的代码、放在受信任程序旁边的 DLL、与已知 C2 服务器的连接、事件日志中的痕迹（Sigma）、被削弱的 Defender。
+- 在打开之前检查文档：会启动程序、下载内容或隐藏代码的 Office、RTF 和 PDF 文件。
+- 检查恶意软件喜欢修改的系统设置：hosts 文件、UAC、策略、文件关联、缺失的 Windows 更新。
 - 解释每个发现：为什么被标记、对应的 MITRE ATT&CK 技术、应该怎么处理。
 - 数据库下载后可离线工作。唯一可能离开本机的是哈希，用于需要你自行开启的在线查询。
 
@@ -177,7 +181,7 @@
 
 `smoky-cli scan <文件和文件夹>` 用 [YARA-X](https://github.com/VirusTotal/yara-x) 签名检查文件：
 
-- **签名库：** [YARA Forge](https://github.com/YARAHQ/yara-forge) 规则包：`core`（约 5000 条规则，误报少）、`extended` 或 `full`。`update-rules` 把它下载到数据文件夹的 `signatures\` 中；编译只需几秒并会缓存。更新会经过验证：压缩包的 SHA-256 要与发布页公布的一致，新库单独编译并先在 Windows 核心文件上测试，拒绝回退到旧版本，已是最新版时不会重复下载。
+- **签名库：** [YARA Forge](https://github.com/YARAHQ/yara-forge) 规则包：`core`（约 5000 条规则，误报少）、`extended` 或 `full`。`update-rules` 把它下载到数据文件夹的 `signatures\` 中；编译只需几秒并会缓存（以管理员权限运行时，smoky 不信任你文件夹中的缓存，每次启动都会重新编译规则）。更新会经过验证：压缩包的 SHA-256 要与发布页公布的一致，新库单独编译并先在 Windows 核心文件上测试，拒绝回退到旧版本，已是最新版时不会重复下载。
 - **编码存储。** YARA 规则天生充满恶意软件特征字符串，所以其他杀毒软件（包括 Defender）以前会把签名库本身当作威胁。YARA Forge 规则包和编译缓存在磁盘上以 XOR 编码保存，只在内存中解码。旧版本的签名库会自动转换。
 - **自定义规则：** `signatures\custom\` 中的任何 `.yar` 都会被自动加载。
 - **内置 EICAR 规则** 即使没有签名库也能工作，方便确认扫描器是否正常。
@@ -194,13 +198,13 @@
 - **严重级别** 取决于规则的分数（`score` ≥ 80 为 ALERT，更低为 WARN）。有效签名会把 WARN 降为 INFO（黑客工具和加壳规则经常命中合法的已签名软件）；ALERT 只有 Microsoft 签名的文件才会降级，所以用盗来的证书签名的恶意软件仍会被隔离。吊销的证书不算数，ClamAV 的 ALERT 永不降级。
 - **隔离：** 使用 `--quarantine` 时，有 ALERT 的文件会以改写后的形式移到 `quarantine\`（不会被误运行）。`smoky-cli quarantine list | restore <id> | delete <id>`。
 
-- **ClamAV 作为第二引擎（可选）：** 安装程序和便携版在 `clamav\` 文件夹中附带 [ClamAV](https://www.clamav.net)（`clamd` 和 `freshclam`）。其签名库（约 110 MB）不随附：用"设置 → ClamAV"中的按钮或 `smoky-cli update-clamav` 下载，更新方式相同。YARA 扫描之后，smoky 在 127.0.0.1 上启动 `clamd`，把同样的文件以流的方式发给它并合并其检测结果（PUA 和启发式为 WARN，其余为 ALERT）；`clamd` 每次扫描只加载一次签名库，扫描结束后退出。在设置中开启，或对单次扫描使用 `smoky-cli scan --clamav`（`--no-clamav` 跳过）。如果你更想用自己的 ClamAV，填写其 `clamscan.exe` 的路径；没有内置版本时，smoky 还会在 PATH 和 `Program Files\ClamAV` 中查找。ClamAV 始终作为独立程序运行：它的库是 GPLv2-only，不能链接进 GPL-3.0 代码。
+- **ClamAV 作为第二引擎（可选）：** 安装程序和便携版在 `clamav\` 文件夹中附带 [ClamAV](https://www.clamav.net)（`clamd` 和 `freshclam`）。其签名库（约 110 MB）不随附：用"设置 → ClamAV"中的按钮或 `smoky-cli update-clamav` 下载，更新方式相同。YARA 扫描之后，smoky 在 127.0.0.1 上启动 `clamd`，把同样的文件以流的方式发给它并合并其检测结果（PUA 和启发式为 WARN，其余为 ALERT）；`clamd` 每次扫描只加载一次签名库，扫描结束后退出。在设置中开启，或对单次扫描使用 `smoky-cli scan --clamav`（`--no-clamav` 跳过）。如果你更想用自己的 ClamAV，填写其 `clamscan.exe` 的路径；没有内置版本时，smoky 还会在 PATH 和 `Program Files\ClamAV` 中查找。当 smoky 自身以管理员权限运行时，只会启动随附的 ClamAV 或安装在 Program Files 中的 ClamAV：其他位置的程序可能被没有管理员权限的程序替换。ClamAV 始终作为独立程序运行：它的库是 GPLv2-only，不能链接进 GPL-3.0 代码。
 - **随附 ClamAV 签名库的快速模式（可选）：** "设置 → ClamAV → 快速模式"或 `smoky-cli scan --clamav-builtin`。smoky 自己的 Rust 引擎不启动 `clamd`，而是读取同一个签名库（`main.cvd`、`daily.cld` …），在与 YARA 相同的一遍中检查每个文件，包括 ZIP 压缩包内的文件。支持文件哈希（`.hdb`/`.hsb`）、PE 节哈希（`.mdb`/`.msb`）、字节模式（`.ndb`：半字节掩码、`{n-m}` 和 `*` 间隔、相对开头、结尾、入口点和 PE 节的偏移）、`.fp` 白名单和 `.ign2`。逻辑签名（`.ldb`）、字节码、脱壳器和带分支的模式留给 `clamd`，所以这个模式能发现的少一些，但几秒就能启动，而不是半分钟。扫描期间加载的签名库会占用几百 MB 内存。签名库加载失败时，照常由 `clamd` 检查。
 
-- **代理：** "设置 → 网络"。用于 YARA Forge、ClamAV 签名库、哈希查询和更新检查：`http://`、`https://`、`socks4://` 或 `socks5://host:port`。留空表示使用 Windows 系统代理。
+- **代理：** "设置 → 网络"。用于 YARA Forge、Sigma 规则、abuse.ch 和 LOLDrivers 列表、ClamAV 签名库、哈希查询和更新检查：`http://`、`https://`、`socks4://` 或 `socks5://host:port`。留空表示使用 Windows 系统代理。
 - **新版本：** "关于 → 更新"。应用每天向 GitHub 查询一次最新发布的版本号；如果更新，菜单中"关于"下方会显示"有新版本 X 可用"，"关于"页面中会给出发布页面的链接。smoky 不会自行下载或安装任何东西。每日检查可以关闭，"检查更新"按钮会立即检查。
 
-文件在所有核心上并行扫描；超过 100 MB 的文件会跳过（`--max-size-mb`）。上次干净且之后未改动的文件（大小、修改时间和 NTFS 更改时间相同、签名库和设置相同）不会再次读取；缓存条目一周后过期，`--no-cache` 会重新扫描全部文件。没有管理员权限的文件扫描依赖您自己数据文件夹中的规则和缓存，因此已经以您的身份运行的恶意软件可以让它"失明"；`--no-cache` 只忽略干净文件列表，对此没有帮助。如果怀疑正在被感染，请从安装版以管理员权限运行系统检查。有检测结果的文件总是重新检查。结果保存在 `scans\File_Scan_<日期_时间>\scan.json`。
+文件在所有核心上并行扫描；超过 100 MB 的文件会跳过（`--max-size-mb`）。上次干净且之后未改动的文件（大小、修改时间和 NTFS 更改时间相同、签名库和设置相同）不会再次读取；缓存条目一周后过期，`--no-cache` 会重新扫描全部文件。有检测结果的文件总是重新检查。没有管理员权限的文件扫描依赖您自己数据文件夹中的规则和缓存，因此已经以您的身份运行的恶意软件可以让它"失明"；`--no-cache` 只忽略干净文件列表，对此没有帮助。如果怀疑正在被感染，请从安装版以管理员权限运行系统检查。结果保存在 `scans\File_Scan_<日期_时间>\scan.json`。
 
 ### 🧬 进程内存
 
@@ -227,7 +231,7 @@
 
 `smoky.exe` 是基于 Tauri 2 + React 的桌面应用，提供英文和俄文界面：
 
-- **概览：** 最近一次排查和文件扫描、隔离区、签名库状态和更新。
+- **概览：** 最近一次排查和文件扫描、隔离区，以及 smoky 所用全部数据的状态：YARA 规则、abuse.ch 威胁列表、Sigma 规则和 ClamAV，各自显示日期和更新按钮。如果上次检查被取消或未能读取全部内容，概览会明确说明，而不是显示"一切正常"。
 - **系统排查：** 一个按钮，按步骤显示实时进度，按严重级别分组的发现，支持筛选和 MITRE ATT&CK 链接，以及与上次运行相比的变化。
 - **文件扫描：** 选择文件和文件夹或直接拖到窗口里；进度、取消、带"移到隔离区"按钮的检测结果。
 - **隔离区：** 恢复或删除被隔离的文件。
@@ -271,7 +275,7 @@ smoky 不和 Defender 竞争，而是补上 Defender 不展示的部分。保持
 | 空闲时的负载 | 无，后台不运行任何东西 | 始终运行 |
 | 清除 | 隔离发现的文件；持久化项只展示，由你决定 | 自动删除和修复 |
 
-**smoky 适合的场景：** 在 Defender 说"一切正常"之后再听一次意见、快速查看一台可疑的机器、检查上周以来自启动项里多了什么、用自己的 YARA 规则搜寻威胁、确认 Defender 本身有没有被削弱（排除项、篡改防护被关闭），以及让 Claude 用通俗的话解释报告。
+**smoky 适合的场景：** 在 Defender 说"一切正常"之后再听一次意见、快速查看一台可疑的机器、检查上周以来自启动项里多了什么、用自己的 YARA 规则搜寻威胁、确认 Defender 本身有没有被削弱（排除项、篡改防护被关闭），以及让 AI 助手用通俗的话解释报告。
 
 ## 🤖 AI 助手 (MCP)
 
@@ -303,12 +307,17 @@ smoky 内置了 [MCP](https://modelcontextprotocol.io) 服务器，所以你可�
 
 ## 📦 运行
 
-GitHub Actions 在每次推送时构建两个产物，见 [Actions](https://github.com/digital-bombyx/smoky/actions) 页面：
+从[最新版本](https://github.com/digital-bombyx/smoky/releases/latest)下载：
 
-- `smoky-setup`：安装程序。为所有用户安装到 `Program Files\smoky`（需要一次管理员权限），并添加资源管理器菜单项。只有管理员才能修改那里的文件，所以没有权限的程序无法替换排查时以提升权限运行的 exe。卸载时会保留报告、签名库和隔离区。
-- `smoky-portable`：`smoky.exe`（应用）和 `smoky-cli.exe`（命令行）放在一个文件夹中，数据保存在它们旁边。
+- `smoky-<版本>-setup-x64.exe`：安装程序。为所有用户安装到 `Program Files\smoky`（需要一次管理员权限），并添加资源管理器菜单项。只有管理员才能修改那里的文件，所以没有权限的程序无法替换排查时以提升权限运行的 exe。卸载时会保留报告、签名库和隔离区。
+- `smoky-<版本>-portable-x64.zip`：便携版，`smoky.exe`（应用）和 `smoky-cli.exe`（命令行）放在一个文件夹中，数据保存在它们旁边。
 
 两者都在 `clamav\` 中附带 ClamAV；其签名库按需下载（见上文）。
+
+> [!NOTE]
+> **首次启动时 Windows 可能会发出警告。** smoky 目前还没有 Windows 代码签名证书，因此 SmartScreen 可能会对新版本显示"Windows 已保护你的电脑"。请先核对下载的文件：从 0.6.0 开始，`SHA256SUMS.txt` 中的校验和由 smoky 自己的密钥签名（[核对方法](CODE_SIGNING.md#checking-a-download)，英文）。如果一致，请点击"更多信息"→"仍要运行"。
+
+想在发布之前使用最新改动？GitHub Actions 会在每次推送时构建同样的两个包：[Actions](https://github.com/digital-bombyx/smoky/actions) 页面上的 `smoky-setup` 和 `smoky-portable` 产物（需要登录 GitHub）。
 
 ### 🍨 Scoop
 
@@ -319,7 +328,7 @@ scoop install smoky/smoky
 
 Scoop 安装的是便携版：开始菜单中的 `smoky`，任何终端中都可用的 `smoky-cli`。数据保存在 `%LOCALAPPDATA%\smoky`，所以 `scoop update smoky` 会保留报告和隔离区。bucket 会自动跟进新版本。
 
-**代码签名策略：** 发布的文件目前尚未签名；请用发布页中已签名的 `SHA256SUMS.txt` 核对下载的文件。开始签名后，只会对本仓库 GitHub Actions 构建的文件签名。谁批准发布、哪些内容签名哪些不签、smoky 会通过网络发送什么：见 [CODE_SIGNING.md](CODE_SIGNING.md)。
+**代码签名策略：** 发布的文件目前还没有 Windows（Authenticode）签名。开始签名后，只会对本仓库 GitHub Actions 构建的文件签名。谁批准发布、哪些内容签名哪些不签、smoky 会通过网络发送什么：见 [CODE_SIGNING.md](CODE_SIGNING.md)。
 
 ```powershell
 .\smoky-cli.exe triage                         # 检查系统
@@ -394,7 +403,7 @@ pwsh -File .\scripts\build-portable.ps1
 
 ## 🗺️ 路线图
 
-- **更多语言。** smoky 目前支持英文和俄文。欢迎以 pull request 的形式贡献翻译，中文界面也非常欢迎：应用的文本，包括每条发现的"这是什么 / 该怎么办"说明，都在 [`apps/smoky-ui/src/i18n.tsx`](apps/smoky-ui/src/i18n.tsx) 中。[网站](https://db-smoky.site/zh-CN/)有英文、俄文和中文版本；再添加一种语言只需在 [`site/i18n/`](site/i18n) 中增加一个 JSON 文件。不知道从哪里开始？开一个 issue，我们会帮忙。
+- **更多语言。** smoky 目前支持英文和俄文。欢迎以 pull request 的形式贡献翻译，中文界面也非常欢迎：应用的文本，包括每条发现的"这是什么 / 该怎么办"说明，都在 [`apps/smoky-ui/src/i18n.tsx`](apps/smoky-ui/src/i18n.tsx) 中，各条发现本身的文本在 [`apps/smoky-ui/src/messages.ts`](apps/smoky-ui/src/messages.ts) 中。[网站](https://db-smoky.site/zh-CN/)有英文、俄文和中文版本；再添加一种语言只需在 [`site/i18n/`](site/i18n) 中增加一个 JSON 文件。不知道从哪里开始？开一个 issue，我们会帮忙。
 
 想要实现或已经在实现路线图中的某一项？请为它开一个 issue（见 [CONTRIBUTING.md](CONTRIBUTING.md#working-on-something-from-the-roadmap)），让其他人知道这一项已经有人在做。
 

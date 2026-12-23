@@ -22,6 +22,8 @@ It doesn't sit in the background: run it when you want to check the system or a 
 ![Sigma](https://img.shields.io/badge/Sigma-SigmaHQ-b0179c?style=flat&labelColor=0a0508)
 ![License](https://img.shields.io/badge/license-GPL--3.0-e0103a?style=flat&labelColor=0a0508)
 
+**[⬇️ Download the latest release](https://github.com/digital-bombyx/smoky/releases/latest)** · [how to install](#-running)
+
 </div>
 
 ## 📸 Screenshots
@@ -67,6 +69,8 @@ It doesn't sit in the background: run it when you want to check the system or a 
 
 - Finds known malware: YARA signatures ([YARA Forge](https://github.com/YARAHQ/yara-forge) and your own rules), the MalwareBazaar list of sample hashes and, optionally, ClamAV.
 - Finds what an attack leaves on the system: persistence, suspicious processes and their parent chains, injected code in memory, DLLs slipped next to trusted programs, connections to known C2 servers, traces in the event logs (Sigma), a weakened Defender.
+- Checks documents before you open them: Office, RTF and PDF files that start programs, download something or hide code.
+- Checks system settings malware likes to change: the hosts file, UAC, policies, file associations, missing Windows updates.
 - Explains every finding: why it was flagged, the MITRE ATT&CK technique, what to do about it.
 - Works offline once the databases are downloaded. The only thing that can leave the machine is a hash for the opt-in online lookup.
 
@@ -174,7 +178,7 @@ The result is `scans\IR_Scan_<date_time>\scan.json` in the [data folder](#-where
 
 `smoky-cli scan <files and folders>` checks files with [YARA-X](https://github.com/VirusTotal/yara-x) signatures:
 
-- **Database:** a [YARA Forge](https://github.com/YARAHQ/yara-forge) package: `core` (≈5k rules, few false positives), `extended` or `full`. `update-rules` downloads it into `signatures\` in the data folder; it compiles in a couple of seconds and is cached. Updates are verified: the archive's SHA-256 is checked against the one published in the release, the new database is compiled separately and tested on core Windows files first, rolling back to an older package is refused, and nothing is downloaded when the latest version is already installed.
+- **Database:** a [YARA Forge](https://github.com/YARAHQ/yara-forge) package: `core` (≈5k rules, few false positives), `extended` or `full`. `update-rules` downloads it into `signatures\` in the data folder; it compiles in a couple of seconds and is cached (when smoky runs as administrator, it doesn't trust a cache in your folder and compiles the rules at every start). Updates are verified: the archive's SHA-256 is checked against the one published in the release, the new database is compiled separately and tested on core Windows files first, rolling back to an older package is refused, and nothing is downloaded when the latest version is already installed.
 - **Stored encoded.** YARA rules are full of malware strings by design, so other antiviruses (Defender included) used to flag the database itself. The YARA Forge package and the compiled cache are kept XOR-encoded on disk and decoded only in memory. A database from older versions is converted automatically.
 - **Your own rules:** any `.yar` in `signatures\custom\` is picked up automatically.
 - **Built-in EICAR rule** works even without a database, handy to check the scanner is alive.
@@ -191,13 +195,13 @@ The result is `scans\IR_Scan_<date_time>\scan.json` in the [data folder](#-where
 - **Severity** follows the rule's score (`score` ≥ 80 is ALERT, lower is WARN). A valid signature lowers WARN to INFO (hack-tool and packer rules often fire on legitimate signed software); ALERT is lowered only for Microsoft-signed files, so malware signed with a stolen certificate still goes to quarantine. Revoked certificates don't count, and ClamAV ALERTs are never lowered.
 - **Quarantine:** with `--quarantine` files with an ALERT are moved to `quarantine\` in altered form (they can't be run by accident). `smoky-cli quarantine list | restore <id> | delete <id>`.
 
-- **ClamAV as a second engine (optional):** the installer and the portable build ship [ClamAV](https://www.clamav.net) (`clamd` and `freshclam`) in the `clamav\` folder. Its signature database (~110 MB) isn't shipped: download it with the button in Settings → ClamAV or `smoky-cli update-clamav`, and update it the same way. After YARA smoky starts `clamd` on 127.0.0.1, streams the same files to it and merges its detections (PUA and heuristics are WARN, the rest ALERT); `clamd` loads the database once per scan and stops when the scan ends. Turn it on in Settings, or per scan with `smoky-cli scan --clamav` (`--no-clamav` to skip). If you prefer your own ClamAV, give the path to its `clamscan.exe`; without the built-in one smoky also looks in PATH and `Program Files\ClamAV`. ClamAV always runs as a separate program: its library is GPLv2-only and can't be linked into GPL-3.0 code.
+- **ClamAV as a second engine (optional):** the installer and the portable build ship [ClamAV](https://www.clamav.net) (`clamd` and `freshclam`) in the `clamav\` folder. Its signature database (~110 MB) isn't shipped: download it with the button in Settings → ClamAV or `smoky-cli update-clamav`, and update it the same way. After YARA smoky starts `clamd` on 127.0.0.1, streams the same files to it and merges its detections (PUA and heuristics are WARN, the rest ALERT); `clamd` loads the database once per scan and stops when the scan ends. Turn it on in Settings, or per scan with `smoky-cli scan --clamav` (`--no-clamav` to skip). If you prefer your own ClamAV, give the path to its `clamscan.exe`; without the built-in one smoky also looks in PATH and `Program Files\ClamAV`. When smoky itself runs as administrator, it only starts the ClamAV that comes with it or one installed in Program Files: programs without administrator rights could replace any other. ClamAV always runs as a separate program: its library is GPLv2-only and can't be linked into GPL-3.0 code.
 - **Fast mode for the bundled ClamAV database (optional):** Settings → ClamAV → "Fast mode" or `smoky-cli scan --clamav-builtin`. Instead of starting `clamd`, smoky's own Rust engine reads the same database (`main.cvd`, `daily.cld` …) and checks every file in the same pass as YARA, including files inside ZIP archives. It supports file hashes (`.hdb`/`.hsb`), PE section hashes (`.mdb`/`.msb`), byte patterns (`.ndb`: nibble masks, `{n-m}` and `*` gaps, offsets from the start, the end, the entry point and PE sections), the `.fp` allow list and `.ign2`. Logical signatures (`.ldb`), bytecode, unpackers and patterns with alternatives are left to `clamd`, so this mode finds less, but it starts in seconds instead of half a minute. Loading takes a few hundred MB of memory for the duration of the scan. If the database can't be loaded, `clamd` checks as usual.
 
-- **Proxy:** Settings → Network. Used for YARA Forge, the ClamAV database, hash lookups and the update check: `http://`, `https://`, `socks4://` or `socks5://host:port`. Empty means the Windows system proxy.
+- **Proxy:** Settings → Network. Used for YARA Forge, Sigma rules, the abuse.ch and LOLDrivers lists, the ClamAV database, hash lookups and the update check: `http://`, `https://`, `socks4://` or `socks5://host:port`. Empty means the Windows system proxy.
 - **New versions:** About → Updates. Once a day the app asks GitHub for the latest release version; when it is newer, "Version X is available" appears under About in the menu, and About links to the release page. Nothing is downloaded or installed by itself. The daily check can be turned off; "Check for updates" checks right away.
 
-Files are scanned in parallel on all cores; files over 100 MB are skipped (`--max-size-mb`). A file that was clean last time and hasn't changed since (same size, modification time and NTFS change time, same database and settings) is not read again; entries expire after a week, and `--no-cache` rescans everything. A file scan without administrator rights relies on rules and caches in your own data folder, so malware already running as you could blind it, and `--no-cache` doesn't change that: it ignores only the list of clean files. If you suspect an active infection, run the system check with administrator rights from the installed copy. Files with detections are always checked again. The result is `scans\File_Scan_<date_time>\scan.json`.
+Files are scanned in parallel on all cores; files over 100 MB are skipped (`--max-size-mb`). A file that was clean last time and hasn't changed since (same size, modification time and NTFS change time, same database and settings) is not read again; entries expire after a week, and `--no-cache` rescans everything. Files with detections are always checked again. A file scan without administrator rights relies on rules and caches in your own data folder, so malware already running as you could blind it, and `--no-cache` doesn't change that: it ignores only the list of clean files. If you suspect an active infection, run the system check with administrator rights from the installed copy. The result is `scans\File_Scan_<date_time>\scan.json`.
 
 ### 🧬 Process memory
 
@@ -224,7 +228,7 @@ If the signature database is older than 7 days or not downloaded, the Overview a
 
 `smoky.exe` is a desktop app on Tauri 2 + React, in English and Russian:
 
-- **Overview:** last triage and file scan, quarantine, signature database status and update.
+- **Overview:** last triage and file scan, quarantine, and the state of everything smoky checks with: YARA rules, abuse.ch threat lists, Sigma rules and ClamAV, each with its date and an update button. If the last check was cancelled or couldn't read everything, Overview says so instead of showing "all clear".
 - **System triage:** one button, live progress by step, findings grouped by severity with filters and MITRE ATT&CK links, changes since the last run.
 - **File scan:** pick files and folders or drop them onto the window; progress, cancel, detections with a "to quarantine" button.
 - **Quarantine:** restore or delete isolated files.
@@ -268,7 +272,7 @@ smoky doesn't compete with Defender, it fills in what Defender doesn't show. Kee
 | Load when idle | none, nothing runs in the background | always running |
 | Cleanup | quarantine of found files; persistence is shown, you decide | automatic removal and remediation |
 
-**Where smoky helps:** a second opinion after Defender says "all clear", a quick look at a suspicious machine, checking what got into autoruns since last week, hunting with your own YARA rules, finding out whether Defender itself was weakened (exclusions, tamper protection off), and asking Claude to explain a report in plain words.
+**Where smoky helps:** a second opinion after Defender says "all clear", a quick look at a suspicious machine, checking what got into autoruns since last week, hunting with your own YARA rules, finding out whether Defender itself was weakened (exclusions, tamper protection off), and asking an AI assistant to explain a report in plain words.
 
 ## 🤖 AI assistant (MCP)
 
@@ -300,12 +304,17 @@ smoky has a built-in [MCP](https://modelcontextprotocol.io) server, so you can a
 
 ## 📦 Running
 
-GitHub Actions builds two artifacts on every push, on the [Actions](https://github.com/digital-bombyx/smoky/actions) page:
+Download from the [latest release](https://github.com/digital-bombyx/smoky/releases/latest):
 
-- `smoky-setup`: the installer. Installs for all users into `Program Files\smoky` (needs administrator rights once) and adds the Explorer menu item. Only an administrator can change files there, so a program without rights can't swap the exe that triage runs with elevated rights. Uninstalling keeps reports, the signature database and quarantine.
-- `smoky-portable`: `smoky.exe` (the app) and `smoky-cli.exe` (command line) in one folder, data is kept next to them.
+- `smoky-<version>-setup-x64.exe`: the installer. Installs for all users into `Program Files\smoky` (needs administrator rights once) and adds the Explorer menu item. Only an administrator can change files there, so a program without rights can't swap the exe that triage runs with elevated rights. Uninstalling keeps reports, the signature database and quarantine.
+- `smoky-<version>-portable-x64.zip`: the portable build, `smoky.exe` (the app) and `smoky-cli.exe` (command line) in one folder, data is kept next to them.
 
 Both include ClamAV in `clamav\`; its database is downloaded on request (see above).
+
+> [!NOTE]
+> **Windows may warn you on first start.** smoky doesn't have a Windows code signing certificate yet, so SmartScreen can show "Windows protected your PC" for a new version. Check the download first: since 0.6.0 the checksums in `SHA256SUMS.txt` are signed with smoky's own key ([how to check](CODE_SIGNING.md#checking-a-download)). If they match, choose "More info" → "Run anyway".
+
+Want the newest changes before a release? GitHub Actions builds the same two packages from every push: the `smoky-setup` and `smoky-portable` artifacts on the [Actions](https://github.com/digital-bombyx/smoky/actions) page (you need to be signed in to GitHub).
 
 ### 🍨 Scoop
 
@@ -316,7 +325,7 @@ scoop install smoky/smoky
 
 Scoop installs the portable build: `smoky` in the Start menu, `smoky-cli` in any terminal. Data is kept in `%LOCALAPPDATA%\smoky`, so `scoop update smoky` keeps reports and quarantine. The bucket follows releases on its own.
 
-**Code signing policy:** releases are not signed yet; check downloads against the signed `SHA256SUMS.txt` in the release. When signing arrives, only GitHub Actions builds of this repository will be signed. Who approves releases, what is and isn't signed, and what smoky sends over the network: [CODE_SIGNING.md](CODE_SIGNING.md).
+**Code signing policy:** releases don't have a Windows (Authenticode) signature yet. When it arrives, only GitHub Actions builds of this repository will be signed. Who approves releases, what is and isn't signed, and what smoky sends over the network: [CODE_SIGNING.md](CODE_SIGNING.md).
 
 ```powershell
 .\smoky-cli.exe triage                         # check the system
@@ -391,7 +400,7 @@ Detection rules live in [`rules/default.toml`](rules/default.toml) and are built
 
 ## 🗺️ Roadmap
 
-- **More languages.** smoky speaks English and Russian for now. Translations are welcome as pull requests: the app's texts, including the "what is it / what to do" explanations for every finding, are in [`apps/smoky-ui/src/i18n.tsx`](apps/smoky-ui/src/i18n.tsx), and a translated README is welcome too (there is already a [Chinese one](README.zh-CN.md)). The [website](https://db-smoky.site/) is in English, Russian and Chinese; another language is one JSON file in [`site/i18n/`](site/i18n). Not sure where to start? Open an issue and we'll help.
+- **More languages.** smoky speaks English and Russian for now. Translations are welcome as pull requests: the app's texts, including the "what is it / what to do" explanations for every finding, are in [`apps/smoky-ui/src/i18n.tsx`](apps/smoky-ui/src/i18n.tsx), the texts of the findings themselves are in [`apps/smoky-ui/src/messages.ts`](apps/smoky-ui/src/messages.ts), and a translated README is welcome too (there is already a [Chinese one](README.zh-CN.md)). The [website](https://db-smoky.site/) is in English, Russian and Chinese; another language is one JSON file in [`site/i18n/`](site/i18n). Not sure where to start? Open an issue and we'll help.
 
 Taking on a roadmap item, or already working on one? Open an issue for it (see [CONTRIBUTING.md](CONTRIBUTING.md#working-on-something-from-the-roadmap)), so others can see it's taken.
 
