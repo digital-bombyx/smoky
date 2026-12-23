@@ -411,6 +411,7 @@ pwsh -File .\scripts\build-portable.ps1
 - **Подпись кода.** SignPath Foundation пока отказал: он подписывает проекты, у которых уже есть широкая известность, и предложил подать заявку позже. Звёзды, форки, упоминания и статьи о smoky помогают именно с этим. См. [CODE_SIGNING.md](CODE_SIGNING.md).
 - **winget** (`winget install smoky`): манифест отправлен и ждёт проверки мейнтейнерами winget-pkgs.
 - **[awesome-forensics](https://github.com/cugu/awesome-forensics)**: список принимает репозитории не моложе 60 дней, так что smoky можно будет подать в феврале 2027 года.
+- **[awesome-incident-response](https://github.com/meirwah/awesome-incident-response)**: в список берут репозитории от 100 звёзд. Свой [pull request](https://github.com/meirwah/awesome-incident-response/pull/431) мы закрыли и подадим smoky снова, когда звёзд хватит.
 - **[AlternativeTo](https://alternativeto.net)**: заявка подана 10 декабря 2026 года; очередь на проверку большая, ориентировочных сроков нет.
 - **[OpenSourceAlternative.to](https://opensourcealternative.to)**: заявка подана 20 декабря 2026 года; проверка занимает от шести месяцев.
 - **[OpenAlternative](https://openalternative.co)**: принимает репозитории от 50 звёзд, а пока репозиторию меньше шести месяцев — от 250. Шесть месяцев smoky исполнится в июне 2027 года.

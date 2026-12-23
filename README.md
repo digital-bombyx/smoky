@@ -411,6 +411,7 @@ These don't depend on code: they wait for someone else's decision.
 - **Code signing.** SignPath Foundation declined for now: it signs projects that already have wide public recognition, and invited us to apply again later. Stars, forks, mentions and articles about smoky help with exactly that. See [CODE_SIGNING.md](CODE_SIGNING.md).
 - **winget** (`winget install smoky`): the manifest is submitted and waits for review by the winget-pkgs maintainers.
 - **[awesome-forensics](https://github.com/cugu/awesome-forensics)**: the list only accepts repositories at least 60 days old, so smoky can be submitted in February 2027.
+- **[awesome-incident-response](https://github.com/meirwah/awesome-incident-response)**: the list expects repositories with 100+ stars. We closed our [pull request](https://github.com/meirwah/awesome-incident-response/pull/431) and will submit smoky again once it gets there.
 - **[AlternativeTo](https://alternativeto.net)**: submitted on December 10, 2026; the review queue there is long and gives no estimated date.
 - **[OpenSourceAlternative.to](https://opensourcealternative.to)**: submitted on December 20, 2026; review takes six months or more.
 - **[OpenAlternative](https://openalternative.co)**: accepts repositories with 50+ stars, or 250+ while the repository is less than six months old. smoky turns six months old in June 2027.
