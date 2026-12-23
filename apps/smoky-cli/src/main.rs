@@ -193,6 +193,25 @@ impl Out {
         }
     }
 
+    /// Печать хода загрузки: счётчик мегабайт обновляется на месте, а в
+    /// файл или другую программу не пишется.
+    fn download_log(&self) -> impl FnMut(&str) + '_ {
+        let mut after_progress = false;
+        move |m| {
+            let progress = smoky_scanner::update::is_progress(m);
+            if progress && !self.color {
+                return;
+            }
+            let up = if progress && after_progress {
+                "\x1b[1A\x1b[2K"
+            } else {
+                ""
+            };
+            println!("{up}{}", self.paint("36", m));
+            after_progress = progress;
+        }
+    }
+
     fn finding(&self, f: &Finding) {
         let code = match f.severity {
             Severity::Alert => "1;31",
@@ -537,10 +556,8 @@ fn update_rules(out: &Out, package: &str, db_dir: Option<PathBuf>) -> Result<(),
     let db_dir = db_dir.unwrap_or_else(smoky_app::paths::signatures_dir);
     std::fs::create_dir_all(&db_dir)
         .map_err(|e| format!("не удалось создать {}: {e}", db_dir.display()))?;
-    let u = smoky_scanner::update::update(&db_dir, package, &mut |m| {
-        println!("{}", out.paint("36", m));
-    })
-    .map_err(|e| e.to_string())?;
+    let u = smoky_scanner::update::update(&db_dir, package, &mut out.download_log())
+        .map_err(|e| e.to_string())?;
     let skipped: usize = u.sources.iter().map(|s| s.errors.len()).sum();
     println!(
         "{}",
@@ -559,7 +576,7 @@ fn update_rules(out: &Out, package: &str, db_dir: Option<PathBuf>) -> Result<(),
 }
 
 fn update_ioc(out: &Out) -> Result<(), String> {
-    let set = smoky_app::update_ioc(&mut |m| println!("{}", out.paint("36", m)))?;
+    let set = smoky_app::update_ioc(&mut out.download_log())?;
     println!(
         "{}",
         out.paint(
@@ -576,7 +593,7 @@ fn update_ioc(out: &Out) -> Result<(), String> {
 }
 
 fn update_sigma(out: &Out) -> Result<(), String> {
-    let u = smoky_app::update_sigma(&mut |m| println!("{}", out.paint("36", m)))?;
+    let u = smoky_app::update_sigma(&mut out.download_log())?;
     let what = if u.up_to_date {
         "правила Sigma уже свежие"
     } else {

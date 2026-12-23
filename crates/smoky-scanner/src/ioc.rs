@@ -21,7 +21,9 @@
 //! мессенджеры), на которых вредонос лишь хранит файлы, отбрасываются:
 //! иначе совпадало бы обычное посещение этих сайтов.
 
-use crate::update::{agent, keyed_agent, refuse_redirect, tr, UpdateError};
+use crate::update::{
+    agent, content_length, keyed_agent, read_body, refuse_redirect, tr, Progress, UpdateError,
+};
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use smoky_core::ioc::{split_url, IocInfo, IocSet, IocSource, UrlHost};
@@ -514,22 +516,32 @@ fn fetch_cscb(key: &str) -> Result<Vec<(String, IocInfo)>, String> {
     parse_cscb(&body)
 }
 
-fn download(agent: &ureq::Agent, url: &str, shown: &str) -> Result<Vec<u8>, UpdateError> {
-    let mut resp = agent.get(url).call().map_err(|e| {
+fn download(
+    agent: &ureq::Agent,
+    url: &str,
+    shown: &str,
+    mut progress: Progress<'_>,
+) -> Result<Vec<u8>, UpdateError> {
+    let err = |e: &dyn std::fmt::Display| {
         UpdateError::Http(format!("{shown}: {}", redact(&e.to_string(), url, shown)))
-    })?;
-    resp.body_mut()
-        .with_config()
-        .limit(MAX_DOWNLOAD)
-        .read_to_vec()
-        .map_err(|e| UpdateError::Http(format!("{shown}: {}", redact(&e.to_string(), url, shown))))
+    };
+    let mut resp = agent.get(url).call().map_err(|e| err(&e))?;
+    let total = content_length(&resp);
+    let mut data = Vec::new();
+    read_body(&mut resp, MAX_DOWNLOAD, total, &mut data, &mut progress).map_err(|e| err(&e))?;
+    Ok(data)
 }
 
 /// Скачать большой файл с докачкой: сервер abuse.ch обрывает ответ
 /// примерно через 30 секунд, и на медленной сети полная выгрузка за раз не
 /// успевает. Каждая следующая попытка просит остаток (`Range`), `If-Range`
 /// с ETag не даёт склеить куски разных версий файла.
-fn download_resumable(agent: &ureq::Agent, url: &str, shown: &str) -> Result<Vec<u8>, String> {
+fn download_resumable(
+    agent: &ureq::Agent,
+    url: &str,
+    shown: &str,
+    mut progress: Progress<'_>,
+) -> Result<Vec<u8>, String> {
     const ATTEMPTS: usize = 10;
     let err =
         |e: &dyn std::fmt::Display| format!("{shown}: {}", redact(&e.to_string(), url, shown));
@@ -572,15 +584,7 @@ fn download_resumable(agent: &ureq::Agent, url: &str, shown: &str) -> Result<Vec
         if total.is_some_and(|t| t > MAX_DOWNLOAD) {
             return Err(format!("{shown}: the file is too large"));
         }
-        let mut reader = resp.body_mut().with_config().limit(MAX_DOWNLOAD).reader();
-        let mut buf = vec![0u8; 1 << 16];
-        let broken = loop {
-            match reader.read(&mut buf) {
-                Ok(0) => break None,
-                Ok(n) => data.extend_from_slice(&buf[..n]),
-                Err(e) => break Some(e),
-            }
-        };
+        let broken = read_body(&mut resp, MAX_DOWNLOAD, total, &mut data, &mut progress).err();
         match (total, broken) {
             (Some(t), _) if data.len() as u64 >= t => return Ok(data),
             // Без длины полным считается только ответ без обрыва
@@ -630,10 +634,15 @@ fn text_from_zip(zip_bytes: &[u8], ext: &str) -> Result<String, String> {
 
 /// Скачать полный список хэшей MalwareBazaar и сохранить в `dir`.
 /// Возвращает число хэшей; при ошибке старый список не трогается.
-fn update_malwarebazaar(agent: &ureq::Agent, dir: &Path, key: &str) -> Result<usize, String> {
+fn update_malwarebazaar(
+    agent: &ureq::Agent,
+    dir: &Path,
+    key: &str,
+    log: &mut dyn FnMut(&str),
+) -> Result<usize, String> {
     let url = format!("{MALWAREBAZAAR_EXPORT}/{key}/sha256_full.txt.zip");
     let shown = format!("{MALWAREBAZAAR_EXPORT}/<key>/sha256_full.txt.zip");
-    let zip = download_resumable(agent, &url, &shown)?;
+    let zip = download_resumable(agent, &url, &shown, Progress::new(MALWAREBAZAAR, log))?;
     let list = smoky_core::hashdb::parse_list(&text_from_zip(&zip, ".txt")?);
     check_malwarebazaar_count(list.len())?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -869,7 +878,7 @@ pub fn update(
     let mut malwarebazaar: Option<Result<usize, String>> = None;
 
     log("IOC: Feodo Tracker...");
-    let feodo = download(&agent, FEODO_URL, FEODO_URL)
+    let feodo = download(&agent, FEODO_URL, FEODO_URL, Progress::new(FEODO, log))
         .map_err(|e| e.to_string())
         .and_then(|b| parse_feodo(&b))
         .map(|ips| Feed {
@@ -883,7 +892,7 @@ pub fn update(
             log("IOC: ThreatFox...");
             let url = format!("{THREATFOX_EXPORT}/{key}/full.csv.zip");
             let shown = format!("{THREATFOX_EXPORT}/<key>/full.csv.zip");
-            let tf = download(&agent, &url, &shown)
+            let tf = download(&agent, &url, &shown, Progress::new(THREATFOX, log))
                 .map_err(|e| e.to_string())
                 .and_then(|b| csv_from_zip(&b))
                 .map(|csv| {
@@ -898,7 +907,7 @@ pub fn update(
             log("IOC: URLhaus...");
             let url = format!("{URLHAUS_EXPORT}/{key}/recent.csv");
             let shown = format!("{URLHAUS_EXPORT}/<key>/recent.csv");
-            let uh = download_resumable(&agent, &url, &shown)
+            let uh = download_resumable(&agent, &url, &shown, Progress::new(URLHAUS, log))
                 .and_then(|b| parse_urlhaus_csv(&String::from_utf8_lossy(&b)))
                 .map(|url_hosts| Feed {
                     url_hosts,
@@ -912,7 +921,7 @@ pub fn update(
             });
             fresh.push((CSCB, cscb));
             log("IOC: MalwareBazaar...");
-            malwarebazaar = Some(update_malwarebazaar(&agent, dir, key));
+            malwarebazaar = Some(update_malwarebazaar(&agent, dir, key, log));
         }
         Some(_) => {
             fresh.extend(bad_key_feeds());
@@ -925,13 +934,18 @@ pub fn update(
     }
 
     log("IOC: LOLDrivers...");
-    let lol = download(&agent, LOLDRIVERS_URL, LOLDRIVERS_URL)
-        .map_err(|e| e.to_string())
-        .and_then(|b| parse_loldrivers(&b))
-        .map(|drivers| Feed {
-            drivers,
-            ..Default::default()
-        });
+    let lol = download(
+        &agent,
+        LOLDRIVERS_URL,
+        LOLDRIVERS_URL,
+        Progress::new(LOLDRIVERS, log),
+    )
+    .map_err(|e| e.to_string())
+    .and_then(|b| parse_loldrivers(&b))
+    .map(|drivers| Feed {
+        drivers,
+        ..Default::default()
+    });
     fresh.push((LOLDRIVERS, lol));
 
     let mut set = merge(&old, fresh);

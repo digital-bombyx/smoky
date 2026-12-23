@@ -784,6 +784,8 @@ service("IOC: {}...", "Скачиваю {1}…");
 service("IOC: {}", (g) => serviceRu(g[1]));
 service("{} is already the latest version, nothing to download", "Уже последняя версия ({1}), скачивать нечего");
 service("Downloading {}...", "Скачиваю {1}…");
+service("Downloading {}: {} of {} MB", "Скачиваю {1}: {2} из {3} МБ");
+service("Downloading {}: {} MB", "Скачиваю {1}: {2} МБ");
 service("SHA-256 matches the one published in the release", "SHA-256 совпадает с опубликованным в релизе");
 service("The release publishes no SHA-256, checking with reference files", "В релизе нет SHA-256, проверяю на контрольных файлах");
 service("Compiling the rules...", "Компилирую правила…");

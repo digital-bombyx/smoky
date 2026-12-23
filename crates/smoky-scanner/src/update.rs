@@ -173,16 +173,96 @@ pub fn package_version(rules_text: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-fn get(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, UpdateError> {
+fn get(
+    agent: &ureq::Agent,
+    url: &str,
+    progress: &mut Progress<'_>,
+) -> Result<Vec<u8>, UpdateError> {
     let mut resp = agent
         .get(url)
         .call()
         .map_err(|e| UpdateError::Http(format!("{url}: {e}")))?;
-    resp.body_mut()
-        .with_config()
-        .limit(MAX_ZIP)
-        .read_to_vec()
-        .map_err(|e| UpdateError::Http(format!("{url}: {e}")))
+    let total = content_length(&resp);
+    let mut data = Vec::new();
+    read_body(&mut resp, MAX_ZIP, total, &mut data, progress)
+        .map_err(|e| UpdateError::Http(format!("{url}: {e}")))?;
+    Ok(data)
+}
+
+/// Ход загрузки большого файла: не чаще раза в секунду, поэтому быстрые
+/// загрузки строк не добавляют.
+pub(crate) struct Progress<'a> {
+    name: &'a str,
+    log: &'a mut dyn FnMut(&str),
+    every: std::time::Duration,
+    last: std::time::Instant,
+}
+
+impl<'a> Progress<'a> {
+    pub(crate) fn new(name: &'a str, log: &'a mut dyn FnMut(&str)) -> Self {
+        Self {
+            name,
+            log,
+            every: std::time::Duration::from_secs(1),
+            last: std::time::Instant::now(),
+        }
+    }
+
+    fn report(&mut self, done: u64, total: Option<u64>) {
+        if self.last.elapsed() < self.every {
+            return;
+        }
+        self.last = std::time::Instant::now();
+        (self.log)(&progress_line(self.name, done, total));
+    }
+}
+
+fn progress_line(name: &str, done: u64, total: Option<u64>) -> String {
+    let mb = |n: u64| format!("{:.1}", n as f64 / (1024.0 * 1024.0));
+    match total.filter(|t| *t >= done) {
+        Some(t) => tr(
+            format!("Downloading {name}: {} of {} MB", mb(done), mb(t)),
+            format!("Скачиваю {name}: {} из {} МБ", mb(done), mb(t)),
+        ),
+        None => tr(
+            format!("Downloading {name}: {} MB", mb(done)),
+            format!("Скачиваю {name}: {} МБ", mb(done)),
+        ),
+    }
+}
+
+/// Строка хода загрузки, а не отдельное сообщение: командная строка
+/// обновляет её на месте.
+pub fn is_progress(line: &str) -> bool {
+    line.ends_with(" MB") || line.ends_with(" МБ")
+}
+
+pub(crate) fn content_length(resp: &ureq::http::Response<ureq::Body>) -> Option<u64> {
+    resp.headers()
+        .get("content-length")?
+        .to_str()
+        .ok()?
+        .parse()
+        .ok()
+}
+
+/// Дочитать ответ в `data`. При обрыве полученное остаётся в `data`.
+pub(crate) fn read_body(
+    resp: &mut ureq::http::Response<ureq::Body>,
+    limit: u64,
+    total: Option<u64>,
+    data: &mut Vec<u8>,
+    progress: &mut Progress<'_>,
+) -> std::io::Result<()> {
+    let mut reader = resp.body_mut().with_config().limit(limit).reader();
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        match reader.read(&mut buf)? {
+            0 => return Ok(()),
+            n => data.extend_from_slice(&buf[..n]),
+        }
+        progress.report(data.len() as u64, total);
+    }
 }
 
 /// Достать `.yar` пакета из архива YARA Forge.
@@ -444,7 +524,11 @@ fn download_and_install(
         tr("Downloading", "Скачиваю")
     ));
     let expected = release.digest;
-    let zip_bytes = get(&agent, &format!("{REPO}/latest/download/{asset_name}"))?;
+    let zip_bytes = get(
+        &agent,
+        &format!("{REPO}/latest/download/{asset_name}"),
+        &mut Progress::new(&asset_name, log),
+    )?;
     let sha256 = hex::encode(Sha256::digest(&zip_bytes));
     match &expected {
         Some(e) if *e != sha256 => {
@@ -592,6 +676,36 @@ mod tests {
             "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{to}/x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         ));
         (port, first, target)
+    }
+
+    #[test]
+    fn download_reports_progress_and_keeps_all_bytes() {
+        let body = "x".repeat(300_000);
+        let (port, server) = serve(format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ));
+        let agent: ureq::Agent = config().proxy(None).build().into();
+        let mut lines = Vec::new();
+        let mut log = |m: &str| lines.push(m.to_string());
+        let mut p = Progress::new("list", &mut log);
+        p.every = std::time::Duration::ZERO;
+        let data = get(&agent, &format!("http://127.0.0.1:{port}/x"), &mut p).unwrap();
+        server.join().unwrap();
+        assert_eq!(data.len(), body.len());
+        assert!(lines.iter().all(|l| is_progress(l)), "{lines:?}");
+        assert!(lines.last().unwrap().contains("list: 0.3 "), "{lines:?}");
+    }
+
+    #[test]
+    fn progress_is_quiet_for_fast_downloads_and_odd_lengths() {
+        let mut n = 0;
+        let mut log = |_: &str| n += 1;
+        Progress::new("list", &mut log).report(1, Some(2));
+        assert_eq!(n, 0);
+        // Получено больше заявленного: «5 из 2» не показываем
+        assert!(!progress_line("x", 5 << 20, Some(2 << 20)).contains("2.0"));
+        assert!(!is_progress("IOC: MalwareBazaar..."));
     }
 
     #[test]
