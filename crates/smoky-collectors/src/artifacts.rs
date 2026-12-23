@@ -40,21 +40,23 @@ pub fn prefetch(system_root: &str) -> Vec<PrefetchEntry> {
     out
 }
 
-/// Имена всех именованных каналов.
+/// Имена всех именованных каналов. `None` — список прочитать не удалось.
 #[cfg(windows)]
-pub fn pipes() -> Vec<String> {
+pub fn pipes() -> Option<Vec<String>> {
     match std::fs::read_dir(r"\\.\pipe\") {
-        Ok(entries) => entries
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect(),
-        Err(_) => Vec::new(),
+        Ok(entries) => Some(
+            entries
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect(),
+        ),
+        Err(_) => None,
     }
 }
 
 #[cfg(not(windows))]
-pub fn pipes() -> Vec<String> {
-    Vec::new()
+pub fn pipes() -> Option<Vec<String>> {
+    None
 }
 
 #[cfg(test)]

@@ -21,8 +21,9 @@
 //! мессенджеры), на которых вредонос лишь хранит файлы, отбрасываются:
 //! иначе совпадало бы обычное посещение этих сайтов.
 
-use crate::update::{agent, UpdateError};
-use chrono::Local;
+use crate::update::{agent, keyed_agent, refuse_redirect, tr, UpdateError};
+use chrono::{DateTime, Local};
+use serde::{Deserialize, Serialize};
 use smoky_core::ioc::{split_url, IocInfo, IocSet, IocSource, UrlHost};
 use std::collections::HashMap;
 use std::io::Read;
@@ -498,12 +499,12 @@ pub fn parse_urlhaus_csv(text: &str) -> Result<HashMap<String, UrlHost>, String>
 }
 
 /// Блок-лист сертификатов через API MalwareBazaar. Ключ — в заголовке.
-fn fetch_cscb(agent: &ureq::Agent, key: &str) -> Result<Vec<(String, IocInfo)>, String> {
-    let mut resp = agent
+fn fetch_cscb(key: &str) -> Result<Vec<(String, IocInfo)>, String> {
+    let resp = keyed_agent()
         .post(MALWAREBAZAAR_API)
         .header("Auth-Key", key)
-        .send_form([("query", "get_cscb")])
-        .map_err(|e| format!("{MALWAREBAZAAR_API}: {e}"))?;
+        .send_form([("query", "get_cscb")]);
+    let mut resp = refuse_redirect(resp).map_err(|e| format!("{MALWAREBAZAAR_API}: {e}"))?;
     let body = resp
         .body_mut()
         .with_config()
@@ -751,9 +752,29 @@ pub fn merge(old: &IocSet, fresh: Vec<(&str, FeedResult)>) -> IocSet {
     set
 }
 
-/// Что делать с ошибками abuse.ch: голый код ответа ни о чём не говорит.
+/// Ошибка вместо запроса, если ключ не похож на ключ.
+const BAD_KEY: &str = "the abuse.ch key has unexpected characters";
+
+/// Неверный ключ: ни один список по ключу не скачать, прежние остаются.
+fn bad_key_feeds() -> Vec<(&'static str, FeedResult)> {
+    [THREATFOX, URLHAUS, CSCB]
+        .map(|name| (name, Err(BAD_KEY.to_string())))
+        .into()
+}
+
+/// Чем вызваны ошибки списков по ключу.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AbuseProblem {
+    /// abuse.ch не принял ключ.
+    Key,
+    /// Скачивали слишком часто.
+    Wait,
+}
+
+/// Что не так со списками abuse.ch: голый код ответа ни о чём не говорит.
 /// CSCB здесь не помощник: он скачивается и с неверным ключом.
-fn abuse_hints(sources: &[IocSource]) -> Vec<&'static str> {
+pub fn abuse_problems(sources: &[IocSource]) -> Vec<AbuseProblem> {
     let failed = |codes: &[&str]| {
         sources
             .iter()
@@ -761,18 +782,76 @@ fn abuse_hints(sources: &[IocSource]) -> Vec<&'static str> {
             .any(|s| codes.iter().any(|c| s.error.ends_with(c)))
     };
     let mut out = Vec::new();
-    if failed(&["http status: 401", "http status: 403"]) {
-        out.push(
+    if failed(&["http status: 401", "http status: 403", BAD_KEY]) {
+        out.push(AbuseProblem::Key);
+    }
+    if failed(&["http status: 429"]) {
+        out.push(AbuseProblem::Wait);
+    }
+    out
+}
+
+/// Состояние списков для окна: лежит рядом с набором и обновляется, даже
+/// если ничего не скачалось (сам набор тогда остаётся прежним).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct IocStatus {
+    /// Когда списки скачаны; `None` — не скачаны.
+    #[serde(default)]
+    pub updated: Option<DateTime<Local>>,
+    /// Последняя попытка обновить.
+    #[serde(default)]
+    pub attempted: Option<DateTime<Local>>,
+    #[serde(default)]
+    pub sources: Vec<IocSource>,
+}
+
+const STATUS_FILE: &str = "ioc-status.json";
+
+fn save_status(dir: &Path, status: &IocStatus) {
+    let _ = std::fs::create_dir_all(dir);
+    if let Ok(json) = serde_json::to_vec(status) {
+        let _ = crate::store::write_atomic(&dir.join(STATUS_FILE), &json);
+    }
+}
+
+/// Состояние списков abuse.ch. Списки прежней версии smoky — без файла
+/// состояния: оно берётся из самого набора.
+pub fn status(dir: &Path) -> IocStatus {
+    let saved: Option<IocStatus> = std::fs::read(dir.join(STATUS_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok());
+    match saved {
+        Some(s) if dir.join(IOC_FILE).is_file() => s,
+        Some(s) => IocStatus { updated: None, ..s },
+        None => {
+            let set = load(dir);
+            IocStatus {
+                updated: set.updated,
+                attempted: set.updated,
+                sources: set.sources,
+            }
+        }
+    }
+}
+
+/// Что делать с ошибками abuse.ch — для командной строки и журнала.
+fn abuse_hints(sources: &[IocSource]) -> Vec<&'static str> {
+    let problems = abuse_problems(sources);
+    let mut out = Vec::new();
+    if problems.contains(&AbuseProblem::Key) {
+        out.push(tr(
+            "abuse.ch rejected the key. Check the Auth-Key in the smoky settings (Online check)",
             "abuse.ch не принял ключ. Проверьте Auth-Key в настройках smoky («Онлайн-проверка»): \
              скопируйте его заново на https://auth.abuse.ch. Если ключ верный, попробуйте задать \
              прокси в настройках («Сеть»)",
-        );
+        ));
     }
-    if failed(&["http status: 429"]) {
-        out.push(
+    if problems.contains(&AbuseProblem::Wait) {
+        out.push(tr(
+            "abuse.ch asks to wait: the lists were downloaded too often. The previous lists are kept",
             "abuse.ch просит подождать: списки скачивали слишком часто. Прежние списки \
              сохранены, повторите позже",
-        );
+        ));
     }
     out
 }
@@ -827,7 +906,7 @@ pub fn update(
                 });
             fresh.push((URLHAUS, uh));
             log("IOC: abuse.ch CSCB...");
-            let cscb = fetch_cscb(&agent, key).map(|certs| Feed {
+            let cscb = fetch_cscb(key).map(|certs| Feed {
                 certs,
                 ..Default::default()
             });
@@ -835,11 +914,14 @@ pub fn update(
             log("IOC: MalwareBazaar...");
             malwarebazaar = Some(update_malwarebazaar(&agent, dir, key));
         }
-        Some(_) => fresh.push((
-            THREATFOX,
-            Err("the abuse.ch key has unexpected characters".into()),
+        Some(_) => {
+            fresh.extend(bad_key_feeds());
+            malwarebazaar = Some(Err(BAD_KEY.into()));
+        }
+        None => log(tr(
+            "IOC: ThreatFox, URLhaus, CSCB and MalwareBazaar skipped, no abuse.ch key",
+            "IOC: ThreatFox, URLhaus, CSCB и MalwareBazaar пропущены — нет ключа abuse.ch",
         )),
-        None => log("IOC: ThreatFox, URLhaus, CSCB и MalwareBazaar пропущены — нет ключа abuse.ch"),
     }
 
     log("IOC: LOLDrivers...");
@@ -871,15 +953,27 @@ pub fn update(
     }
     for s in &set.sources {
         if s.error.is_empty() {
-            log(&format!("IOC: {} — {} индикаторов", s.name, s.count));
+            log(&tr(
+                format!("IOC: {}: {} indicators", s.name, s.count),
+                format!("IOC: {} — {} индикаторов", s.name, s.count),
+            ));
         } else {
-            log(&format!("IOC: {} — ошибка: {}", s.name, s.error));
+            log(&tr(
+                format!("IOC: {}: error: {}", s.name, s.error),
+                format!("IOC: {} — ошибка: {}", s.name, s.error),
+            ));
         }
     }
     for hint in abuse_hints(&set.sources) {
         log(&format!("IOC: {hint}"));
     }
+    let mut status = IocStatus {
+        updated: old.updated,
+        attempted: Some(Local::now()),
+        sources: set.sources.clone(),
+    };
     if set.sources.iter().all(|s| !s.error.is_empty()) {
+        save_status(dir, &status);
         return Err(UpdateError::Http(
             set.sources
                 .iter()
@@ -892,6 +986,8 @@ pub fn update(
     let json = serde_json::to_vec(&set).expect("serializable");
     let path = dir.join(IOC_FILE);
     crate::store::write_atomic(&path, &json).map_err(|e| UpdateError::Io(path, e))?;
+    status.updated = set.updated;
+    save_status(dir, &status);
     Ok(set)
 }
 
@@ -1074,6 +1170,56 @@ mod tests {
         assert!(valid_key("abcDEF123"));
         assert!(!valid_key("abc/../x"));
         assert!(!valid_key(""));
+    }
+
+    #[test]
+    fn bad_key_keeps_every_list_downloaded_with_a_key() {
+        let mut old = IocSet::default();
+        old.url_hosts.insert(
+            "bad.example".into(),
+            UrlHost {
+                urls: vec!["/x".into()],
+                ..Default::default()
+            },
+        );
+        old.certs.insert("ab".repeat(32), IocInfo::default());
+        let set = merge(&old, bad_key_feeds());
+        assert_eq!(set.url_hosts.len(), 1);
+        assert_eq!(set.certs.len(), 1);
+        assert!(set.sources.iter().all(|s| s.error == BAD_KEY));
+        assert_eq!(abuse_problems(&set.sources), [AbuseProblem::Key]);
+    }
+
+    #[test]
+    fn status_survives_failure_and_old_versions() {
+        let dir = std::env::temp_dir().join(format!("smoky-iocst-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(status(&dir).updated.is_none() && status(&dir).attempted.is_none());
+        // Ни один список не скачан: видна ошибка, но не дата
+        let failed = IocStatus {
+            updated: None,
+            attempted: Some(Local::now()),
+            sources: vec![IocSource {
+                name: FEODO.into(),
+                count: 0,
+                error: "http status: 503".into(),
+            }],
+        };
+        save_status(&dir, &failed);
+        assert_eq!(status(&dir).sources.len(), 1);
+        assert!(status(&dir).updated.is_none());
+        // Набор прежней версии, файла состояния ещё нет
+        std::fs::remove_file(dir.join(STATUS_FILE)).unwrap();
+        let set = IocSet {
+            updated: Some(Local::now()),
+            sources: vec![IocSource::default()],
+            ..Default::default()
+        };
+        let json = serde_json::to_vec(&set).unwrap();
+        std::fs::write(dir.join(IOC_FILE), json).unwrap();
+        assert_eq!(status(&dir).updated, set.updated);
+        assert_eq!(status(&dir).sources.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

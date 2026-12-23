@@ -23,7 +23,7 @@ pub mod removable;
 pub mod system;
 pub mod tasks;
 
-use smoky_core::snapshot::SystemSnapshot;
+use smoky_core::snapshot::{source, SystemSnapshot};
 use smoky_core::Rules;
 
 /// Этап сбора — для вывода прогресса в CLI и UI.
@@ -45,6 +45,8 @@ pub fn collect_cancellable(
     #[cfg(windows)]
     com_init();
     let env = system::env_paths();
+    // Источники, которые не прочитались: пустой список от них — не «чисто»
+    let mut unread: Vec<String> = Vec::new();
     let mut progress = |step: usize, total: usize, what: &str| -> Option<()> {
         if cancelled() {
             return None;
@@ -55,7 +57,7 @@ pub fn collect_cancellable(
     progress(1, STEPS, "Collecting process data")?;
     let (processes, self_pid, parent_pid) = process::collect();
     progress(2, STEPS, "Collecting network connections")?;
-    let connections = network::collect();
+    let connections = read_or_mark(network::collect(), source::NETWORK, &mut unread);
     progress(3, STEPS, "Collecting autorun entries")?;
     let autoruns = persistence::run_keys(&rules.persistence.run_keys);
     progress(4, STEPS, "Analyzing scheduled tasks")?;
@@ -63,11 +65,11 @@ pub fn collect_cancellable(
     progress(5, STEPS, "Analyzing Windows services")?;
     let services = persistence::services();
     progress(6, STEPS, "Collecting DNS cache")?;
-    let dns = dns::collect();
+    let dns = read_or_mark(dns::collect(), source::DNS, &mut unread);
     progress(7, STEPS, "Collecting Prefetch data")?;
     let prefetch = artifacts::prefetch(&env.system_root);
     progress(8, STEPS, "Checking named pipes")?;
-    let pipes = artifacts::pipes();
+    let pipes = read_or_mark(artifacts::pipes(), source::PIPES, &mut unread);
     progress(
         9,
         STEPS,
@@ -75,9 +77,12 @@ pub fn collect_cancellable(
     )?;
     let persistence = persistence::extended();
     progress(10, STEPS, "Checking WMI subscriptions")?;
-    let wmi = defense::wmi_subscriptions();
+    let (wmi, complete) = defense::wmi_subscriptions();
+    if !complete {
+        unread.push(source::WMI.into());
+    }
     progress(11, STEPS, "Checking BITS jobs")?;
-    let bits = defense::bits_jobs();
+    let bits = read_or_mark(defense::bits_jobs(), source::BITS, &mut unread);
     progress(12, STEPS, "Collecting security events (last 24h)")?;
     let events = events::collect(&rules.critical_event_ids);
     progress(
@@ -100,8 +105,19 @@ pub fn collect_cancellable(
         STEPS,
         "Checking system settings (hosts, policies, Windows Update)",
     )?;
-    let hosts = config::hosts(&env.system_root);
-    let registry = config::registry();
+    let (registry, complete) = config::registry();
+    if !complete {
+        unread.push(source::REGISTRY.into());
+    }
+    let database_path = registry.as_ref().and_then(|r| {
+        let (path, name) = &*config::DATABASE_PATH;
+        r.iter().find(|v| v.path == *path && v.name == *name)
+    });
+    let (hosts, hosts_truncated) =
+        match config::hosts(&env.system_root, database_path.map(|v| v.data.as_str())) {
+            Some((entries, truncated)) => (Some(entries), truncated),
+            None => (None, false),
+        };
     let windows_update = config::windows_update();
 
     Some(SystemSnapshot {
@@ -131,6 +147,16 @@ pub fn collect_cancellable(
         hosts,
         registry,
         windows_update,
+        hosts_truncated,
+        unread,
+    })
+}
+
+/// Данные источника; не прочитались — пустой список и отметка в `unread`.
+fn read_or_mark<T>(data: Option<Vec<T>>, name: &str, unread: &mut Vec<String>) -> Vec<T> {
+    data.unwrap_or_else(|| {
+        unread.push(name.into());
+        Vec::new()
     })
 }
 

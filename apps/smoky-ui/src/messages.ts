@@ -131,6 +131,46 @@ add(
   "The .exe file association is changed: every program start goes through another command",
   "Ассоциация файлов .exe изменена: каждый запуск программы проходит через чужую команду",
 );
+add(
+  "DNS cache could not be read",
+  "Не удалось прочитать кэш DNS",
+);
+add(
+  "Named pipes could not be read",
+  "Не удалось прочитать список именованных каналов",
+);
+add(
+  "WMI event subscriptions could not be read",
+  "Не удалось прочитать подписки WMI",
+);
+add(
+  "BITS jobs could not be read",
+  "Не удалось прочитать задания BITS",
+);
+add(
+  "Hosts file could not be read",
+  "Не удалось прочитать файл hosts",
+);
+add(
+  "Hosts file location is changed in the registry: Windows reads it from {}",
+  "Расположение файла hosts изменено в реестре: Windows читает его из {1}",
+);
+add(
+  "Hosts file blocks bank or account domains ({}) — verify",
+  "Файл hosts блокирует домены банков или учётных записей ({1}) — проверьте",
+);
+add(
+  "Some registry keys could not be read: policies, UAC and file associations were checked only in part",
+  "Часть ключей реестра не прочиталась: политики, UAC и ассоциации файлов проверены не полностью",
+);
+add(
+  "The search for missing security updates didn't finish: their state is unknown",
+  "Поиск недостающих обновлений безопасности не завершился: их состояние неизвестно",
+);
+add(
+  "Windows has no record of a successful update check: missing security updates are unknown",
+  "У Windows нет данных об успешной проверке обновлений: неизвестно, каких обновлений безопасности не хватает",
+);
 add("Windows Update service is disabled", "Служба Windows Update отключена");
 add("Windows Update status is unavailable: the update agent didn't answer", "Состояние Windows Update неизвестно: агент обновлений не ответил");
 add(
@@ -223,7 +263,7 @@ addRe(/^Scanned executable memory of (\d+) process\(es\), ([\d.]+) MB — (\d+) 
 );
 add(
   "Process memory checked for injected modules only: the YARA database isn't downloaded (smoky-cli update-rules)",
-  "Память процессов проверена только на внедрённые модули: база YARA не скачана (smoky-cli update-rules)",
+  "Память процессов проверена только на внедрённые модули: база YARA не скачана (кнопка — на странице «Обзор»)",
 );
 add("Process memory not scanned: {}", "Память процессов не проверена: {1}");
 add("No suspicious named pipes found", "Подозрительных именованных каналов не найдено");
@@ -234,7 +274,7 @@ add("DNS cache contains known botnet C2 domains: {} ({} entries)", "В кэше 
 add("{}: {} ({} connections)", (g) => `${v(g[1])}: ${g[2]} (подключений: ${g[3]})`);
 add(
   "Connections and DNS were not checked against abuse.ch threat feeds: the feeds aren't downloaded (smoky-cli update-ioc)",
-  "Подключения и DNS не сверены со списками угроз abuse.ch: списки не скачаны (smoky-cli update-ioc)",
+  "Подключения и DNS не сверены со списками угроз abuse.ch: списки не скачаны (кнопка — на странице «Обзор»)",
 );
 add(
   "Programs signed with a certificate that was used to sign malware (abuse.ch blocklist): {}",
@@ -254,7 +294,7 @@ add(
   "DNS cache contains sites that are spreading malware (URLhaus), possibly hacked ones: {}",
   "В кэше DNS есть сайты, раздающие вредоносы (URLhaus), — возможно, взломанные: {1}",
 );
-add("abuse.ch threat feeds are {} days old: update them (smoky-cli update-ioc)", "Спискам угроз abuse.ch {1} дн.: обновите их (smoky-cli update-ioc)");
+add("abuse.ch threat feeds are {} days old: update them (smoky-cli update-ioc)", "Спискам угроз abuse.ch {1} дн.: обновите их на странице «Обзор»");
 add("No suspicious recent LOLBin executions in Prefetch", "В Prefetch нет подозрительных недавних запусков LOLBin");
 add("High-risk LOLBin execution in last 24h ({} items)", "Запуски опасных LOLBin за последние 24 часа (записей: {1})");
 
@@ -285,6 +325,94 @@ add(
 
 // ── Сравнение с прошлой проверкой и защищённые файлы ──
 add("Baseline created — next scan will report what changed", "Снимок системы создан — следующая проверка покажет, что изменилось");
+// ── Спокойные находки (INFO) ──
+add(
+  "No non-standard scheduled tasks found",
+  "Нестандартных заданий планировщика не найдено",
+);
+add(
+  "Non-standard scheduled tasks with signed programs ({}) — likely updaters",
+  "Нестандартные задания с подписанными программами ({1}) — скорее всего, обновления",
+);
+add(
+  "Registry autorun entries found ({})",
+  "Записи автозапуска в реестре ({1})",
+);
+add(
+  "Autostart entries point to missing files ({}) — likely leftovers of removed software",
+  "Записи автозапуска указывают на отсутствующие файлы ({1}) — скорее всего, остатки удалённых программ",
+);
+add(
+  "IFEO taskkill on telemetry binaries ({}) — privacy tweak (O&O ShutUp10 etc.)",
+  "IFEO завершает программы телеметрии ({1}) — настройка приватности (O&O ShutUp10 и подобные)",
+);
+add(
+  "Startup folder items ({})",
+  "Файлы в папках автозагрузки ({1})",
+);
+add(
+  "PowerShell profile file(s) exist ({}) — executed on every shell start, review content",
+  "Есть профили PowerShell ({1}) — они выполняются при каждом запуске, проверьте содержимое",
+);
+add(
+  "Per-user COM registrations in HKCU ({}) — normal for Teams/OneDrive etc.",
+  "COM-объекты пользователя в HKCU ({1}) — обычно для Teams, OneDrive и подобных",
+);
+add(
+  "DNS entries in uncommon TLDs ({}) — weak signal, review if correlated",
+  "Записи DNS в редких доменных зонах ({1}) — слабый признак, важен только вместе с другими",
+);
+add(
+  "Common shell execution in last 24h: powershell/cmd ({} items)",
+  "Обычные запуски powershell и cmd за сутки ({1})",
+);
+add(
+  "No WMI event subscriptions found",
+  "Подписок WMI не найдено",
+);
+add(
+  "BITS jobs from known update CDNs ({}) — Chrome/Edge/Windows updates, normal",
+  "Задания BITS с известных серверов обновлений ({1}) — Chrome, Edge, Windows, это нормально",
+);
+add(
+  "Defender real-time protection and tamper protection are active",
+  "Защита Defender в реальном времени и защита от подделки включены",
+);
+add(
+  "No Defender exclusions configured",
+  "Исключений Defender нет",
+);
+add(
+  "Defender exclusions not checked — run as administrator",
+  "Исключения Defender не проверены — запустите проверку от имени администратора",
+);
+add(
+  "Security event log not checked — run as administrator",
+  "Журнал безопасности не проверен — запустите проверку от имени администратора",
+);
+add(
+  "No critical security events in last 24h",
+  "Критичных событий безопасности за сутки нет",
+);
+add(
+  "Top security events in last 24h ({} total)",
+  "Главные события безопасности за сутки (всего {1})",
+);
+add(
+  "Members of local Administrators group ({}) — verify the list",
+  "Участники группы «Администраторы» ({1}) — проверьте список",
+);
+add(
+  "Inbound-allow rules for programs in AppData/Public ({}) — common for messengers, verify",
+  "Правила, разрешающие входящие подключения программам в AppData/Public ({1}) — обычно для мессенджеров, проверьте",
+);
+add(
+  "No inbound-allow rules for user-writable paths",
+  "Нет правил, разрешающих входящие подключения программам из папок, открытых на запись",
+);
+
+add("Scheduled tasks not checked — run as administrator", "Задания планировщика не проверены — запустите проверку от имени администратора");
+add("Prefetch not checked — run as administrator", "Prefetch не проверен — запустите проверку от имени администратора");
 add("Baseline comparison skipped — run as administrator", "Сравнение с прошлой проверкой пропущено — запустите проверку от имени администратора");
 add("Baseline file unreadable — recreated. If you didn't touch it, that's odd.", "Снимок системы не читался и создан заново. Если вы его не трогали, это странно.");
 add("No changes since last scan ({})", (g) => `С прошлой проверки (${v(g[1])}) ничего не изменилось`);
@@ -317,6 +445,18 @@ add(
   "Accessibility program {} with a valid signature: {} — verify it is a Windows update",
   (g) => `Программа специальных возможностей ${v(g[1])} с действительной подписью: ${g[2]} — проверьте, что это обновление Windows`,
 );
+/** Защищённый файл добавлен или изменён: «Driver modified, not signed: путь». */
+const changed = (what: string, ru: string, tail = "", tailRu = "") =>
+  addRe(new RegExp(`^${what} (added|modified)(?:, (not signed|signature: \\w+))?: (.+)${tail}$`, "s"), (g) => {
+    const sig = !g[2] ? "" : g[2] === "not signed" ? ", без подписи" : `, подпись: ${g[2].slice(11)}`;
+    return `${ru} ${g[1] === "added" ? "добавлен" : "изменён"}${sig}: ${g[3]}${tailRu}`;
+  });
+changed("Driver", "Драйвер");
+changed("System binary", "Системный файл");
+changed("PowerShell profile", "Профиль PowerShell");
+changed("Group Policy script", "Сценарий групповой политики");
+changed("Protected file", "Защищённый файл");
+changed("hosts file", "Файл hosts", " — check for redirected domains", " — проверьте, нет ли перенаправленных доменов");
 
 // ── Проверка файлов, ClamAV, MalwareBazaar, карантин ──
 addRe(/^Scanned (\d+) file\(s\), ([\d.]+) MB — (\d+) detection\(s\)(.*)$/s, (g) =>
@@ -336,8 +476,9 @@ add(
   "ClamAV signatures checked by the built-in engine: {} loaded, {} not supported (logical signatures, bytecode) — {}",
   "Сигнатуры ClamAV проверены встроенным движком: загружено {1}, не поддерживается {2} (логические сигнатуры, байт-код) — {3}",
 );
-add("Built-in ClamAV engine unavailable, using clamd: {}", "Встроенный движок ClamAV недоступен, работает clamd: {1}");
-add("ClamAV failed: {}", "Ошибка ClamAV: {1}");
+add("Built-in ClamAV engine unavailable, using clamd: {}", (g) => `Встроенный движок ClamAV недоступен, работает clamd: ${serviceRu(g[1])}`);
+add("ClamAV failed: {}", (g) => `ClamAV не проверил файлы: ${serviceRu(g[1])}`);
+add("The scan is incomplete: not everything was checked", "Проверка неполная: проверено не всё");
 add("Matches in smoky's own Sigma rules ignored: {} file(s) — the rules quote signs of malware", "Пропущены совпадения в правилах Sigma самой smoky, файлов: {1} — в правилах перечислены признаки вредоносов");
 add("{} match(es) ignored as known false positives (community list)", "Пропущено совпадений — известных ложных срабатываний (список сообщества): {1}");
 add("{} moved to quarantine (id {})", "{1} перемещён в карантин (id {2})");
@@ -376,7 +517,7 @@ addRe(
 );
 add(
   "Sigma rules are not downloaded, event logs were not checked: download them on the Overview page or with smoky-cli update-sigma",
-  "Правила Sigma не скачаны, журналы событий не проверены: скачайте их на странице «Обзор» или командой smoky-cli update-sigma",
+  "Правила Sigma не скачаны, журналы событий не проверены: скачайте их на странице «Обзор»",
 );
 add("{} Sigma rule(s) turned off as known false positives (community list)", "Отключено правил Sigma — известных ложных срабатываний (список сообщества): {1}");
 
@@ -400,7 +541,7 @@ addRe(/^Checked (\d+) of (\d+) sources(?: \((.+?)\))?(: run the check as adminis
 // ── Целостность самого smoky ──
 add(
   "The saved list of smoky's file hashes was changed: its signature doesn't match (run smoky-cli self-check to download it again)",
-  "Сохранённый список хэшей файлов smoky изменён: его подпись не сходится (smoky-cli self-check скачает его заново)",
+  "Сохранённый список хэшей файлов smoky изменён: его подпись не сходится. Включите проверку обновлений на странице «О программе» и запустите проверку ещё раз: список скачается заново",
 );
 add(
   "The list of file hashes in release v{} isn't signed with smoky's key: the release may have been replaced",
@@ -417,7 +558,7 @@ add(
 );
 add(
   "smoky's own files were not checked: the list of published hashes isn't downloaded (turn on update checks or run smoky-cli self-check)",
-  "Файлы самого smoky не проверены: список опубликованных хэшей не скачан (включите проверку обновлений или выполните smoky-cli self-check)",
+  "Файлы самого smoky не проверены: список опубликованных хэшей не скачан (включите проверку обновлений на странице «О программе» и запустите проверку ещё раз)",
 );
 add(
   "smoky's own files were not checked: this copy is built from source, and only releases publish file hashes",
@@ -429,6 +570,8 @@ add("{} changed since the last check without an update", "{1}: изменили�
 add("{} shrank by more than half in an update: {} → {} files", "{1}: при обновлении файлов стало меньше вдвое и более: было {2}, стало {3}");
 add("No changes to smoky's files ({}) or rule packages ({})", "Файлы smoky ({1}) и пакеты правил ({2}) не изменились");
 add("No changes to smoky's files ({})", "Файлы smoky ({1}) не изменились");
+add("{} have a version that is older than before or dated in the future: {} → {}", "{1}: версия старше прежней или из будущего: {2} → {3}");
+add("DLL files next to smoky that aren't part of release v{}: {}", "Рядом со smoky лежат DLL, которых нет в релизе v{1}: {2}");
 add("No changes to smoky's rule packages ({})", "Пакеты правил ({1}) не изменились");
 add(
   "User rules file {} is not applied with administrator rights — put rules.toml next to smoky.exe instead",
@@ -614,7 +757,107 @@ skipReason("real unpacked size is larger than declared", "после распа�
 skipReason("nested archive deeper than {}", "вложенный архив глубже {1} уровней");
 skipReason("nested archive: {}", "вложенный архив: {1}");
 skipReason("archive contents not checked: {}", "содержимое архива не проверено: {1}");
+skipReason(
+  "too large for heuristics: some parts were checked by signatures only",
+  "слишком большой для эвристик: часть содержимого проверена только сигнатурами",
+);
 skipReason("in archive: {} entr(ies) timed out", "в архиве: не уложились во время файлов — {1}");
+
+// ── Ход загрузок и ошибки служб ──
+// Бэкенд отдаёт их окну по-английски (`use_english_texts` в smoky-scanner),
+// командной строке — по-русски.
+
+const services: [RegExp, Ru][] = [];
+const service = (en: string, ru: Ru) => services.push([compile(en), ru]);
+service("IOC: ThreatFox, URLhaus, CSCB and MalwareBazaar skipped, no abuse.ch key", "ThreatFox, URLhaus, CSCB и MalwareBazaar пропущены: нет ключа abuse.ch");
+service(
+  "IOC: abuse.ch rejected the key. Check the Auth-Key in the smoky settings (Online check)",
+  "abuse.ch не принял ключ. Проверьте Auth-Key в настройках («Онлайн-проверка»)",
+);
+service(
+  "IOC: abuse.ch asks to wait: the lists were downloaded too often. The previous lists are kept",
+  "abuse.ch просит подождать: списки скачивали слишком часто. Прежние списки сохранены",
+);
+service("IOC: {}: error: {}", (g) => `${g[1]}: ошибка: ${serviceRu(g[2])}`);
+service("IOC: {}: {} indicators", "{1}: индикаторов — {2}");
+service("IOC: {}...", "Скачиваю {1}…");
+service("IOC: {}", (g) => serviceRu(g[1]));
+service("{} is already the latest version, nothing to download", "Уже последняя версия ({1}), скачивать нечего");
+service("Downloading {}...", "Скачиваю {1}…");
+service("SHA-256 matches the one published in the release", "SHA-256 совпадает с опубликованным в релизе");
+service("The release publishes no SHA-256, checking with reference files", "В релизе нет SHA-256, проверяю на контрольных файлах");
+service("Compiling the rules...", "Компилирую правила…");
+service("Sigma rules installed: {}", "Установлено правил Sigma: {1}");
+service("network: {}", (g) => `ошибка сети: ${serviceRu(g[1])}`);
+service("archive: {}", (g) => `ошибка в архиве: ${serviceRu(g[1])}`);
+service("integrity: {}", (g) => `проверка целостности не пройдена: ${serviceRu(g[1])}`);
+service("unknown package {}: expected core, extended, full", "неизвестный пакет {1}: допустимы core, extended, full");
+service("{} is missing", "нет файла {1}");
+service("package {} is older than the installed {} — refusing to roll back", "пакет {1} старше установленного {2}, старая версия не ставится");
+service("package flags core Windows files: {}", "правила срабатывают на системные файлы Windows: {1}");
+service("{}: sha256 {}, published {}", "{1}: SHA-256 {2}, а опубликован {3}");
+service("{}: release {} publishes no SHA-256", "{1}: в релизе {2} нет SHA-256");
+service("{}: the download kept breaking off ({} of {} bytes)", "{1}: загрузка обрывается ({2} из {3} байт)");
+service("{}: the file is too large", "{1}: файл слишком большой");
+service("only {} hashes in the download, the previous list is kept", "в загрузке только {1} хэшей, оставлен прежний список");
+service("the abuse.ch key has unexpected characters", "в ключе abuse.ch недопустимые символы");
+service("no addresses in the download", "в загрузке нет адресов");
+service("invalid report id: {}", "неверный номер отчёта: {1}");
+service("MalwareBazaar: unexpected answer", "MalwareBazaar: непонятный ответ");
+service("report is too large", "отчёт слишком большой");
+service("no answer", "нет ответа");
+// ClamAV
+service(
+  "the ClamAV database is not downloaded yet: Settings → ClamAV → Download database (or smoky-cli update-clamav)",
+  "база ClamAV ещё не скачана («Настройки → ClamAV»)",
+);
+service(
+  "{} was not started: smoky runs as administrator, and programs without administrator rights can change this file. Run smoky without administrator rights or install ClamAV into Program Files",
+  "{1} не запущен: smoky работает с правами администратора, а этот файл могут изменить программы без прав. Запустите smoky без прав администратора или установите ClamAV в Program Files",
+);
+service("clamscan failed", "clamscan завершился с ошибкой");
+service("no rule could be compiled: {}", (g) => `ни одно правило не собралось: ${serviceRu(g[1])}`);
+service("no rule files", "нет файлов правил");
+service("{}: the folder was replaced with a link", "{1}: папку подменили ссылкой");
+service("ClamAV database is not downloaded", "база ClamAV не скачана");
+service("{}: ClamAV is not bundled here", "{1}: в этой копии нет ClamAV");
+service("no free local port: {}", "нет свободного локального порта: {1}");
+service("clamd did not load its database in {} s", "clamd не загрузил базу за {1} с");
+service("clamd exited ({})", "clamd завершился ({1})");
+service("clamd exited ({}) {}", "clamd завершился ({1}): {2}");
+service("freshclam exited with {}", "freshclam завершился с кодом {1}");
+service("{}: not clamscan", "{1}: это не clamscan");
+service("clamscan reported detections that could not be parsed", "clamscan сообщил о находках, но разобрать их не удалось");
+service(
+  "{} — the ClamAV CDN refused the download (region block or rate limit): set a proxy in Settings → Network",
+  "{1} — сервер ClamAV отказал в загрузке (блокировка по стране или слишком частые запросы): задайте прокси в «Настройки → Сеть»",
+);
+// Общее: код ответа и адрес перед ошибкой
+service("http status: {}", "сервер ответил кодом {1}");
+services.push([/^(https?:\/\/\S+): (.+)$/s, (g) => `${g[1]}: ${serviceRu(g[2])}`]);
+
+/** Строка хода или ошибка на русском; без перевода — как есть. */
+export function serviceRu(text: string): string {
+  return first(services, text) ?? text;
+}
+
+/** Английский текст для окна: в установленной копии нет smoky-cli, вместо
+ *  команды называем страницу. В отчётах и командной строке текст прежний. */
+export function messageWindow(text: string): string {
+  if (!text.includes("smoky-cli")) return text;
+  return text
+    .replace(/ \(or smoky-cli [\w-]+\)/g, "")
+    .replace(/ or with smoky-cli [\w-]+/g, "")
+    .replace(/ \(smoky-cli update-(?:rules|ioc|sigma)\)/g, " (update on the Overview page)")
+    .replace(
+      /\(turn on update checks or run smoky-cli self-check\)/g,
+      "(turn on update checks on the About page and run the check again)",
+    )
+    .replace(
+      /\(run smoky-cli self-check to download it again\)/g,
+      "(turn on update checks on the About page and run the check again to download it)",
+    );
+}
 
 /** Причина пропуска файла на русском; ошибки системы — как есть. */
 export function skipReasonRu(text: string): string {

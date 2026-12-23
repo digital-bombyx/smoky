@@ -6,7 +6,7 @@
 //! битая загрузка не ломает рабочую базу.
 
 use crate::signatures::{self, DbInfo, SignatureDb};
-use chrono::Local;
+use chrono::{DateTime, Local};
 use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -19,13 +19,32 @@ const MAX_ZIP: u64 = 64 * 1024 * 1024;
 /// разворачивался бы в десятки гигабайт (zip-бомба).
 pub const MAX_RULES_TEXT: u64 = 400 * 1024 * 1024;
 
+/// Язык текстов о загрузках (ход и ошибки). Командная строка — по-русски,
+/// окно включает английский и переводит его само (`serviceRu` в
+/// `messages.ts`), чтобы текст шёл за языком интерфейса.
+static ENGLISH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Тексты о загрузках — по-английски (вызывает окно).
+pub fn use_english_texts() {
+    ENGLISH.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Выбрать текст: английский для окна, русский для командной строки.
+pub(crate) fn tr<T>(en: T, ru: T) -> T {
+    if ENGLISH.load(std::sync::atomic::Ordering::Relaxed) {
+        en
+    } else {
+        ru
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
-    #[error("неизвестный пакет {0}: допустимы core, extended, full")]
+    #[error("{what} {0}: {allowed} core, extended, full", what = tr("unknown package", "неизвестный пакет"), allowed = tr("expected", "допустимы"))]
     Package(String),
-    #[error("сеть: {0}")]
+    #[error("{what}: {0}", what = tr("network", "сеть"))]
     Http(String),
-    #[error("архив: {0}")]
+    #[error("{what}: {0}", what = tr("archive", "архив"))]
     Zip(String),
     #[error("integrity: {0}")]
     Integrity(String),
@@ -88,6 +107,34 @@ pub fn check_proxy(url: &str) -> Result<(), String> {
 /// сертификатов через SChannel): так загрузка работает и за корпоративным
 /// прокси с собственным сертификатом.
 pub(crate) fn agent() -> ureq::Agent {
+    config().build().into()
+}
+
+type Config = ureq::config::ConfigBuilder<ureq::typestate::AgentScope>;
+
+/// Агент для запросов с ключом в заголовке: по перенаправлениям не ходит.
+/// Свои заголовки (`Auth-Key`, `x-apikey`) ureq повторил бы и на новом
+/// адресе. Ответ проверять через [`refuse_redirect`].
+pub(crate) fn keyed_agent() -> ureq::Agent {
+    without_redirects(config()).build().into()
+}
+
+fn without_redirects(cfg: Config) -> Config {
+    cfg.max_redirects(0)
+}
+
+/// Ответ-перенаправление на запрос с ключом — ошибка, а не данные.
+pub(crate) fn refuse_redirect(
+    resp: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    let resp = resp?;
+    if resp.status().is_redirection() {
+        return Err(ureq::Error::StatusCode(resp.status().as_u16()));
+    }
+    Ok(resp)
+}
+
+fn config() -> Config {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     let provider = if cfg!(windows) {
         TlsProvider::NativeTls
@@ -111,7 +158,7 @@ pub(crate) fn agent() -> ureq::Agent {
             cfg = cfg.proxy(Some(p));
         }
     }
-    cfg.build().into()
+    cfg
 }
 
 /// Версия пакета — дата сборки из шапки `.yar` (`Creation Date: 2026-11-29`
@@ -172,7 +219,10 @@ pub fn extract_rules(zip_bytes: &[u8], package: &str) -> Result<String, UpdateEr
             return String::from_utf8(bytes).map_err(|e| UpdateError::Zip(e.to_string()));
         }
     }
-    Err(UpdateError::Zip(format!("в архиве нет {wanted}")))
+    Err(UpdateError::Zip(tr(
+        format!("{wanted} is missing"),
+        format!("в архиве нет {wanted}"),
+    )))
 }
 
 /// Итог обновления.
@@ -317,8 +367,39 @@ pub fn sanity_check(rules: &yara_x::Rules, files: &[PathBuf]) -> Vec<String> {
     bad
 }
 
+/// Когда последний раз узнавали про новую версию пакета. В своей папке:
+/// файл рядом с правилами самопроверка сочла бы подменой пакета.
+const LAST_CHECK_FILE: &str = "state/last-check.txt";
+
+fn save_last_check(dir: &Path, at: DateTime<Local>) {
+    let path = dir.join(LAST_CHECK_FILE);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    // Не записалось — окно просто раньше предложит обновить
+    let _ = crate::store::write_atomic(&path, at.to_rfc3339().as_bytes());
+}
+
+/// Последняя удачная проверка обновления, даже если нового не было.
+pub fn last_check(dir: &Path) -> Option<DateTime<Local>> {
+    let text = std::fs::read_to_string(dir.join(LAST_CHECK_FILE)).ok()?;
+    DateTime::parse_from_rfc3339(text.trim())
+        .ok()
+        .map(|d| d.with_timezone(&Local))
+}
+
 /// Скачать пакет и установить его в `dir`.
 pub fn update(
+    dir: &Path,
+    package: &str,
+    log: &mut dyn FnMut(&str),
+) -> Result<Updated, UpdateError> {
+    let done = download_and_install(dir, package, log)?;
+    save_last_check(dir, Local::now());
+    Ok(done)
+}
+
+fn download_and_install(
     dir: &Path,
     package: &str,
     log: &mut dyn FnMut(&str),
@@ -335,9 +416,15 @@ pub fn update(
     let installed = installed_info(dir);
     if is_up_to_date(installed.as_ref(), package, release.tag.as_deref()) {
         let info = installed.expect("checked above");
-        log(&format!(
-            "Установлена последняя версия {} {} — скачивать нечего",
-            info.package, info.version
+        log(&tr(
+            format!(
+                "{} {} is already the latest version, nothing to download",
+                info.package, info.version
+            ),
+            format!(
+                "Установлена последняя версия {} {} — скачивать нечего",
+                info.package, info.version
+            ),
         ));
         let db = SignatureDb::load(dir)?;
         let rule_count = db
@@ -352,7 +439,10 @@ pub fn update(
             up_to_date: true,
         });
     }
-    log(&format!("Скачиваю {asset_name}..."));
+    log(&format!(
+        "{} {asset_name}...",
+        tr("Downloading", "Скачиваю")
+    ));
     let expected = release.digest;
     let zip_bytes = get(&agent, &format!("{REPO}/latest/download/{asset_name}"))?;
     let sha256 = hex::encode(Sha256::digest(&zip_bytes));
@@ -362,8 +452,11 @@ pub fn update(
                 "{asset_name}: sha256 {sha256}, published {e}"
             )))
         }
-        Some(_) => log("SHA-256 совпадает с опубликованным в релизе"),
-        None => log("Релиз не публикует SHA-256 ассета — проверяю контрольными файлами"),
+        Some(_) => log(sha_matches()),
+        None => log(tr(
+            "The release publishes no SHA-256, checking with reference files",
+            "Релиз не публикует SHA-256 ассета — проверяю контрольными файлами",
+        )),
     }
     let rules_text = extract_rules(&zip_bytes, package)?;
     let version = package_version(&rules_text).unwrap_or_else(|| "unknown".into());
@@ -382,6 +475,13 @@ pub fn update(
     )
 }
 
+pub(crate) fn sha_matches() -> &'static str {
+    tr(
+        "SHA-256 matches the one published in the release",
+        "SHA-256 совпадает с опубликованным в релизе",
+    )
+}
+
 /// Проверить и установить текст правил в каталог базы.
 pub fn install(
     dir: &Path,
@@ -389,7 +489,7 @@ pub fn install(
     info: DbInfo,
     log: &mut dyn FnMut(&str),
 ) -> Result<Updated, UpdateError> {
-    log("Компилирую правила...");
+    log(tr("Compiling the rules...", "Компилирую правила..."));
     // Свой каталог на каждое обновление: параллельные обновления из окна
     // и из командной строки не мешают друг другу
     let staging = dir.join(format!(".staging-{}", uuid::Uuid::new_v4().simple()));
@@ -455,6 +555,87 @@ mod tests {
             z.finish().unwrap();
         }
         buf.into_inner()
+    }
+
+    /// Сервер на один запрос: отвечает `response`, отдаёт полученное.
+    fn serve(response: String) -> (u16, std::thread::JoinHandle<Option<String>>) {
+        use std::io::Read;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        l.set_nonblocking(true).unwrap();
+        let h = std::thread::spawn(move || {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while std::time::Instant::now() < until {
+                let Ok((mut s, _)) = l.accept() else {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    continue;
+                };
+                s.set_nonblocking(false).unwrap();
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).unwrap();
+                s.write_all(response.as_bytes()).unwrap();
+                return Some(String::from_utf8_lossy(&buf[..n]).to_lowercase());
+            }
+            None
+        });
+        (port, h)
+    }
+
+    fn redirect_pair() -> (
+        u16,
+        std::thread::JoinHandle<Option<String>>,
+        std::thread::JoinHandle<Option<String>>,
+    ) {
+        let (to, target) =
+            serve("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".into());
+        let (port, first) = serve(format!(
+            "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{to}/x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        ));
+        (port, first, target)
+    }
+
+    #[test]
+    fn key_is_not_sent_after_a_redirect() {
+        let (port, first, target) = redirect_pair();
+        let agent: ureq::Agent = without_redirects(config()).proxy(None).build().into();
+        let r = refuse_redirect(
+            agent
+                .get(format!("http://127.0.0.1:{port}/"))
+                .header("Auth-Key", "secret")
+                .call(),
+        );
+        assert!(matches!(r, Err(ureq::Error::StatusCode(302))), "{r:?}");
+        assert!(first.join().unwrap().unwrap().contains("auth-key: secret"));
+        assert_eq!(target.join().unwrap(), None);
+    }
+
+    #[test]
+    fn plain_downloads_follow_redirects() {
+        let (port, first, target) = redirect_pair();
+        let agent: ureq::Agent = config().proxy(None).build().into();
+        let mut r = agent
+            .get(format!("http://127.0.0.1:{port}/"))
+            .call()
+            .unwrap();
+        assert_eq!(r.body_mut().read_to_string().unwrap(), "ok");
+        assert!(first.join().unwrap().is_some() && target.join().unwrap().is_some());
+    }
+
+    #[test]
+    fn last_check_is_remembered() {
+        let dir = std::env::temp_dir().join(format!("smoky-lastcheck-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(last_check(&dir), None);
+        let now = Local::now();
+        save_last_check(&dir, now);
+        assert_eq!(last_check(&dir), Some(now));
+        // Рядом с правилами ничего не появляется: самопроверка следит за
+        // файлами верхнего уровня
+        assert!(std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .all(|e| e.path().is_dir()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

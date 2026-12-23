@@ -4,7 +4,7 @@
 
 use crate::FileInspector;
 use serde::Serialize;
-use smoky_core::snapshot::{SecurityEvent, SystemSnapshot};
+use smoky_core::snapshot::{source, SecurityEvent, SystemSnapshot};
 use smoky_core::{Finding, Rules, Severity};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -58,7 +58,11 @@ pub fn wmi(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
     if total == 0 {
         return vec![info(
             "WMI Subscriptions",
-            "No WMI event subscriptions found",
+            if snapshot.is_unread(source::WMI) {
+                "WMI event subscriptions could not be read"
+            } else {
+                "No WMI event subscriptions found"
+            },
         )];
     }
     #[derive(Serialize)]
@@ -87,7 +91,14 @@ pub fn wmi(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
 pub fn bits(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
     let jobs = &snapshot.bits;
     if jobs.is_empty() {
-        return vec![info("BITS Jobs", "No active BITS jobs")];
+        return vec![info(
+            "BITS Jobs",
+            if snapshot.is_unread(source::BITS) {
+                "BITS jobs could not be read"
+            } else {
+                "No active BITS jobs"
+            },
+        )];
     }
     let re = &rules.persistence.bits_url_whitelist;
     let (known, unknown): (Vec<_>, Vec<_>) = jobs

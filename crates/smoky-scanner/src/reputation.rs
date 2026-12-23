@@ -5,6 +5,7 @@
 //! Auth-Key на <https://auth.abuse.ch/>, VirusTotal — ключ публичного API
 //! (4 запроса в минуту).
 
+use crate::update::{refuse_redirect, tr};
 use serde::{Deserialize, Serialize};
 
 /// Ключи сервисов; пустой ключ — сервис не спрашиваем.
@@ -67,12 +68,13 @@ fn is_sha256(h: &str) -> bool {
 fn http_error(service: &str, e: ureq::Error) -> Verdict {
     let (message, code) = match e {
         ureq::Error::StatusCode(401 | 403) => {
-            (format!("{service}: ключ не подошёл"), Some("bad_key"))
+            let text = tr("the key was rejected", "ключ не подошёл");
+            (format!("{service}: {text}"), Some("bad_key"))
         }
-        ureq::Error::StatusCode(429) => (
-            format!("{service}: превышен лимит запросов"),
-            Some("rate_limit"),
-        ),
+        ureq::Error::StatusCode(429) => {
+            let text = tr("request limit reached", "превышен лимит запросов");
+            (format!("{service}: {text}"), Some("rate_limit"))
+        }
         e => (format!("{service}: {e}"), None),
     };
     Verdict::Error { message, code }
@@ -119,7 +121,10 @@ pub fn parse_malwarebazaar(sha256: &str, body: &str) -> Verdict {
             code: None,
         },
         None => Verdict::Error {
-            message: "MalwareBazaar: непонятный ответ".into(),
+            message: format!(
+                "MalwareBazaar: {}",
+                tr("unexpected answer", "непонятный ответ")
+            ),
             code: None,
         },
     }
@@ -176,7 +181,7 @@ fn malwarebazaar(agent: &ureq::Agent, key: &str, sha256: &str) -> Verdict {
         .post("https://mb-api.abuse.ch/api/v1/")
         .header("Auth-Key", key.trim())
         .send_form([("query", "get_info"), ("hash", sha256)]);
-    match resp.and_then(|mut r| r.body_mut().read_to_string()) {
+    match refuse_redirect(resp).and_then(|mut r| r.body_mut().read_to_string()) {
         Ok(body) => parse_malwarebazaar(sha256, &body),
         Err(e) => http_error("MalwareBazaar", e),
     }
@@ -187,7 +192,7 @@ fn virustotal(agent: &ureq::Agent, key: &str, sha256: &str) -> Verdict {
         .get(&format!("https://www.virustotal.com/api/v3/files/{sha256}"))
         .header("x-apikey", key.trim())
         .call();
-    match resp.and_then(|mut r| r.body_mut().read_to_string()) {
+    match refuse_redirect(resp).and_then(|mut r| r.body_mut().read_to_string()) {
         Ok(body) => parse_virustotal(sha256, &body),
         Err(ureq::Error::StatusCode(404)) => Verdict::NotFound,
         Err(e) => http_error("VirusTotal", e),
@@ -234,7 +239,7 @@ impl Pacer {
 
 /// Спросить сервисы, для которых есть ключ. Повторы хэшей схлопываются.
 pub fn lookup(keys: &Keys, hashes: &[String]) -> Vec<Reputation> {
-    let agent = crate::update::agent();
+    let agent = crate::update::keyed_agent();
     let mut seen = std::collections::HashSet::new();
     let mut vt_pacer = Pacer::new(4);
     hashes

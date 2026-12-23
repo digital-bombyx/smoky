@@ -4,7 +4,7 @@
 //! уровень доказательств у каждого источника), реализация своя.
 
 use serde::Serialize;
-use smoky_core::snapshot::SystemSnapshot;
+use smoky_core::snapshot::{source, SystemSnapshot};
 use smoky_core::{Finding, Severity};
 
 pub const CAT: &str = "Coverage";
@@ -47,6 +47,14 @@ pub fn sources(s: &SystemSnapshot) -> Vec<Source> {
             src(source, Partial, note)
         }
     };
+    // Пустой список сам по себе не ошибка: о сбое говорит отметка коллектора
+    let read = |name, source, note| {
+        if s.is_unread(name) {
+            src(source, Failed, note)
+        } else {
+            src(source, Checked, "")
+        }
+    };
     vec![
         if s.processes.is_empty() {
             src("Processes", Failed, "the process list is empty")
@@ -56,22 +64,30 @@ pub fn sources(s: &SystemSnapshot) -> Vec<Source> {
                 "paths and command lines of system and other users' processes are hidden without administrator rights",
             )
         },
-        src("Network connections", Checked, ""),
+        read(
+            source::NETWORK,
+            "Network connections",
+            "the connection table could not be read",
+        ),
         need_admin(
             "Autorun (Run/RunOnce)",
             "only the current user's keys; other signed-in users need administrator rights",
         ),
-        if s.tasks.is_empty() {
-            src("Scheduled tasks", Failed, "no tasks were read")
-        } else {
-            src("Scheduled tasks", Checked, "")
+        match (s.tasks.is_empty(), admin) {
+            (true, false) => src("Scheduled tasks", NoAccess, "needs administrator rights"),
+            (true, true) => src("Scheduled tasks", Failed, "no tasks were read"),
+            _ => src("Scheduled tasks", Checked, ""),
         },
         if s.services.is_empty() {
             src("Services", Failed, "no services were read")
         } else {
             src("Services", Checked, "")
         },
-        src("DNS cache", Checked, ""),
+        read(
+            source::DNS,
+            "DNS cache",
+            "the DNS client service or WMI didn't answer",
+        ),
         match (s.prefetch.is_empty(), admin) {
             (true, false) => src("Prefetch", NoAccess, "needs administrator rights"),
             (true, true) => src(
@@ -81,9 +97,24 @@ pub fn sources(s: &SystemSnapshot) -> Vec<Source> {
             ),
             _ => src("Prefetch", Checked, ""),
         },
-        src("Named pipes", Checked, ""),
-        src("WMI subscriptions", Checked, ""),
-        src("BITS jobs", Checked, ""),
+        read(
+            source::PIPES,
+            "Named pipes",
+            "the list of pipes could not be read",
+        ),
+        read(
+            source::WMI,
+            "WMI subscriptions",
+            "WMI didn't return all subscriptions",
+        ),
+        if s.is_unread(source::BITS) {
+            src("BITS jobs", Failed, "the BITS service didn't answer")
+        } else {
+            need_admin(
+                "BITS jobs",
+                "only the current user's jobs; other users' jobs need administrator rights",
+            )
+        },
         match &s.events {
             Some(_) => src("Security event log (24 h)", Checked, ""),
             None => src(
@@ -133,6 +164,46 @@ pub fn sources(s: &SystemSnapshot) -> Vec<Source> {
             "DLLs loaded into processes",
             "only this user's processes; system and other users' processes need administrator rights",
         ),
+        match (&s.hosts, s.hosts_truncated) {
+            (None, _) => src("Hosts file", Failed, "the file could not be read"),
+            (Some(_), true) => src(
+                "Hosts file",
+                Partial,
+                "the file is too long: only its first 500,000 entries were checked",
+            ),
+            (Some(_), false) => src("Hosts file", Checked, ""),
+        },
+        match (&s.registry, s.is_unread(source::REGISTRY)) {
+            (None, _) => src(
+                "System settings (policies, UAC, file associations)",
+                Failed,
+                "the registry could not be read",
+            ),
+            (Some(_), true) => src(
+                "System settings (policies, UAC, file associations)",
+                Partial,
+                "some registry keys could not be opened",
+            ),
+            (Some(_), false) => src(
+                "System settings (policies, UAC, file associations)",
+                Checked,
+                "",
+            ),
+        },
+        match &s.windows_update {
+            None => src("Windows Update", Failed, "the update agent didn't answer"),
+            Some(w) if !w.searched => src(
+                "Windows Update",
+                Failed,
+                "the search for missing updates didn't finish",
+            ),
+            Some(w) if w.last_search.is_none() => src(
+                "Windows Update",
+                Partial,
+                "Windows has no record of a successful update check",
+            ),
+            Some(_) => src("Windows Update", Checked, ""),
+        },
     ]
 }
 
@@ -170,7 +241,7 @@ pub fn report(s: &SystemSnapshot) -> Finding {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smoky_core::snapshot::{DefenderStatus, ProcessInfo};
+    use smoky_core::snapshot::{DefenderStatus, ProcessInfo, WindowsUpdateStatus};
 
     fn snap(admin: bool) -> SystemSnapshot {
         let mut s = SystemSnapshot {
@@ -183,6 +254,13 @@ mod tests {
         s.defense.defender = Some(DefenderStatus::default());
         s.drivers.push(smoky_core::snapshot::DriverInfo {
             sha256: "a".repeat(64),
+            ..Default::default()
+        });
+        s.hosts = Some(Vec::new());
+        s.registry = Some(Vec::new());
+        s.windows_update = Some(WindowsUpdateStatus {
+            searched: true,
+            last_search: Some(chrono::Local::now()),
             ..Default::default()
         });
         s
@@ -214,9 +292,49 @@ mod tests {
         });
         s.defense.exclusions = Some(Default::default());
         let f = report(&s);
-        assert!(f.message.starts_with("Checked 16 of 16"), "{}", f.message);
+        assert!(f.message.starts_with("Checked 19 of 19"), "{}", f.message);
         let mut s = snap(true);
         s.services.clear();
         assert!(report(&s).message.contains("failed"));
+    }
+
+    #[test]
+    fn unread_sources_are_not_checked() {
+        let status = |s: &SystemSnapshot, name: &str| {
+            let list = sources(s);
+            let found = list.iter().find(|x| x.source.starts_with(name));
+            found.unwrap().status
+        };
+        let ok = snap(true);
+        let mut bad = snap(true);
+        for (mark, name) in [
+            (source::NETWORK, "Network"),
+            (source::DNS, "DNS"),
+            (source::PIPES, "Named pipes"),
+            (source::WMI, "WMI"),
+            (source::BITS, "BITS"),
+        ] {
+            // Пустой список без отметки — проверено, ничего нет
+            assert_eq!(status(&ok, name), Status::Checked, "{name}");
+            bad.unread.push(mark.into());
+            assert_eq!(status(&bad, name), Status::Failed, "{name}");
+        }
+        assert_eq!(status(&ok, "Hosts"), Status::Checked);
+        assert_eq!(status(&ok, "System settings"), Status::Checked);
+        assert_eq!(status(&ok, "Windows Update"), Status::Checked);
+        bad.unread.push(source::REGISTRY.into());
+        assert_eq!(status(&bad, "System settings"), Status::Partial);
+        bad.hosts_truncated = true;
+        assert_eq!(status(&bad, "Hosts"), Status::Partial);
+        bad.hosts = None;
+        assert_eq!(status(&bad, "Hosts"), Status::Failed);
+        bad.windows_update.as_mut().unwrap().last_search = None;
+        assert_eq!(status(&bad, "Windows Update"), Status::Partial);
+        bad.windows_update.as_mut().unwrap().searched = false;
+        assert_eq!(status(&bad, "Windows Update"), Status::Failed);
+        bad.windows_update = None;
+        assert_eq!(status(&bad, "Windows Update"), Status::Failed);
+        // Без прав BITS отдаёт только свои задания
+        assert_eq!(status(&snap(false), "BITS"), Status::Partial);
     }
 }

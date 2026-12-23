@@ -8,7 +8,7 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 
 - AI assistant: smoky can be connected to any program with MCP support, not only Claude. Settings connect LM Studio and Jan, which run local models, so reports don't leave the computer, and give a ready block for other programs. The new `--compact` mode of the MCP server keeps answers within 8 KB for models with a small context.
 - System settings checks:
-  - the hosts file: antivirus and Windows Update domains blocked is a WARN; antivirus, update, bank or account domains sent to another address is an ALERT;
+  - the hosts file: antivirus and Windows Update domains blocked is a WARN; antivirus, update, bank or account domains sent to another address is an ALERT; the file moved to another folder through the registry is a WARN;
   - policies that forbid Task Manager, Registry Editor or the command prompt;
   - UAC turned off or set to elevate without asking, and registry keys prepared for a UAC bypass through programs Windows elevates on its own (fodhelper, eventvwr, wsreset);
   - a changed `.exe` file association;
@@ -25,9 +25,15 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 - File scan: Office, RTF and PDF documents are checked for what they do by themselves when opened: macros that run on opening and start a program, download a file or run code in memory; remote templates and web pages; DDE commands; Excel 4.0 macros; embedded programs; PDF actions that start programs and JavaScript that runs hidden code. A macro or JavaScript alone is not a finding, and the result is a WARN at most.
 - File scan: programs saved with an image, text or document extension, and programs hidden inside images, PDF, RTF or WAV files, are a WARN.
 - Release checksums are signed with Ed25519: `smoky-<version>-files.sha256` and `SHA256SUMS.txt` get a `.sig` file next to them. The self-check verifies the signature of its file list every time, so malware can't add its own hash to the copy saved on disk. How to check a download by hand: [CODE_SIGNING.md](CODE_SIGNING.md).
+- Overview shows the state of the abuse.ch lists: date, number of entries, the last error and a separate update button.
+- Files sent from Explorer while a scan is running are queued instead of being lost.
 
 ### Changed
 
+- A check that was cancelled or didn't read everything is no longer shown as clean: the window and the report say what was left out and offer to run it again. Sources of the system check that could not be read (network connections, DNS cache, named pipes, WMI, BITS, hosts, registry, Windows Update) are listed in the coverage instead of counting as checked. Without administrator rights the report says that scheduled tasks and Prefetch were not checked, not that nothing was found there.
+- `smoky-cli` returns exit code 3 for wrong arguments and for a file or folder that doesn't exist. Before, a mistyped path could look like a clean result.
+- File scan reports list the trusted files that were skipped, and the AI assistant is told how many matches were left out.
+- Trusted findings and files already in quarantine no longer keep Overview red.
 - `update-ioc` explains the errors of abuse.ch: 403 means the key wasn't accepted, 429 that the lists were downloaded too often.
 - Shortened forms of `-WindowStyle Hidden` (`-w h`, `-win hidden`) are recognised in command lines and scripts.
 - `cmd.exe` started by a browser to run an extension's native messaging host (password managers and the like) no longer counts as started by a risky parent.
@@ -35,6 +41,13 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 
 ### Fixed
 
+- A ClamAV failure, or a ClamAV run that checked no files, is no longer followed by "No threats found".
+- Long scripts are checked further: up to 16 MB in full, then the beginning and the end. A file that was checked only in part is listed as skipped and checked again next time.
+- A program with a forged section table could stall the file scan for a long time.
+- The abuse.ch lists are updated even if the YARA rules fail to update, and an invalid abuse.ch key no longer removes the lists downloaded earlier.
+- Updating the YARA rules from the window keeps the installed set (extended or full) instead of switching to core.
+- Log checks, exports and updates keep their progress and errors when you switch pages, and download messages follow the language of the window.
+- Russian interface: findings that were still shown in English are translated: changed drivers, system files and other protected files, and about 20 informational ones.
 - File scan: smoky's own downloaded Sigma rules are no longer reported as threats. They quote signs of malware, and YARA rules matched that text. Only files that are whole Sigma rules in smoky's rule folder are left out, and the report lists them as an INFO.
 - File scan: a file whose name ends in non-Latin letters without an extension (for example a Russian name) could stop the whole scan with an error, since 0.4.0. An internal error on one file no longer stops the scan either: the file is listed as skipped.
 - A third-party antivirus whose files are gone but which is still registered in Windows Security Center is now a WARN when Defender doesn't respond either. Before, it was an INFO, as if the computer were protected.
@@ -42,7 +55,17 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 
 ### Security
 
-- The clean-file cache also compares the NTFS change time, which programs can't set back. A file rewritten with its size and modification time restored is scanned again.
+- The clean-file cache also compares the NTFS change time, which programs can't set back. A file rewritten with its size and modification time restored is scanned again. Entries dated in the future are ignored.
+- When smoky runs as administrator:
+  - it no longer follows folders replaced with links when it writes reports, and keeps temporary files where only administrators can write;
+  - it doesn't load compiled rules from the user's folder, so the rules are compiled at every such start;
+  - it starts ClamAV only from its own folder or from Program Files;
+  - it takes the Windows and Program Files folders from Windows itself, not from environment variables.
+- The scheduled check can no longer be started on demand by other programs. To apply this to an existing task, save the schedule again. The installed copy keeps past alerts for its notifications in the protected folder.
+- The self-check notices rules changed under a new download date, rule versions that go back or lie in the future, and unknown DLL files next to smoky.
+- API keys are not sent on when a server redirects the request to another address.
+- Reports and the AI assistant connection show more kinds of invisible characters.
+- Release files are built without write access to the repository, and only if the version matches the tag.
 
 ## [0.5.1] — 2026-12-19
 

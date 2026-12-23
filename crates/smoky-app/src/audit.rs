@@ -140,6 +140,7 @@ pub fn parse_auditpol_csv(csv: &str, guid: &str) -> Option<u32> {
 
 #[cfg(windows)]
 mod sys {
+    use smoky_scanner::store::guard;
     use std::os::windows::process::CommandExt;
     use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE};
     use winreg::RegKey;
@@ -147,27 +148,22 @@ mod sys {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     fn auditpol() -> std::process::Command {
-        let windir = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-        let mut c = std::process::Command::new(
-            std::path::Path::new(&windir)
-                .join("System32")
-                .join("auditpol.exe"),
-        );
+        let mut c = std::process::Command::new(guard::system_dir().join("auditpol.exe"));
         c.creation_flags(CREATE_NO_WINDOW);
         c
     }
 
-    /// Все подкатегории аудита (нужны права администратора).
+    /// Все подкатегории аудита (нужны права администратора). Файл — в
+    /// каталоге, куда пишет только администратор.
     pub fn audit_csv() -> Result<String, String> {
-        let file = std::env::temp_dir().join(format!("smoky-auditpol-{}.csv", std::process::id()));
-        let _ = std::fs::remove_file(&file);
+        let dir = guard::admin_dir(None).map_err(|e| format!("auditpol /backup: {e}"))?;
+        let file = dir.0.join("auditpol.csv");
         let out = auditpol()
             .arg("/backup")
             .arg(format!("/file:{}", file.display()))
             .output()
             .map_err(|e| format!("auditpol: {e}"))?;
         let bytes = std::fs::read(&file);
-        let _ = std::fs::remove_file(&file);
         if !out.status.success() {
             return Err(format!("auditpol /backup: exit {}", out.status));
         }

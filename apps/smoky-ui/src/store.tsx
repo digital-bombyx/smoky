@@ -9,6 +9,9 @@ import {
   on,
   type AppInfo,
   type DbInfo,
+  type ClamInfo,
+  type ExportResult,
+  type QuarantineEntry,
   type Reputation,
   type ReportEntry,
   type RunResult,
@@ -16,6 +19,7 @@ import {
   type ScanResult,
   type Settings,
   type SettingsPatch,
+  type SigmaStatus,
   type TriageProgress,
   type Trusted,
   type UpdateStatus,
@@ -41,6 +45,38 @@ interface ScanState {
   result: ScanResult | null;
   error: string | null;
   quarantine: boolean;
+  /** Пути из проводника, пришедшие во время проверки: ждут её конца. */
+  queued: string[];
+}
+
+/** Долгая операция с прогрессом: живёт здесь, а не на странице, чтобы ход
+ *  и ошибка не терялись при переходе между страницами. */
+export interface Job<R> {
+  running: boolean;
+  cancelling: boolean;
+  progress: TriageProgress | null;
+  result: R | null;
+  error: string | null;
+}
+
+const IDLE = { running: false, cancelling: false, progress: null, result: null, error: null };
+
+interface SigmaState {
+  status: SigmaStatus | null;
+  busy: boolean;
+  line: string;
+  /** Итог последнего обновления: уже последняя версия или скачана новая. */
+  done: "fresh" | "updated" | null;
+  error: string | null;
+}
+
+interface ClamDbState {
+  busy: boolean;
+  line: string;
+  done: boolean;
+  error: string | null;
+  /** Состояние ClamAV после обновления. */
+  info: ClamInfo | null;
 }
 
 interface Store {
@@ -48,19 +84,41 @@ interface Store {
   db: DbInfo | null;
   dbError: string | null;
   updating: boolean;
+  /** Обновляются только списки abuse.ch. */
+  updatingLists: boolean;
+  /** Последнее обновление не нашло новой версии правил YARA. */
+  dbFresh: boolean;
   updateLog: string[];
+  /** Обновить правила YARA и списки abuse.ch; "" — только списки. */
   updateDb: (pkg: string) => Promise<void>;
+  sigma: SigmaState;
+  updateSigma: () => Promise<void>;
+  /** Скачать всё, без чего проверки неполные. */
+  downloadMissing: () => void;
+  clamDb: ClamDbState;
+  updateClamDb: () => Promise<void>;
   /** `null` — ещё загружаются. */
   reports: ReportEntry[] | null;
   refreshReports: () => void;
+  /** `null` — ещё загружается. */
+  quarantine: QuarantineEntry[] | null;
   quarantineCount: number;
-  refreshQuarantine: () => void;
+  refreshQuarantine: () => Promise<void>;
 
   triage: TriageState;
   runTriage: (noBaseline: boolean) => Promise<void>;
   cancelTriage: () => void;
 
+  logs: Job<RunResult>;
+  runLogs: (paths: string[]) => Promise<void>;
+  cancelLogs: () => void;
+  exporting: Job<ExportResult>;
+  runExport: (start: () => Promise<ExportResult>) => Promise<void>;
+  cancelExport: () => void;
+
   scan: ScanState;
+  /** Проверить пути, дождавшиеся конца проверки. */
+  runQueued: () => void;
   setTargets: (t: string[]) => void;
   addTargets: (t: string[]) => void;
   setScanQuarantine: (q: boolean) => void;
@@ -99,7 +157,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [updating, setUpdating] = useState(false);
   const [updateLog, setUpdateLog] = useState<string[]>([]);
   const [reports, setReports] = useState<ReportEntry[] | null>(null);
-  const [quarantineCount, setQuarantineCount] = useState(0);
+  const [updatingLists, setUpdatingLists] = useState(false);
+  const [dbFresh, setDbFresh] = useState(false);
+  const [sigma, setSigma] = useState<SigmaState>({ status: null, busy: false, line: "", done: null, error: null });
+  const [clamDb, setClamDb] = useState<ClamDbState>({ busy: false, line: "", done: false, error: null, info: null });
+  const [logs, setLogs] = useState<Job<RunResult>>(IDLE);
+  const [exporting, setExporting] = useState<Job<ExportResult>>(IDLE);
+  const [quarantine, setQuarantine] = useState<QuarantineEntry[] | null>(null);
   const [triage, setTriage] = useState<TriageState>({
     running: false,
     cancelling: false,
@@ -117,6 +181,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     result: null,
     error: null,
     quarantine: false,
+    queued: [],
   });
   const [settings, setSettings] = useState<Settings | null>(null);
   const [reputation, setReputation] = useState<Record<string, Reputation>>({});
@@ -128,17 +193,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   settingsRef.current = settings;
   const scanRef = useRef(scan);
   scanRef.current = scan;
+  const [autoQueue, setAutoQueue] = useState(false);
   const runScanRef = useRef<() => Promise<void>>(async () => {});
 
   const refreshReports = useCallback(() => {
     api.reportsList().then(setReports).catch(() => {});
   }, []);
-  const refreshQuarantine = useCallback(() => {
-    api
-      .quarantineList()
-      .then((l) => setQuarantineCount(l.length))
-      .catch(() => {});
-  }, []);
+  const refreshQuarantine = useCallback(async () => {
+    // В списке отчётов файлы из карантина считаются разобранными
+    refreshReports();
+    await api.quarantineList().then(setQuarantine).catch(() => {});
+  }, [refreshReports]);
 
   useEffect(() => {
     api.appInfo().then(setInfo).catch(() => {});
@@ -147,7 +212,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       .dbInfo()
       .then(setDb)
       .catch((e) => setDbError(errorText(e)));
-    refreshReports();
+    api
+      .sigmaStatus()
+      .then((status) => setSigma((s) => ({ ...s, status })))
+      .catch((e) => setSigma((s) => ({ ...s, error: errorText(e) })));
     refreshQuarantine();
 
     // Новая версия: сначала сохранённый итог, затем проверка, если подошёл
@@ -167,6 +235,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setScan((s) => ({ ...s, progress: p, total: p.engine === "YARA" ? p.total : s.total ?? p.total })),
       ),
       on.updateLog((line) => setUpdateLog((l) => [...l, line])),
+      on.sigmaLog((line) => setSigma((s) => ({ ...s, line }))),
+      on.clamavLog((line) => setClamDb((s) => ({ ...s, line }))),
+      on.logsProgress((progress) => setLogs((s) => ({ ...s, progress }))),
+      on.exportProgress((progress) => setExporting((s) => ({ ...s, progress }))),
     ];
     return () => {
       window.clearInterval(poll);
@@ -175,15 +247,79 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [refreshReports, refreshQuarantine]);
 
   const updateDb = async (pkg: string) => {
-    setUpdating(true);
+    if (updating || updatingLists) return;
+    if (pkg) {
+      setUpdating(true);
+      setDbError(null);
+      setDbFresh(false);
+    }
+    setUpdatingLists(true);
     setUpdateLog([]);
-    setDbError(null);
     try {
-      setDb(await api.updateRules(pkg));
+      const next = await api.updateRules(pkg);
+      setDbFresh(!!pkg && !!db?.downloaded && db.downloaded === next.downloaded && db.package === next.package);
+      setDb(next);
     } catch (e) {
       setDbError(errorText(e));
+      // Списки abuse.ch могли обновиться и без правил
+      api.dbInfo().then(setDb).catch(() => {});
     } finally {
       setUpdating(false);
+      setUpdatingLists(false);
+    }
+  };
+
+  const updateSigma = async () => {
+    if (sigma.busy) return;
+    setSigma((s) => ({ ...s, busy: true, line: "", done: null, error: null }));
+    try {
+      const status = await api.sigmaUpdate();
+      setSigma({ status, busy: false, line: "", done: status.up_to_date ? "fresh" : "updated", error: null });
+    } catch (e) {
+      setSigma((s) => ({ ...s, busy: false, error: errorText(e) }));
+    }
+  };
+
+  const downloadMissing = () => {
+    if (db?.builtin_only) updateDb(db.package ?? "core");
+    else if (db && !db.ioc.updated) updateDb("");
+    if (sigma.status && !sigma.status.tag) updateSigma();
+  };
+
+  const updateClamDb = async () => {
+    if (clamDb.busy) return;
+    setClamDb((s) => ({ ...s, busy: true, line: "", done: false, error: null }));
+    try {
+      const info = await api.clamavUpdate();
+      setClamDb({ busy: false, line: "", done: true, error: null, info });
+    } catch (e) {
+      const m = errorText(e);
+      setClamDb((s) => ({ ...s, busy: false, line: "", error: m === "cancelled" ? null : m }));
+    }
+  };
+
+  const runLogs = async (paths: string[]) => {
+    if (logs.running) return;
+    setLogs({ ...IDLE, running: true });
+    try {
+      const result = await api.scanEventLogs(paths);
+      setLogs({ ...IDLE, result });
+    } catch (e) {
+      const m = errorText(e);
+      setLogs({ ...IDLE, error: m === "@triage_cancelled" ? null : m });
+    }
+    refreshReports();
+  };
+
+  const runExport = async (start: () => Promise<ExportResult>) => {
+    if (exporting.running) return;
+    setExporting({ ...IDLE, running: true });
+    try {
+      const result = await start();
+      setExporting({ ...IDLE, result });
+    } catch (e) {
+      const m = errorText(e);
+      setExporting({ ...IDLE, error: m === "@export_cancelled" ? null : m });
     }
   };
 
@@ -250,12 +386,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const cur = settingsRef.current?.trusted ?? [];
     const rest = cur.filter((t) => !keys.has(t.key));
     await saveSettings({ trusted: on ? [...rest, ...items] : rest });
+    refreshReports();
   };
 
-  const runScan = async () => {
-    const { targets, quarantine } = scanRef.current;
+  const startScan = async (targets: string[]) => {
+    const { quarantine } = scanRef.current;
+    let clean = false;
     setScan((s) => ({
       ...s,
+      targets,
+      queued: s.queued.filter((p) => !targets.includes(p)),
       running: true,
       cancelling: false,
       startedAt: Date.now(),
@@ -267,6 +407,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     try {
       const result = await api.scanPaths(targets, quarantine);
       setScan((s) => ({ ...s, running: false, cancelling: false, result }));
+      // Файлы, дождавшиеся очереди, — сразу, если смотреть в итоге нечего
+      clean = !result.cancelled && detectionsOf(result.report).length === 0;
       // Хэши найденного — в MalwareBazaar/VirusTotal, если пользователь так настроил
       const st = settingsRef.current;
       if (st?.auto_lookup && hasKeys(st)) {
@@ -276,23 +418,37 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       setScan((s) => ({ ...s, running: false, cancelling: false, error: errorText(e) }));
     }
-    refreshReports();
     refreshQuarantine();
+    if (clean) setAutoQueue(true);
   };
+  const runScan = () => startScan(scanRef.current.targets);
   runScanRef.current = runScan;
+  const runQueued = () => {
+    const { running, queued } = scanRef.current;
+    if (!running && queued.length) startScan(queued);
+  };
+  useEffect(() => {
+    if (!autoQueue || scan.running) return;
+    setAutoQueue(false);
+    runQueued();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoQueue, scan.running]);
 
   // Выделение нескольких файлов в проводнике приходит по одному пути на
   // запуск: собираем пути, пока они идут, и проверяем всё разом
   const openTimer = useRef<number | null>(null);
   const openPaths = useCallback((paths: string[]) => {
     const s = scanRef.current;
-    const fresh = openTimer.current === null && !s.running;
+    if (s.running) {
+      setScan((st) => ({ ...st, queued: Array.from(new Set([...st.queued, ...paths])) }));
+      return;
+    }
+    const fresh = openTimer.current === null;
     setScan((st) => ({
       ...st,
       targets: Array.from(new Set([...(fresh ? [] : st.targets), ...paths])),
       ...(fresh ? { result: null, error: null } : {}),
     }));
-    if (s.running) return;
     if (openTimer.current !== null) window.clearTimeout(openTimer.current);
     openTimer.current = window.setTimeout(() => {
       openTimer.current = null;
@@ -312,16 +468,37 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         db,
         dbError,
         updating,
+        updatingLists,
+        dbFresh,
         updateLog,
         updateDb,
+        sigma,
+        updateSigma,
+        downloadMissing,
+        clamDb,
+        updateClamDb,
         reports,
         refreshReports,
-        quarantineCount,
+        quarantine,
+        quarantineCount: quarantine?.length ?? 0,
         refreshQuarantine,
         triage,
         runTriage,
         cancelTriage,
+        logs,
+        runLogs,
+        cancelLogs: () => {
+          setLogs((s) => ({ ...s, cancelling: true }));
+          api.cancelLogScan().catch(() => {});
+        },
+        exporting,
+        runExport,
+        cancelExport: () => {
+          setExporting((s) => ({ ...s, cancelling: true }));
+          api.cancelExport().catch(() => {});
+        },
         scan,
+        runQueued,
         setTargets: (t) => setScan((s) => ({ ...s, targets: t })),
         addTargets,
         setScanQuarantine: (q) => setScan((s) => ({ ...s, quarantine: q })),

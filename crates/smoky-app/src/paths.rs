@@ -83,16 +83,29 @@ pub fn quarantine_dir() -> PathBuf {
 /// Files их подменит только администратор), база и конфиги — в
 /// `clamav\` каталога данных. `SMOKY_CLAMAV_DIR` указывает папку с
 /// программами (для сборки разработчика).
+///
+/// Процесс с правами администратора эту переменную не смотрит (её может
+/// задать любая программа пользователя), а конфиги установленной копии
+/// держит в `state\`: подменённый `clamd.conf` управлял бы `clamd` с
+/// правами.
 pub fn clamav() -> smoky_scanner::clamd::ClamPaths {
+    clamav_paths(elevated(), exe_dir_protected())
+}
+
+fn clamav_paths(elevated: bool, protected: bool) -> smoky_scanner::clamd::ClamPaths {
     let engine = std::env::var_os("SMOKY_CLAMAV_DIR")
-        .filter(|v| !v.is_empty())
+        .filter(|v| !v.is_empty() && !elevated)
         .map(PathBuf::from)
         .unwrap_or_else(|| exe_dir().join("clamav"));
-    let work = data_dir().join("clamav");
+    let data = data_dir().join("clamav");
     smoky_scanner::clamd::ClamPaths {
         engine,
-        db: work.join("db"),
-        work,
+        db: data.join("db"),
+        work: if elevated && protected {
+            exe_dir().join("state").join("clamav")
+        } else {
+            data
+        },
     }
 }
 
@@ -117,16 +130,16 @@ pub fn elevated() -> bool {
 /// exe лежит в Program Files: писать туда может только администратор,
 /// значит, ни exe, ни DLL рядом, ни файлы в `state\` процесс без прав не
 /// подменит. Портативная копия и установка «для текущего пользователя»
-/// этого не дают.
+/// этого не дают. Где Program Files, говорит Windows, а не переменные
+/// окружения: их пользователь может переопределить.
 pub fn exe_dir_protected() -> bool {
     if !cfg!(windows) || is_portable() {
         return false;
     }
     let dir = exe_dir().display().to_string();
-    ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"]
+    smoky_scanner::store::guard::program_files()
         .iter()
-        .filter_map(|v| std::env::var(v).ok().filter(|v| !v.is_empty()))
-        .any(|pf| smoky_analysis::winpath::is_under(&dir, &pf))
+        .any(|pf| smoky_analysis::winpath::is_under(&dir, &pf.display().to_string()))
 }
 
 /// Где триаж хранит своё состояние (`baseline.json`, `fim.json`).
@@ -146,4 +159,19 @@ pub fn state_dir() -> PathBuf {
 /// Состояние триажа защищено от процессов без прав (см. [`state_dir`]).
 pub fn state_trusted() -> bool {
     elevated() && exe_dir_protected()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elevated_clamav_configs_are_protected() {
+        let p = clamav_paths(true, true);
+        assert_eq!(p.engine, exe_dir().join("clamav"));
+        assert_eq!(p.work, exe_dir().join("state").join("clamav"));
+        // База остаётся общей с окном без прав
+        assert_eq!(p.db, data_dir().join("clamav").join("db"));
+        assert_eq!(clamav_paths(false, true).work, data_dir().join("clamav"));
+    }
 }

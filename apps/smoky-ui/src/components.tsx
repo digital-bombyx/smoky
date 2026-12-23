@@ -31,6 +31,9 @@ import {
   errorText,
   hasKeys,
   groupItems,
+  inQuarantine,
+  isIncomplete,
+  isServiceError,
   isTrusted,
   itemLabel,
   itemTrustKey,
@@ -40,13 +43,16 @@ import {
   trustKey,
   type Detection,
   type Finding,
+  type Gaps,
+  type ReportEntry,
   type Severity,
   type Verdict,
 } from "./api";
-import { formatBytes, formatDay, plural, useI18n, type I18n } from "./i18n";
-import { descriptionRu, messageRu } from "./messages";
+import { formatBytes, formatDay, plural, sourceRu, useI18n, type I18n, type Lang } from "./i18n";
+import { descriptionRu, messageRu, messageWindow } from "./messages";
 import { useNav } from "./nav";
 import { useStore } from "./store";
+
 
 /** Хост из адреса загрузки; пусто — адреса нет или он не разбирается. */
 function urlHost(url?: string): string {
@@ -323,7 +329,101 @@ export function findingText(f: Finding, i: Pick<I18n, "t" | "num" | "lang" | "tC
   if (f.category === "File Scan" && d && typeof d.trusted_skipped === "number") {
     return t("scan.trustedSkipped", { n: num(d.trusted_skipped) });
   }
-  return i.lang === "ru" ? messageRu(f.category, f.message, i.tCat) : f.message;
+  return i.lang === "ru" ? messageRu(f.category, f.message, i.tCat) : messageWindow(f.message);
+}
+
+/** Итог проверки в одну строку. «Без проблем» — только если проверено всё. */
+export function verdictText(c: { ALERT: number; WARN: number }, g: { cancelled: boolean; incomplete: boolean }, i: { t: I18n["t"]; lang: Lang }): string {
+  const problems = c.ALERT || c.WARN ? problemsText(c, i.lang) : "";
+  if (g.cancelled) return problems ? `${i.t("reports.cancelled")}, ${problems}` : i.t("reports.cancelled");
+  if (g.incomplete) return problems ? `${problems}, ${i.t("reports.partly")}` : i.t("reports.cleanPartly");
+  return problems || i.t("reports.clean");
+}
+
+/** Счётчики отчёта без того, с чем пользователь уже разобрался. */
+export function openCounts(r: ReportEntry) {
+  return { ALERT: r.alerts - r.handled_alerts, WARN: r.warns - r.handled_warns - r.failures, INFO: r.infos };
+}
+
+/** Доверенное и карантин не пропадают из списка совсем: серым числом рядом. */
+export function Handled({ r }: { r: ReportEntry }) {
+  const { t, num } = useI18n();
+  const n = r.handled_alerts + r.handled_warns;
+  return n > 0 ? <span className="muted small">{t("overview.handled", { n: num(n) })}</span> : null;
+}
+
+/** Что не проверено — словами: для окна и HTML-отчёта. */
+export function gapTexts(g: Gaps, i: Pick<I18n, "t" | "te" | "lang">): string[] {
+  const out: string[] = [];
+  if (g.cancelled) out.push(i.t("gaps.cancelled"));
+  else if (g.nothing) out.push(i.t("gaps.nothing"));
+  if (g.clamav !== null) out.push(i.t("gaps.clamav", { error: i.te(g.clamav) }));
+  if (g.sigma) out.push(i.t("gaps.sigma"));
+  if (g.lists) out.push(i.t("gaps.lists"));
+  if (g.yara) out.push(i.t("gaps.yara"));
+  if (g.sources.length) out.push(i.t("gaps.sources", { list: g.sources.map((s) => (i.lang === "ru" ? sourceRu(s) : s)).join(", ") }));
+  return out;
+}
+
+/** Скачать недостающие правила и списки — всё одной кнопкой. */
+export function MissingData({ note }: { note?: boolean }) {
+  const { t } = useI18n();
+  const { db, sigma, updating, updatingLists, updateLog, downloadMissing } = useStore();
+  const missing = [
+    db?.builtin_only && t("missing.yara"),
+    sigma.status && !sigma.status.tag && t("missing.sigma"),
+    db && !db.ioc.updated && t("missing.lists"),
+  ].filter(Boolean);
+  const busy = updating || updatingLists || sigma.busy;
+  if (!missing.length) return null;
+  return (
+    <div className="stack" style={{ gap: 8, marginTop: 8 }}>
+      {note && <div className="small needs-update">{t("missing.text", { list: missing.join(", ") })}</div>}
+      <div className="row" style={{ gap: 10 }}>
+        <button className="btn sm" onClick={downloadMissing} disabled={busy}>
+          <RefreshCw size={13} className={busy ? "spin" : ""} />
+          {busy ? t("missing.busy") : t("missing.download")}
+        </button>
+        {busy && <LogLine text={sigma.busy && sigma.line ? sigma.line : updateLog[updateLog.length - 1]} />}
+      </div>
+    </div>
+  );
+}
+
+/** Строка хода загрузки на языке окна. */
+export function LogLine({ text }: { text?: string }) {
+  const { te } = useI18n();
+  return text ? (
+    <div className="log" aria-live="polite" style={{ marginTop: 0 }}>
+      {te(text)}
+    </div>
+  ) : null;
+}
+
+/** «Проверено не всё»: что именно и кнопка, которая это исправит. */
+export function GapsNote({ gaps }: { gaps: Gaps }) {
+  const i = useI18n();
+  const nav = useNav();
+  const { db, sigma } = useStore();
+  // Скачали уже после этой проверки
+  const ready = !!db && !db.builtin_only && !!db.ioc.updated && !!sigma.status?.tag;
+  if (!isIncomplete(gaps)) return null;
+  return (
+    <div className="gaps small">
+      <div>{i.t("gaps.title")}</div>
+      <ul>
+        {gapTexts(gaps, i).map((x) => (
+          <li key={x}>{x}</li>
+        ))}
+      </ul>
+      {(gaps.sigma || gaps.lists || gaps.yara) && (ready ? <div>{i.t("gaps.ready")}</div> : <MissingData />)}
+      {gaps.clamav !== null && (
+        <button className="btn sm" style={{ marginTop: 8 }} onClick={() => nav({ page: "settings", section: "clamav" })}>
+          {i.t("gaps.openClamav")}
+        </button>
+      )}
+    </div>
+  );
 }
 
 function useFindingText() {
@@ -348,7 +448,12 @@ function FindingItem({ f }: { f: Finding }) {
   const items = groupItems(f);
   const itemKeys = new Set((settings?.trusted ?? []).map((x) => x.key));
   const itemTrust = (i: unknown) => ({ key: itemTrustKey(f.category, i), label: `${tCat(f.category)}: ${itemLabel(i)}` });
-  const canTrust = f.severity !== "INFO";
+  const canTrust = f.severity !== "INFO" && !isServiceError(f);
+  const [err, setErr] = useState<string | null>(null);
+  const trust = (item: Parameters<typeof setTrusted>[0], on: boolean) => {
+    setErr(null);
+    setTrusted(item, on).catch((e) => setErr(errorText(e)));
+  };
   const fpUrl = info ? falsePositiveUrl(f, info.version) : null;
   return (
     <div className={`finding ${f.severity}`}>
@@ -416,7 +521,7 @@ function FindingItem({ f }: { f: Finding }) {
                     <button
                       className="btn sm ghost"
                       title={on ? undefined : t("findings.trustItemHint")}
-                      onClick={() => setTrusted(itemTrust(i), !on)}
+                      onClick={() => trust(itemTrust(i), !on)}
                     >
                       <ShieldCheck size={14} /> {on ? t("findings.untrust") : t("findings.trust")}
                     </button>
@@ -435,7 +540,7 @@ function FindingItem({ f }: { f: Finding }) {
               <button
                 className="btn sm ghost"
                 title={trusted ? undefined : t("findings.trustAllHint")}
-                onClick={() => setTrusted(items.map(itemTrust), !trusted)}
+                onClick={() => trust(items.map(itemTrust), !trusted)}
               >
                 <ShieldCheck size={14} /> {trusted ? t("findings.untrustAll") : t("findings.trustAll")}
               </button>
@@ -444,7 +549,7 @@ function FindingItem({ f }: { f: Finding }) {
               <button
                 className="btn sm ghost"
                 title={trusted ? undefined : t("findings.trustHint")}
-                onClick={() => setTrusted({ key: trustKey(f), label: `${tCat(f.category)}: ${msg}` }, !trusted)}
+                onClick={() => trust({ key: trustKey(f), label: `${tCat(f.category)}: ${msg}` }, !trusted)}
               >
                 <ShieldCheck size={14} /> {trusted ? t("findings.untrust") : t("findings.trust")}
               </button>
@@ -456,6 +561,7 @@ function FindingItem({ f }: { f: Finding }) {
               </button>
             )}
           </div>
+          <ErrorLine text={err} />
           {tech && hasData && <pre className="data">{JSON.stringify(f.data, null, 2)}</pre>}
         </div>
       )}
@@ -532,14 +638,17 @@ export function FindingList({
 export function DetectionItem({ d, quarantineId }: { d: Detection; quarantineId?: string }) {
   const { t, lang } = useI18n();
   const nav = useNav();
-  const { refreshQuarantine, settings, setTrusted, info } = useStore();
-  const [state, setState] = useState<"idle" | "busy" | "done">(quarantineId ? "done" : "idle");
+  const { quarantine: stored, refreshQuarantine, settings, setTrusted, info } = useStore();
+  const [busy, setBusy] = useState(false);
+  // В карантине ли файл сейчас, знает список карантина: из него файл могли
+  // и вернуть. Пока список не загружен — по записи в отчёте
+  const state = busy ? "busy" : (stored ? inQuarantine(d, stored) : !!quarantineId) ? "done" : "idle";
   const [err, setErr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const trustK = `sha256:${d.sha256.toLowerCase()}`;
   const trusted = !!settings?.trusted.some((x) => x.key === trustK);
   const quarantine = async () => {
-    setState("busy");
+    setBusy(true);
     setErr(null);
     try {
       await api.quarantineFile(
@@ -547,11 +656,11 @@ export function DetectionItem({ d, quarantineId }: { d: Detection; quarantineId?
         d.matches.map((m) => m.rule),
         d.sha256 || undefined,
       );
-      setState("done");
-      refreshQuarantine();
+      await refreshQuarantine();
     } catch (e) {
       setErr(errorText(e));
-      setState("idle");
+    } finally {
+      setBusy(false);
     }
   };
   const copy = async () => {
@@ -643,7 +752,10 @@ export function DetectionItem({ d, quarantineId }: { d: Detection; quarantineId?
             <button
               className="btn sm ghost"
               title={trusted ? undefined : t("findings.trustHint")}
-              onClick={() => setTrusted({ key: trustK, label: d.path }, !trusted)}
+              onClick={() => {
+                setErr(null);
+                setTrusted({ key: trustK, label: d.path }, !trusted).catch((e) => setErr(errorText(e)));
+              }}
             >
               <ShieldCheck size={14} /> {trusted ? t("findings.untrust") : t("findings.trust")}
             </button>
@@ -751,7 +863,7 @@ export function DbStaleBanner() {
   const { db, updating, updateLog, updateDb, dbError } = useStore();
   if (!db || (!db.stale && !updating && !dbError)) return null;
   const text = updating
-    ? updateLog[updateLog.length - 1] ?? t("db.updating")
+    ? te(updateLog[updateLog.length - 1]) || t("db.updating")
     : db.age_days == null
       ? t("db.staleMissing")
       : t("db.staleOld", { n: db.age_days, days: plural(db.age_days, "day", lang) });

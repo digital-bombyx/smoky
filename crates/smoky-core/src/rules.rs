@@ -194,6 +194,10 @@ pub struct ScriptCombo {
     pub all: Vec<String>,
     #[serde(default)]
     pub any: Vec<String>,
+    /// Для макросов: признаки должны найтись в том, что выполняется само
+    /// при открытии документа, а не где-нибудь в проекте.
+    #[serde(default)]
+    pub from_auto_run: bool,
 }
 
 /// Эвристики скриптов (PowerShell, JScript, VBScript, cmd).

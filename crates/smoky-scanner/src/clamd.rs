@@ -170,6 +170,10 @@ fn no_window(_: &mut Command) {}
 /// URL прокси — `HTTPProxyUsername`/`HTTPProxyPassword`.
 fn proxy_lines(proxy: &str) -> Vec<String> {
     let proxy = proxy.trim();
+    // Перевод строки добавил бы в конфиг чужую директиву
+    if proxy.chars().any(char::is_control) {
+        return Vec::new();
+    }
     let Some((scheme, rest)) = proxy.split_once("://") else {
         return Vec::new();
     };
@@ -717,6 +721,10 @@ mod tests {
         assert!(c.contains("HTTPProxyPort 10808\n"));
         assert!(c.contains("HTTPProxyUsername user\n"));
         assert!(!freshclam_conf("x", "").contains("HTTPProxy"));
+        for bad in ["http://a\nExtra yes:80", "http://u:p\r\nExtra yes@a:80"] {
+            let c = freshclam_conf("x", bad);
+            assert!(!c.contains("Extra") && !c.contains("HTTPProxy"), "{c}");
+        }
         let d = clamd_conf("db", 3310, 100, 4);
         assert!(d.contains("TCPAddr 127.0.0.1\n"));
         assert!(d.contains("TCPSocket 3310\n"));

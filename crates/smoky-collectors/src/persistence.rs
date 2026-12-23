@@ -367,7 +367,8 @@ mod imp {
     }
 }
 
-/// Раскрыть `%VAR%` из окружения процесса; неизвестные переменные остаются
+/// Раскрыть `%VAR%`: системные папки — от самой Windows, остальное — из
+/// окружения процесса (`system::env_var`); неизвестные переменные остаются
 /// как есть. Префикс `\SystemRoot\` (так пишут пути драйверов) тоже раскрывается.
 pub fn expand_env(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -378,9 +379,9 @@ pub fn expand_env(s: &str) -> String {
         match after.find('%') {
             Some(end) if end > 0 => {
                 let name = &after[..end];
-                match std::env::var(name) {
-                    Ok(v) => out.push_str(&v),
-                    Err(_) => {
+                match crate::system::env_var(name) {
+                    Some(v) => out.push_str(&v),
+                    None => {
                         out.push('%');
                         out.push_str(name);
                         out.push('%');
@@ -399,7 +400,7 @@ pub fn expand_env(s: &str) -> String {
         && out.len() >= 12
         && out[..12].eq_ignore_ascii_case(r"\SystemRoot\")
     {
-        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let root = crate::system::env_var("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
         out = format!(r"{root}\{}", &out[12..]);
     }
     out
@@ -452,7 +453,7 @@ fn env(name: &str) -> Option<String> {
             _ => {}
         }
     }
-    std::env::var(name).ok().filter(|v| !v.is_empty())
+    crate::system::env_var(name)
 }
 
 /// Читаемые строки ярлыка (ASCII и UTF-16): цель и аргументы без разбора

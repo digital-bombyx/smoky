@@ -64,6 +64,30 @@ fn plain_ip(addr: &str) -> String {
     a.strip_prefix("::ffff:").map(str::to_string).unwrap_or(a)
 }
 
+/// По адресу можно судить, с каким сервером связана программа. Отключённый
+/// домен или DNS-фильтр отвечает заглушкой — `127.0.0.1`, `0.0.0.0` или
+/// адресом в локальной сети, — а к ним подключено множество обычных
+/// программ.
+fn is_attributable(ip: std::net::IpAddr) -> bool {
+    match ip.to_canonical() {
+        std::net::IpAddr::V4(a) => {
+            let [x, y, ..] = a.octets();
+            // 0.0.0.0/8 и адреса провайдерского NAT 100.64.0.0/10
+            !(a.is_loopback()
+                || a.is_private()
+                || a.is_link_local()
+                || x == 0
+                || (x == 100 && (64..128).contains(&y)))
+        }
+        std::net::IpAddr::V6(a) => {
+            !(a.is_loopback()
+                || a.is_unspecified()
+                || a.is_unique_local()
+                || a.is_unicast_link_local())
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct DnsHit<'a> {
     name: &'a str,
@@ -97,7 +121,7 @@ fn families<'a>(infos: impl Iterator<Item = &'a IocInfo>) -> String {
 ///   обслуживать и обычный сайт;
 /// * процесс соединён с адресом, в который DNS-кэш разрешил домен из
 ///   списка, — ALERT с именем процесса (у браузера — WARN: общий адрес
-///   CDN мог прийти от другого сайта);
+///   CDN мог прийти от другого сайта); локальные адреса не в счёт;
 /// * имя из DNS-кэша (или его родительский домен) в списке, но ни одно
 ///   соединение не идёт на его адрес — WARN: кэш говорит о запросе, но
 ///   не о том, какой программой;
@@ -199,7 +223,7 @@ pub fn check(snapshot: &SystemSnapshot, iocs: &IocSet) -> Vec<Finding> {
             }
             if let Some((ind, info)) = iocs.domain(name) {
                 let key = name.trim_end_matches('.').to_ascii_lowercase();
-                if e.data.parse::<std::net::IpAddr>().is_ok() {
+                if e.data.parse().is_ok_and(is_attributable) {
                     let list = resolved.entry(plain_ip(&e.data)).or_default();
                     if !list
                         .iter()
@@ -516,6 +540,43 @@ mod tests {
             .unwrap();
         assert!(dns.message.ends_with("(1 entries)"), "{}", dns.message);
         assert_eq!(dns.data[0]["name"], "mail.evil-example.net");
+    }
+
+    #[test]
+    fn sinkholed_domain_does_not_blame_local_connections() {
+        for stub in [
+            "127.0.0.1",
+            "0.0.0.0",
+            "10.1.2.3",
+            "192.168.1.1",
+            "172.16.0.1",
+            "169.254.1.1",
+            "100.64.0.1",
+            "::1",
+            "::",
+            "fe80::1",
+            "fd00::1",
+            "::ffff:127.0.0.1",
+        ] {
+            let snap = SystemSnapshot {
+                connections: vec![conn(stub, 443, TcpState::Established)],
+                dns: vec![DnsEntry {
+                    entry: "c2.evil-example.net".into(),
+                    name: "c2.evil-example.net".into(),
+                    data: stub.into(),
+                    ttl: 60,
+                }],
+                ..Default::default()
+            };
+            let f = check(&snap, &set());
+            // Запрос имени остаётся находкой, соединения — нет
+            assert_eq!(f.len(), 1, "{stub}: {f:#?}");
+            assert_eq!(f[0].severity, Severity::Warn);
+            assert!(f[0].message.starts_with("DNS cache"), "{stub}");
+        }
+        for real in ["198.51.100.20", "172.32.0.1", "100.128.0.1", "2001:db8::1"] {
+            assert!(is_attributable(real.parse().unwrap()), "{real}");
+        }
     }
 
     #[test]

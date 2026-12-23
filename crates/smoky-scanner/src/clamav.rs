@@ -8,6 +8,7 @@
 //! ClamAV, указанного в настройках.
 
 use crate::scan::{detection_severity, Detection, RuleMatch, ScanSummary};
+use crate::store::guard;
 use serde::Serialize;
 use smoky_analysis::FileInspector;
 use std::io::{BufRead, BufReader, Write};
@@ -29,6 +30,11 @@ pub struct ClamInfo {
     /// База на месте. У своего ClamAV её ведёт его `freshclam`, считаем
     /// что есть.
     pub has_db: bool,
+    /// ClamAV найден, но не запускается: smoky работает с правами
+    /// администратора, а программа лежит там, где её может подменить
+    /// процесс без прав.
+    #[serde(default)]
+    pub refused: bool,
 }
 
 /// Срабатывание сигнатуры ClamAV.
@@ -52,6 +58,16 @@ fn no_window(cmd: &mut Command) {
 #[cfg(not(windows))]
 fn no_window(_: &mut Command) {}
 
+impl ClamInfo {
+    /// Почему проверка ClamAV не выполнена (см. [`Self::refused`]).
+    pub fn refused_text(&self) -> String {
+        format!(
+            "{} was not started: smoky runs as administrator, and programs without administrator rights can change this file. Run smoky without administrator rights or install ClamAV into Program Files",
+            self.path
+        )
+    }
+}
+
 /// Где искать `clamscan`: свой путь из настроек, стандартные папки, PATH.
 ///
 /// Program Files — раньше PATH: туда пишет только администратор, а
@@ -64,10 +80,8 @@ fn candidates(custom: Option<&str>) -> Vec<PathBuf> {
         // Указали папку — ищем в ней
         out.push(if p.is_dir() { p.join(EXE) } else { p });
     }
-    for var in ["ProgramFiles", "ProgramFiles(x86)"] {
-        if let Some(pf) = std::env::var_os(var) {
-            out.push(Path::new(&pf).join("ClamAV").join(EXE));
-        }
+    for pf in guard::program_files() {
+        out.push(pf.join("ClamAV").join(EXE));
     }
     if let Some(path) = std::env::var_os("PATH") {
         out.extend(
@@ -89,26 +103,59 @@ fn is_clamscan(p: &Path) -> bool {
             .is_some_and(|n| n.eq_ignore_ascii_case(EXE))
 }
 
-/// Найти ClamAV и узнать его версию. `None` — не установлен.
+/// Найти ClamAV и узнать его версию. `None` — не установлен. С правами
+/// администратора запускается только программа из Program Files; есть
+/// лишь другая — [`ClamInfo::refused`].
 pub fn detect(custom: Option<&str>) -> Option<ClamInfo> {
-    candidates(custom)
+    let found: Vec<PathBuf> = candidates(custom)
         .into_iter()
         .filter(|p| is_clamscan(p) && p.is_file())
-        .find_map(|p| {
-            let mut cmd = Command::new(&p);
-            cmd.arg("--version")
-                .stdin(Stdio::null())
-                .stderr(Stdio::null());
-            no_window(&mut cmd);
-            let out = cmd.output().ok()?;
-            let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            version.starts_with("ClamAV").then(|| ClamInfo {
-                path: p.display().to_string(),
-                version,
-                bundled: false,
-                has_db: true,
-            })
+        .collect();
+    if !guard::elevated() {
+        return probe(found);
+    }
+    let (safe, refused) = protected_only(found);
+    probe(safe).or(refused)
+}
+
+/// Программы из Program Files (настоящими путями) и, если первой нашлась
+/// другая, — отказ с её путём.
+fn protected_only(found: Vec<PathBuf>) -> (Vec<PathBuf>, Option<ClamInfo>) {
+    let refused = found
+        .iter()
+        .find(|p| guard::in_program_files(p).is_none())
+        .map(|p| ClamInfo {
+            path: p.display().to_string(),
+            version: "ClamAV (not started as administrator)".into(),
+            bundled: false,
+            has_db: true,
+            refused: true,
+        });
+    let safe = found
+        .iter()
+        .filter_map(|p| guard::in_program_files(p))
+        .collect();
+    (safe, refused)
+}
+
+/// Первая программа, которая отвечает на `--version` как ClamAV.
+fn probe(found: Vec<PathBuf>) -> Option<ClamInfo> {
+    found.into_iter().find_map(|p| {
+        let mut cmd = Command::new(&p);
+        cmd.arg("--version")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null());
+        no_window(&mut cmd);
+        let out = cmd.output().ok()?;
+        let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        version.starts_with("ClamAV").then(|| ClamInfo {
+            path: p.display().to_string(),
+            version,
+            bundled: false,
+            has_db: true,
+            refused: false,
         })
+    })
 }
 
 /// Разобрать строку вывода `clamscan`: `путь: Имя.Сигнатуры FOUND`.
@@ -159,7 +206,7 @@ pub fn scan(
     }
     // Случайное имя и create_new: заранее подложенный файл или ссылка с
     // предсказуемым именем не перехватят список
-    let list = std::env::temp_dir().join(format!("smoky-clam-{}.txt", uuid::Uuid::new_v4()));
+    let list = guard::scratch_dir().join(format!("smoky-clam-{}.txt", uuid::Uuid::new_v4()));
     {
         let mut f = std::fs::OpenOptions::new()
             .write(true)
@@ -256,7 +303,10 @@ pub fn scan(
                 .lines()
                 .find(|l| l.contains("ERROR"))
                 .or_else(|| stderr.lines().next())
-                .unwrap_or("clamscan завершился с ошибкой")
+                .unwrap_or(crate::update::tr(
+                    "clamscan failed",
+                    "clamscan завершился с ошибкой",
+                ))
                 .trim()
                 .to_string();
             Err(msg)
@@ -394,6 +444,21 @@ mod tests {
         assert_eq!(a.severity, Severity::Alert);
         assert_eq!(a.matches[0].namespace, "ClamAV");
         assert_eq!(s.detections[1].severity, Severity::Warn);
+    }
+
+    /// С правами администратора программа из папки пользователя не
+    /// запускается, и об этом есть понятное сообщение.
+    #[test]
+    fn clamscan_outside_program_files_is_refused() {
+        let p = std::env::temp_dir().join(format!("smoky-clamscan-{}", std::process::id()));
+        std::fs::write(&p, "x").unwrap();
+        let (safe, refused) = protected_only(vec![p.clone()]);
+        assert!(safe.is_empty());
+        let r = refused.unwrap();
+        assert!(r.refused);
+        assert!(r.refused_text().contains(&p.display().to_string()));
+        let _ = std::fs::remove_file(&p);
+        assert!(protected_only(Vec::new()).1.is_none());
     }
 
     #[test]

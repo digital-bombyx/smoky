@@ -69,7 +69,20 @@ export interface DbInfo {
   skipped_rules: number;
   dir: string;
   age_days: number | null;
+  /** Когда последний раз узнавали про новую версию (или скачали её). */
+  checked: string | null;
   stale: boolean;
+  ioc: IocStatus;
+}
+
+/** Списки угроз abuse.ch: обновляются вместе с правилами YARA или отдельно. */
+export interface IocStatus {
+  /** null — не скачаны. */
+  updated: string | null;
+  attempted: string | null;
+  sources: { name: string; count: number; error?: string }[];
+  /** Причины ошибок: ключ не принят, скачивали слишком часто. */
+  problems: ("key" | "wait")[];
 }
 
 /** Триаж системы, проверка файлов, файлы журналов `.evtx`. */
@@ -106,6 +119,15 @@ export interface ReportEntry {
   alerts: number;
   warns: number;
   infos: number;
+  /** Проверку отменили. */
+  cancelled: boolean;
+  /** Проверено не всё (в том числе отмена). */
+  incomplete: boolean;
+  /** Сколько из alerts и warns уже разобрано: доверенные и файлы в карантине. */
+  handled_alerts: number;
+  handled_warns: number;
+  /** Сколько из warns — сбои самой проверки, а не находки. */
+  failures: number;
 }
 
 /** Найденный сканером файл — `data` у находки категории «File Scan». */
@@ -146,6 +168,7 @@ export interface ScanProgress {
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   dbInfo: () => invoke<DbInfo>("db_info"),
+  /** Правила YARA и списки abuse.ch; pkg "" — только списки. */
   updateRules: (pkg: string) => invoke<DbInfo>("update_rules", { package: pkg }),
   runTriage: (noBaseline = false) => invoke<RunResult>("run_triage", { noBaseline }),
   cancelTriage: () => invoke<void>("cancel_triage"),
@@ -279,6 +302,9 @@ export interface ClamInfo {
   bundled: boolean;
   /** База сигнатур скачана. */
   has_db: boolean;
+  /** Не запускается: smoky работает с правами администратора, а этот файл
+   *  могут подменить программы без прав. */
+  refused: boolean;
 }
 
 /** Правила Sigma (пакет Core SigmaHQ) для проверки журналов событий. */
@@ -310,6 +336,80 @@ export function isDetection(f: Finding): boolean {
   return f.category === "File Scan" && !!f.data && typeof (f.data as Detection).path === "string" && !!(f.data as Detection).sha256;
 }
 
+/** Сообщение о сбое самой проверки: «доверять» тут нечему. В отчётах
+ *  прежних версий сбой ClamAV лежит в категории «File Scan». */
+export function isServiceError(f: Finding): boolean {
+  return f.category === "ClamAV" || f.category === "Quarantine" || (f.category === "File Scan" && f.message.startsWith("ClamAV failed: "));
+}
+
+/** Чего проверка не увидела. */
+export interface Gaps {
+  cancelled: boolean;
+  /** Не проверено ни одного файла. */
+  nothing: boolean;
+  /** Ошибка ClamAV; null — её нет. */
+  clamav: string | null;
+  yara: boolean;
+  sigma: boolean;
+  lists: boolean;
+  /** Источники, к которым не было доступа. */
+  sources: string[];
+}
+
+const NOT_DOWNLOADED: Record<string, "yara" | "sigma" | "lists"> = {
+  "Memory Scan": "yara",
+  "Event Logs (Sigma)": "sigma",
+  "Threat Intel": "lists",
+};
+
+/** Что осталось непроверенным. Отчёты прежних версий не хранят этого
+ *  отдельно — для них по тексту находок. Так же считает `completeness` в
+ *  crates/smoky-app/src/reports.rs. */
+export function gapsOf(r: { findings: Finding[] }): Gaps {
+  const g: Gaps = { cancelled: false, nothing: false, clamav: null, yara: false, sigma: false, lists: false, sources: [] };
+  for (const f of r.findings) {
+    const inc = (f.data as { incomplete?: { cancelled: boolean; files_scanned: number; clamav_error: string | null; builtin_only?: boolean } } | null | undefined)
+      ?.incomplete;
+    if (f.category === "File Scan" && inc) {
+      g.cancelled ||= inc.cancelled;
+      g.nothing ||= inc.files_scanned === 0;
+      g.clamav ??= inc.clamav_error;
+      g.yara ||= !!inc.builtin_only;
+    } else if (f.message.startsWith("ClamAV failed: ") && isServiceError(f)) {
+      g.clamav ??= f.message.slice("ClamAV failed: ".length);
+    } else if (f.category === "File Scan" && f.severity === "INFO" && f.message.startsWith("Scanned ")) {
+      g.cancelled ||= f.message.includes("cancelled, results are incomplete");
+      g.nothing ||= f.message.startsWith("Scanned 0 file");
+    } else if (f.category in NOT_DOWNLOADED && f.severity === "INFO" && f.data == null) {
+      if (/not (checked|scanned|downloaded)|n't downloaded/.test(f.message)) g[NOT_DOWNLOADED[f.category]] = true;
+    } else if (f.category === "Coverage" && Array.isArray(f.data)) {
+      for (const s of f.data as { source: string; status: string }[]) {
+        // Состояние Defender недоступно и с другим антивирусом, а обновления
+        // Windows многие отключают сами — это обычные случаи
+        if (s.status === "no_access" || (s.status === "failed" && s.source !== "Microsoft Defender" && s.source !== "Windows Update")) g.sources.push(s.source);
+      }
+    }
+  }
+  return g;
+}
+
+export function isIncomplete(g: Gaps): boolean {
+  return g.cancelled || g.nothing || g.clamav !== null || g.yara || g.sigma || g.lists || g.sources.length > 0;
+}
+
+/** Запись карантина для найденного файла: тот же путь и то же содержимое. */
+export function inQuarantine(d: { path: string; sha256: string }, list: QuarantineEntry[] | null): boolean {
+  const path = d.path.toLowerCase();
+  const sha = d.sha256.toLowerCase();
+  return !!list?.some((q) => q.original_path.toLowerCase() === path && q.sha256.toLowerCase() === sha);
+}
+
+/** Находки, с которыми пользователь ещё не разобрался: без доверенных, без
+ *  файлов в карантине и без сбоев ClamAV (о них — «Не проверено»). */
+export function openFindings(findings: Finding[], s: Settings | null, quarantine: QuarantineEntry[] | null): Finding[] {
+  return splitTrusted(findings, s).shown.filter((f) => !f.message.startsWith("ClamAV failed: ") && (!isDetection(f) || !inQuarantine(f.data as Detection, quarantine)));
+}
+
 /** Найденные файлы из отчёта проверки. */
 export function detectionsOf(r: { findings: Finding[] } | null | undefined): Detection[] {
   return r ? r.findings.filter(isDetection).map((f) => f.data as Detection) : [];
@@ -328,7 +428,7 @@ export function quarantinedOf(r: { findings: Finding[] } | null | undefined): Re
 /** Пропущенные при проверке файлы (данные итоговой находки). */
 export function skippedOf(r: { findings: Finding[] } | null | undefined): { path: string; reason: string }[] {
   for (const f of r?.findings ?? []) {
-    if (f.category === "File Scan" && Array.isArray(f.data)) return f.data as { path: string; reason: string }[];
+    if (f.category === "File Scan" && Array.isArray(f.data) && (f.data[0] as { reason?: string })?.reason) return f.data as { path: string; reason: string }[];
   }
   return [];
 }

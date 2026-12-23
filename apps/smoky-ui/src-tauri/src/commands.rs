@@ -55,6 +55,8 @@ impl Drop for Busy<'_> {
 
 /// Выполнить тяжёлую работу в отдельном потоке, не блокируя окно.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static) -> Res<T> {
+    // Тексты о загрузках окно переводит само (командная строка — по-русски)
+    smoky_scanner::update::use_english_texts();
     tauri::async_runtime::spawn_blocking(f)
         .await
         .map_err(|e| e.to_string())?
@@ -96,12 +98,44 @@ pub struct DbInfo {
     dir: String,
     /// Дней с загрузки; `None` — базы нет.
     age_days: Option<i64>,
-    /// Пора обновить (нет базы или она старше недели).
+    /// Когда последний раз узнавали про новую версию (или скачали её).
+    checked: Option<chrono::DateTime<chrono::Local>>,
+    /// Пора обновить: базы нет или про новую версию не узнавали неделю.
     stale: bool,
+    /// Списки угроз abuse.ch: обновляются вместе с правилами YARA.
+    ioc: IocStatus,
+}
+
+#[derive(Serialize)]
+pub struct IocStatus {
+    #[serde(flatten)]
+    status: smoky_scanner::ioc::IocStatus,
+    /// Причина ошибок abuse.ch: `key`, `wait`.
+    problems: Vec<smoky_scanner::ioc::AbuseProblem>,
+}
+
+/// Правила свежие, если про новую версию узнавали недавно: YARA Forge
+/// может и не выпустить ничего за неделю.
+fn rules_checked_recently(
+    checked: Option<chrono::DateTime<chrono::Local>>,
+    now: chrono::DateTime<chrono::Local>,
+) -> bool {
+    checked.is_some_and(|c| (now - c).num_days() < smoky_app::DB_STALE_DAYS)
 }
 
 fn db_info_of(db: &SignatureDb) -> DbInfo {
+    let checked = db
+        .info
+        .as_ref()
+        .and_then(|i| i.downloaded)
+        .max(smoky_scanner::update::last_check(&paths::signatures_dir()));
+    let ioc = smoky_scanner::ioc::status(&paths::ioc_dir());
     DbInfo {
+        checked,
+        ioc: IocStatus {
+            problems: smoky_scanner::ioc::abuse_problems(&ioc.sources),
+            status: ioc,
+        },
         builtin_only: db.builtin_only,
         package: db.info.as_ref().map(|i| i.package.clone()),
         version: db.info.as_ref().map(|i| i.version.clone()),
@@ -110,7 +144,8 @@ fn db_info_of(db: &SignatureDb) -> DbInfo {
         skipped_rules: db.sources.iter().map(|s| s.errors.len()).sum(),
         dir: paths::signatures_dir().display().to_string(),
         age_days: smoky_app::db_age_days(db),
-        stale: smoky_app::db_stale(db),
+        stale: smoky_app::db_stale(db)
+            && (db.builtin_only || !rules_checked_recently(checked, chrono::Local::now())),
     }
 }
 
@@ -130,9 +165,12 @@ pub async fn db_info(state: tauri::State<'_, State>) -> Res<DbInfo> {
             loaded
         }
     };
-    Ok(db_info_of(&db))
+    blocking(move || Ok(db_info_of(&db))).await
 }
 
+/// Скачать правила YARA (`package`; пусто — не трогать) и списки abuse.ch.
+/// Списки обновляются, даже если правила не скачались; их ошибка — в
+/// `DbInfo::ioc`, а не в ответе.
 #[tauri::command]
 pub async fn update_rules(
     app: AppHandle,
@@ -142,18 +180,25 @@ pub async fn update_rules(
     let _busy = Busy::take(&state.update_busy, "update")?;
     let dir = paths::signatures_dir();
     blocking(move || {
-        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        smoky_scanner::update::update(&dir, &package, &mut |m| {
-            let _ = app.emit("update-log", m);
-        })
-        .map_err(|e| e.to_string())?;
-        // Индикаторы abuse.ch — заодно; их сбой не портит обновление базы
+        let rules = if package.is_empty() {
+            Ok(())
+        } else {
+            std::fs::create_dir_all(&dir)
+                .map_err(|e| format!("{}: {e}", dir.display()))
+                .and_then(|()| {
+                    smoky_scanner::update::update(&dir, &package, &mut |m| {
+                        let _ = app.emit("update-log", m);
+                    })
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+                })
+        };
         if let Err(e) = smoky_app::update_ioc(&mut |m| {
             let _ = app.emit("update-log", m);
         }) {
             let _ = app.emit("update-log", format!("IOC: {e}"));
         }
-        Ok(())
+        rules
     })
     .await?;
     let state_db = {
@@ -161,7 +206,7 @@ pub async fn update_rules(
         Arc::new(db)
     };
     *state.db.lock().map_err(|e| e.to_string())? = Some(state_db.clone());
-    Ok(db_info_of(&state_db))
+    blocking(move || Ok(db_info_of(&state_db))).await
 }
 
 #[derive(Serialize)]
@@ -464,7 +509,13 @@ pub async fn quarantine_delete(id: String) -> Res<()> {
 
 #[tauri::command]
 pub async fn reports_list() -> Res<Vec<reports::ReportEntry>> {
-    blocking(|| Ok(reports::list(&paths::scans_dir()))).await
+    blocking(|| {
+        let mut list = reports::list(&paths::scans_dir());
+        let trusted = smoky_app::settings::Settings::load().trusted;
+        reports::mark_handled(&mut list, &trusted, &quarantine().list());
+        Ok(list)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -523,14 +574,6 @@ fn zip_export_path(path: &str) -> Res<PathBuf> {
     Ok(p)
 }
 
-/// Каталог, который удаляется при выходе из области видимости.
-struct RemoveDir(PathBuf);
-impl Drop for RemoveDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// Выгрузка для специалиста: zip с отчётом триажа `report_id`, HTML из
 /// окна, журналами событий за `days` дней и хэшами файлов из находок.
 /// Журналы выгружает исполнитель с правами (журнал Security), остальное —
@@ -571,19 +614,15 @@ pub async fn export_for_specialist(
                 },
             );
         };
-        // Без прав журналы выгружает исполнитель через UAC во временный
-        // каталог окна; хэши сверяются при упаковке
-        let mut _cleanup = None;
+        // Без прав журналы выгружает исполнитель через UAC в каталог, куда
+        // пишет только администратор; хэши сверяются при упаковке. Каталог
+        // он удаляет, когда `_lease` закрыт: после упаковки или при ошибке
+        let mut _lease = None;
         let logs = if smoky_collectors::system::is_admin() {
             None
         } else {
-            let dir = std::env::temp_dir().join(format!(
-                "smoky-export-logs-{}",
-                uuid::Uuid::new_v4().simple()
-            ));
-            _cleanup = Some(RemoveDir(dir.clone()));
             let flag = cancel.clone();
-            let entries = crate::elevated::run_export_logs(&dir, days, &mut progress, &move || {
+            let (logs, lease) = crate::elevated::run_export_logs(days, &mut progress, &move || {
                 flag.load(Ordering::Relaxed)
             })
             .map_err(|e| {
@@ -593,7 +632,8 @@ pub async fn export_for_specialist(
                     e
                 }
             })?;
-            Some(smoky_app::export::PreparedLogs { dir, entries })
+            _lease = Some(lease);
+            Some(logs)
         };
         let opts = smoky_app::export::ExportOptions {
             out,
@@ -1012,13 +1052,37 @@ pub fn mcp_connect(app: String) -> Res<()> {
     if configs.is_empty() && code.is_none() {
         return Err("@no_ai_app".into());
     }
-    for c in configs {
-        claude_desktop::register(&c, &exe, &[MCP_FLAG])?;
-    }
+    let mut done: Vec<_> = configs
+        .iter()
+        .map(|c| (DESKTOP, claude_desktop::register(c, &exe, &[MCP_FLAG])))
+        .collect();
     if let Some(c) = code {
-        claude_code::register(&c, &exe, &[MCP_FLAG])?;
+        done.push((CODE, claude_code::register(&c, &exe, &[MCP_FLAG])));
     }
-    Ok(())
+    both_parts(done, "@ai_partial_on")
+}
+
+const DESKTOP: &str = "Claude Desktop";
+const CODE: &str = "Claude Code";
+
+/// Итог по частям Claude: сбой одной не мешает другой, а ошибка называет,
+/// что получилось и что нет: `код|что получилось|что нет: ошибка`.
+fn both_parts(parts: Vec<(&str, Res<()>)>, code: &str) -> Res<()> {
+    let mut ok: Vec<&str> = Vec::new();
+    let mut failed = Vec::new();
+    for (name, r) in parts {
+        match r {
+            Ok(()) if !ok.contains(&name) => ok.push(name),
+            Ok(()) => {}
+            Err(e) => failed.push(format!("{name}: {e}")),
+        }
+    }
+    let failed_text = failed.join("; ");
+    match (failed.is_empty(), ok.is_empty()) {
+        (true, _) => Ok(()),
+        (false, true) => Err(failed_text),
+        (false, false) => Err(format!("{code}|{}|{failed_text}", ok.join(", "))),
+    }
 }
 
 /// Убрать smoky из программы.
@@ -1028,13 +1092,14 @@ pub fn mcp_disconnect(app: String) -> Res<()> {
     if app != "claude" {
         return claude_desktop::unregister(&local_app(&app)?.1);
     }
-    for c in desktop_configs() {
-        claude_desktop::unregister(&c)?;
-    }
+    let mut done: Vec<_> = desktop_configs()
+        .iter()
+        .map(|c| (DESKTOP, claude_desktop::unregister(c)))
+        .collect();
     if let Some(c) = claude_code::config_path() {
-        claude_code::unregister(&c)?;
+        done.push((CODE, claude_code::unregister(&c)));
     }
-    Ok(())
+    both_parts(done, "@ai_partial_off")
 }
 
 /// Пути, с которыми smoky запустили (`--scan` из проводника).
@@ -1160,6 +1225,29 @@ mod tests {
         assert!(Busy::take(&f, "x").is_err());
         drop(b);
         assert!(Busy::take(&f, "x").is_ok());
+    }
+
+    #[test]
+    fn partial_connection_names_both_parts() {
+        let bad = || Err("no access".to_string());
+        assert!(both_parts(vec![(DESKTOP, Ok(())), (CODE, Ok(()))], "@c").is_ok());
+        assert_eq!(
+            both_parts(vec![(DESKTOP, bad()), (CODE, Ok(()))], "@c"),
+            Err("@c|Claude Code|Claude Desktop: no access".into())
+        );
+        assert_eq!(
+            both_parts(vec![(DESKTOP, bad())], "@c"),
+            Err("Claude Desktop: no access".into())
+        );
+    }
+
+    #[test]
+    fn checked_rules_are_not_stale() {
+        let now = chrono::Local::now();
+        let ago = |d| Some(now - chrono::Duration::days(d));
+        assert!(rules_checked_recently(ago(1), now));
+        assert!(!rules_checked_recently(ago(8), now));
+        assert!(!rules_checked_recently(None, now));
     }
 
     #[test]

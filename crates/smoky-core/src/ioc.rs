@@ -123,6 +123,36 @@ pub fn split_url(url: &str) -> Option<(String, String)> {
     Some((host, format!("{port}{tail}")))
 }
 
+/// Адрес с замаскированными параметрами (`/a.exe?sv=1&sig=***`) есть в
+/// списке: адреса из снимка уже прошли `redact`, поэтому адреса из списка
+/// маскируем так же. Скрытое значение неизвестно, и совпадение честное,
+/// только если файл назван в пути: `/download.php?token=***` может быть
+/// чем угодно.
+fn masked_match(host: &str, tail: &str, urls: &[String]) -> bool {
+    use crate::redact::{command_line, MASK};
+    let Some((path, query)) = tail.split_once('?') else {
+        return false;
+    };
+    if !query.contains(MASK) || path.contains(MASK) {
+        return false;
+    }
+    let name = path.rsplit('/').next().unwrap_or_default();
+    let names_file = name.rsplit_once('.').is_some_and(|(stem, ext)| {
+        const SCRIPTS: &[&str] = &["php", "asp", "aspx", "ashx", "jsp", "do", "cgi", "pl"];
+        !stem.is_empty() && !ext.is_empty() && !SCRIPTS.iter().any(|s| ext.eq_ignore_ascii_case(s))
+    });
+    if !names_file {
+        return false;
+    }
+    let prefix = format!("{path}?");
+    let site = format!("https://{host}");
+    let from = urls.partition_point(|u| u.as_str() < prefix.as_str());
+    urls[from..]
+        .iter()
+        .take_while(|u| u.starts_with(&prefix))
+        .any(|u| command_line(&format!("{site}{u}")).strip_prefix(&site) == Some(tail))
+}
+
 impl IocSet {
     pub fn is_empty(&self) -> bool {
         self.ips.is_empty() && self.domains.is_empty() && self.drivers.is_empty()
@@ -138,7 +168,8 @@ impl IocSet {
     pub fn url(&self, url: &str) -> Option<UrlHit<'_>> {
         let (host, tail) = split_url(url)?;
         let info = self.url_hosts.get(&host)?;
-        let exact = info.urls.binary_search(&tail).is_ok();
+        let exact =
+            info.urls.binary_search(&tail).is_ok() || masked_match(&host, &tail, &info.urls);
         (exact || !info.shared).then_some(UrlHit { host, exact, info })
     }
 
@@ -229,5 +260,45 @@ mod tests {
         assert!(!s.url("https://evil.test/A.EXE").unwrap().exact);
         assert!(s.url("https://github.com/bad/repo/a.exe").unwrap().exact);
         assert!(s.url("https://github.com/good/repo").is_none());
+    }
+
+    #[test]
+    fn url_lookup_after_masking() {
+        let mut s = IocSet::default();
+        let mut urls = vec![
+            "/c/a.exe?sv=1&sig=abc%2B1".to_string(),
+            "/c/a.exe?sv=2&sig=zzz".into(),
+            "/dl?token=AAA".into(),
+            "/get.php?token=AAA".into(),
+            "/z.exe".into(),
+        ];
+        urls.sort();
+        s.url_hosts.insert(
+            "store.test".into(),
+            UrlHost {
+                shared: true,
+                urls,
+                ..Default::default()
+            },
+        );
+        let url = |u: &str| {
+            let shown = crate::redact::command_line(u);
+            assert!(!shown.contains("abc"), "{shown}");
+            s.url(&shown).is_some_and(|h| h.exact)
+        };
+        assert!(url("https://store.test/c/a.exe?sv=1&sig=abc%2B1"));
+        // И из Mark of the Web
+        let z =
+            crate::motw::parse("ZoneId=3\nHostUrl=https://store.test/c/a.exe?sv=1&sig=abc%2B1\n")
+                .unwrap();
+        assert!(!z.host_url.contains("abc"));
+        assert!(s.url(&z.host_url).unwrap().exact);
+        // Другой файл или другие открытые параметры
+        assert!(!url("https://store.test/c/b.exe?sv=1&sig=abc"));
+        assert!(!url("https://store.test/c/a.exe?sv=3&sig=abc"));
+        assert!(!url("https://store.test/z.exe?sig=abc"));
+        // Файл определяет сам секрет: чужой токен — не совпадение
+        assert!(!url("https://store.test/dl?token=BBB"));
+        assert!(!url("https://store.test/get.php?token=BBB"));
     }
 }

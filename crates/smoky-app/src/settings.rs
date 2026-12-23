@@ -98,12 +98,16 @@ impl Settings {
         let mut s: Self = match serde_json::from_str(text.trim_start_matches('\u{feff}')) {
             Ok(s) => s,
             Err(_) => {
-                let _ = std::fs::copy(path, path.with_extension("json.broken"));
+                // С правами администратора файлы пользователя не трогаем
+                if !crate::paths::elevated() {
+                    let _ = std::fs::copy(path, path.with_extension("json.broken"));
+                }
                 return Self::default();
             }
         };
         s.reputation.malwarebazaar = unprotect(&s.reputation.malwarebazaar);
         s.reputation.virustotal = unprotect(&s.reputation.virustotal);
+        s.network.proxy = clean_proxy(&s.network.proxy);
         s
     }
 
@@ -145,6 +149,16 @@ impl Settings {
         self.apply();
         Ok(())
     }
+}
+
+/// Прокси из файла: строку с управляющими символами окно не сохранило бы,
+/// значит, файл правил кто-то ещё — такой прокси не берём.
+fn clean_proxy(proxy: &str) -> String {
+    let p = proxy.trim();
+    if p.chars().any(char::is_control) {
+        return String::new();
+    }
+    p.to_owned()
 }
 
 const DPAPI: &str = "dpapi:";
@@ -260,7 +274,22 @@ mod tests {
         assert_eq!(back.reputation.malwarebazaar, "mb");
         std::fs::write(&p, "{ broken").unwrap();
         assert!(!Settings::load_from(&p).auto_lookup);
-        assert!(d.join("settings.json.broken").is_file());
+        assert_eq!(
+            d.join("settings.json.broken").is_file(),
+            !crate::paths::elevated()
+        );
+        // Прокси проверяется и при загрузке
+        std::fs::write(
+            &p,
+            r#"{"network":{"proxy":"http://a:1\nDatabaseMirror x"}}"#,
+        )
+        .unwrap();
+        assert_eq!(Settings::load_from(&p).network.proxy, "");
+        std::fs::write(&p, r#"{"network":{"proxy":" socks5://127.0.0.1:10808 "}}"#).unwrap();
+        assert_eq!(
+            Settings::load_from(&p).network.proxy,
+            "socks5://127.0.0.1:10808"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
