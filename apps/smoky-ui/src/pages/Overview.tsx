@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { Activity, ArrowRight, ChevronDown, ChevronRight, Database, FileSearch, ListX, Loader2, RefreshCw, ScrollText, ShieldAlert, ShieldCheck, ShieldX, TriangleAlert } from "lucide-react";
+import { Activity, ArrowRight, Bug, ChevronDown, ChevronRight, Database, FileSearch, ListX, Loader2, RefreshCw, ScrollText, ShieldAlert, ShieldCheck, ShieldX, TriangleAlert } from "lucide-react";
 import type { ReportEntry } from "../api";
-import { Counts, ErrorLine, Handled, LinkButton, LogLine, MissingData, openCounts } from "../components";
+import { ClamDbUpdate, CLAM_STALE_DAYS, Counts, ErrorLine, Handled, LinkButton, LogLine, MissingData, openCounts, parseClamVersion } from "../components";
 import { filesWord, formatDate, formatDay, plural, useI18n } from "../i18n";
 import { useNav } from "../nav";
 import { useStore } from "../store";
@@ -193,6 +193,60 @@ export function SigmaCard() {
   );
 }
 
+/** ClamAV: дата базы и обновление. Включение и путь — в настройках. */
+export function ClamCard() {
+  const { t, lang } = useI18n();
+  const nav = useNav();
+  const { settings, clamDb } = useStore();
+  const { busy, error: err, info, loaded } = clamDb;
+  const on = settings?.clamav.enabled;
+  const ver = info && !info.refused ? parseClamVersion(info.version) : null;
+  const noDb = !!info?.bundled && !info.has_db;
+  const age = ver?.date ? Math.floor((Date.now() - ver.date.getTime()) / 86400000) : null;
+  const stale = age != null && age >= CLAM_STALE_DAYS;
+  const day = ver?.date && formatDay(ver.date.toISOString(), lang);
+  const warn = (text: string) => <span className="needs-update">{text}</span>;
+  return (
+    <details className="rule-row">
+      <summary>
+        <Bug size={17} aria-hidden />
+        <span>{t("settings.clamav")}</span>
+        <span className="rule-meta">
+          {!settings ? t("db.loading") :
+            !on ? t("db.clamOff") :
+            busy ? t("db.updating") :
+            err ? <span className="error-text">{t(info?.has_db ? "db.listsFailed" : "overview.failed")}</span> :
+            !loaded ? t("db.loading") :
+            !info ? warn(t("db.clamMissing")) :
+            info.refused ? warn(t("db.clamRefused")) :
+            noDb ? warn(t("db.clamNoDb")) :
+            stale ? warn(t("overview.stale")) :
+            day ?? ver?.engine}
+        </span>
+        <ChevronDown size={16} aria-hidden />
+      </summary>
+      <div className="rule-body stack">
+        <div className="muted small">{t("db.clamHint")}</div>
+        {on && ver && (
+          <div className="small muted">
+            {t(info?.bundled ? "settings.clamBuiltIn" : "settings.clamFound", { version: ver.engine })}
+            {!noDb && ver.db && <> · {t("settings.clamDb", { db: ver.db, date: day ?? "—" })}</>}
+          </div>
+        )}
+        {on && info?.refused && <div className="small">{t("settings.clamRefused")}</div>}
+        {on && stale && !noDb && (
+          <div className="small needs-update">
+            {t(info?.bundled ? "settings.clamDbOldBuiltIn" : "settings.clamDbOld", { n: age, days: plural(age, "day", lang) })}
+          </div>
+        )}
+        {on && info?.bundled && !info.refused && <ClamDbUpdate hasDb={info.has_db} />}
+        <div className="small">
+          <LinkButton onClick={() => nav({ page: "settings", section: "clamav" })}>{t("db.clamSettings")}</LinkButton>
+        </div>
+      </div>
+    </details>
+  );
+}
 
 function RecentCheck({ title, Icon, report }: { title: string; Icon: typeof Activity; report?: ReportEntry }) {
   const { t, lang } = useI18n();
@@ -299,6 +353,7 @@ export function Overview() {
         <DbCard />
         <ListsCard />
         <SigmaCard />
+        <ClamCard />
       </div>
     </div>
   );

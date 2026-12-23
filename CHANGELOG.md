@@ -4,6 +4,8 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-23
+
 ### Added
 
 - AI assistant: smoky can be connected to any program with MCP support, not only Claude. Settings connect LM Studio and Jan, which run local models, so reports don't leave the computer, and give a ready block for other programs. The new `--compact` mode of the MCP server keeps answers within 8 KB for models with a small context.
@@ -26,7 +28,9 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 - File scan: programs saved with an image, text or document extension, and programs hidden inside images, PDF, RTF or WAV files, are a WARN.
 - Release checksums are signed with Ed25519: `smoky-<version>-files.sha256` and `SHA256SUMS.txt` get a `.sig` file next to them. The self-check verifies the signature of its file list every time, so malware can't add its own hash to the copy saved on disk. How to check a download by hand: [CODE_SIGNING.md](CODE_SIGNING.md).
 - Overview shows the state of the abuse.ch lists: date, number of entries, the last error and a separate update button.
+- Overview shows ClamAV next to the detection rules: the date of its database, whether it is out of date, and an update button.
 - Files sent from Explorer while a scan is running are queued instead of being lost.
+- Downloads of large lists and rules show how many megabytes are done, so a slow download no longer looks stuck.
 
 ### Changed
 
@@ -65,7 +69,7 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 - The self-check notices rules changed under a new download date, rule versions that go back or lie in the future, and unknown DLL files next to smoky.
 - API keys are not sent on when a server redirects the request to another address.
 - Reports and the AI assistant connection show more kinds of invisible characters.
-- Release files are built without write access to the repository, and only if the version matches the tag.
+- Release files are built without write access to the repository, and only if the version matches the tag. The GitHub Actions used by the builds are pinned to exact commits.
 
 ## [0.5.1] — 2026-12-19
 

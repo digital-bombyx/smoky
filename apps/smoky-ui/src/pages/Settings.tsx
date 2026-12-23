@@ -1,6 +1,6 @@
 // Настройки: язык и меню проводника, онлайн-проверка хэшей, ClamAV, сеть,
 // ИИ-ассистент, доверенное. Всё сохраняется сразу.
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ChevronDown, CircleCheck, CircleHelp, CircleX, Eye, EyeOff, Loader2, Trash2 } from "lucide-react";
 import {
@@ -15,7 +15,7 @@ import {
   type ScheduleStatus,
   type ShellStatus,
 } from "../api";
-import { ConfirmDialog, ErrorLine, LinkButton, SavedMark, verdictView } from "../components";
+import { ClamDbUpdate, CLAM_STALE_DAYS, ConfirmDialog, ErrorLine, LinkButton, parseClamVersion, SavedMark, verdictView } from "../components";
 import { formatDate, formatDay, plural, useI18n, type Lang } from "../i18n";
 import { useNav } from "../nav";
 import { useStore } from "../store";
@@ -287,14 +287,6 @@ function ReputationSettings() {
   );
 }
 
-/** «ClamAV 1.4.1/27482/Fri Dec  5 09:32:00 2025» → версия, номер и дата базы. */
-function parseClamVersion(v: string): { engine: string; db?: string; date?: Date } {
-  const m = /^ClamAV\s+([^/]+)(?:\/(\d+)\/(.+))?$/.exec(v.trim());
-  if (!m) return { engine: v };
-  const date = m[3] ? new Date(m[3].replace(/\s+/g, " ")) : undefined;
-  return { engine: m[1], db: m[2], date: date && !Number.isNaN(date.getTime()) ? date : undefined };
-}
-
 /** ClamAV как второй движок проверки файлов. */
 function ClamavSettings() {
   const { t, lang } = useI18n();
@@ -422,7 +414,7 @@ function ClamavSettings() {
                 </span>
               )
             )}
-            {ageDays != null && ageDays >= 3 && (
+            {ageDays != null && ageDays >= CLAM_STALE_DAYS && (
               <div style={{ color: "var(--warn)" }}>
                 {t(found.bundled ? "settings.clamDbOldBuiltIn" : "settings.clamDbOld", {
                   n: ageDays,
@@ -475,38 +467,6 @@ function ClamavSettings() {
       </div>
       <ErrorLine text={err} />
       <div className="muted small">{t("settings.clamHint")}</div>
-    </div>
-  );
-}
-
-/** Загрузка и обновление базы встроенного ClamAV через freshclam. */
-function ClamDbUpdate({ hasDb, onDone }: { hasDb: boolean; onDone: (f: ClamInfo | null) => void }) {
-  const { t } = useI18n();
-  const { clamDb, updateClamDb: run } = useStore();
-  const { busy, line, done, error: err, info } = clamDb;
-  const note = done ? t("settings.clamDbUpdated") : null;
-  const onDoneRef = useRef(onDone);
-  onDoneRef.current = onDone;
-  useEffect(() => {
-    if (info) onDoneRef.current(info);
-  }, [info]);
-  return (
-    <div className="stack" style={{ gap: 4 }}>
-      <div className="row" style={{ gap: 8 }}>
-        <button className="btn sm" onClick={run} disabled={busy}>
-          {busy && <Loader2 size={14} className="spin" />}
-          {t(hasDb ? "settings.clamDbUpdate" : "settings.clamDbDownload")}
-        </button>
-        {busy && (
-          <button className="btn sm ghost" onClick={() => api.cancelClamavUpdate()}>
-            {t("settings.keyCancel")}
-          </button>
-        )}
-      </div>
-      <div className="muted small mono" aria-live="polite" style={{ minHeight: "1.2em", overflowWrap: "anywhere" }}>
-        {busy ? line : note && <span style={{ color: "var(--clean)" }}>{note}</span>}
-      </div>
-      <ErrorLine text={err} />
     </div>
   );
 }

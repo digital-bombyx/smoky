@@ -75,8 +75,9 @@ interface ClamDbState {
   line: string;
   done: boolean;
   error: string | null;
-  /** Состояние ClamAV после обновления. */
+  /** Найденный ClamAV; null — не найден или ещё не искали (`loaded`). */
   info: ClamInfo | null;
+  loaded: boolean;
 }
 
 interface Store {
@@ -160,7 +161,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [updatingLists, setUpdatingLists] = useState(false);
   const [dbFresh, setDbFresh] = useState(false);
   const [sigma, setSigma] = useState<SigmaState>({ status: null, busy: false, line: "", done: null, error: null });
-  const [clamDb, setClamDb] = useState<ClamDbState>({ busy: false, line: "", done: false, error: null, info: null });
+  const [clamDb, setClamDb] = useState<ClamDbState>({ busy: false, line: "", done: false, error: null, info: null, loaded: false });
   const [logs, setLogs] = useState<Job<RunResult>>(IDLE);
   const [exporting, setExporting] = useState<Job<ExportResult>>(IDLE);
   const [quarantine, setQuarantine] = useState<QuarantineEntry[] | null>(null);
@@ -246,6 +247,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, [refreshReports, refreshQuarantine]);
 
+  // Выключенный ClamAV не ищем: поиск запускает его программу за версией
+  const clamPath = settings?.clamav.enabled ? settings.clamav.path : null;
+  useEffect(() => {
+    if (clamPath === null) return;
+    let current = true;
+    const found = (info: ClamInfo | null) => current && setClamDb((s) => ({ ...s, info, loaded: true }));
+    api.clamavStatus(clamPath).then(found).catch(() => found(null));
+    return () => {
+      current = false;
+    };
+  }, [clamPath]);
+
   const updateDb = async (pkg: string) => {
     if (updating || updatingLists) return;
     if (pkg) {
@@ -291,7 +304,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setClamDb((s) => ({ ...s, busy: true, line: "", done: false, error: null }));
     try {
       const info = await api.clamavUpdate();
-      setClamDb({ busy: false, line: "", done: true, error: null, info });
+      setClamDb((s) => ({ busy: false, line: "", done: true, error: null, info: info ?? s.info, loaded: true }));
     } catch (e) {
       const m = errorText(e);
       setClamDb((s) => ({ ...s, busy: false, line: "", error: m === "cancelled" ? null : m }));

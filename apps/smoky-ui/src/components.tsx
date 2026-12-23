@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import logo from "./assets/logo.png";
 import {
+  type ClamInfo,
   api,
   counts,
   errorText,
@@ -875,6 +876,49 @@ export function DbStaleBanner() {
         <RefreshCw size={13} className={updating ? "spin" : ""} />
         {updating ? t("db.updating") : t("db.updateNow")}
       </button>
+    </div>
+  );
+}
+
+/** База ClamAV выходит каждый день: старше этого — «устарела». */
+export const CLAM_STALE_DAYS = 3;
+
+/** «ClamAV 1.4.1/27482/Fri Dec  5 09:32:00 2025» → версия, номер и дата базы. */
+export function parseClamVersion(v: string): { engine: string; db?: string; date?: Date } {
+  const m = /^ClamAV\s+([^/]+)(?:\/(\d+)\/(.+))?$/.exec(v.trim());
+  if (!m) return { engine: v };
+  const date = m[3] ? new Date(m[3].replace(/\s+/g, " ")) : undefined;
+  return { engine: m[1], db: m[2], date: date && !Number.isNaN(date.getTime()) ? date : undefined };
+}
+
+/** Загрузка и обновление базы встроенного ClamAV через freshclam. */
+export function ClamDbUpdate({ hasDb, onDone }: { hasDb: boolean; onDone?: (f: ClamInfo | null) => void }) {
+  const { t } = useI18n();
+  const { clamDb, updateClamDb: run } = useStore();
+  const { busy, line, done, error: err, info } = clamDb;
+  const note = done ? t("settings.clamDbUpdated") : null;
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+  useEffect(() => {
+    if (info) onDoneRef.current?.(info);
+  }, [info]);
+  return (
+    <div className="stack" style={{ gap: 4 }}>
+      <div className="row" style={{ gap: 8 }}>
+        <button className="btn sm" onClick={run} disabled={busy}>
+          {busy && <Loader2 size={14} className="spin" />}
+          {t(hasDb ? "settings.clamDbUpdate" : "settings.clamDbDownload")}
+        </button>
+        {busy && (
+          <button className="btn sm ghost" onClick={() => api.cancelClamavUpdate()}>
+            {t("settings.keyCancel")}
+          </button>
+        )}
+      </div>
+      <div className="muted small mono" aria-live="polite" style={{ minHeight: "1.2em", overflowWrap: "anywhere" }}>
+        {busy ? line : note && <span style={{ color: "var(--clean)" }}>{note}</span>}
+      </div>
+      <ErrorLine text={err} />
     </div>
   );
 }
