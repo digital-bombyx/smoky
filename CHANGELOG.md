@@ -4,6 +4,8 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-23
+
 ### Added
 
 - AI assistant: smoky can be connected to any program with MCP support, not only Claude. Settings connect LM Studio and Jan, which run local models, so reports don't leave the computer, and give a ready block for other programs. The new `--compact` mode of the MCP server keeps answers within 8 KB for models with a small context.
@@ -67,7 +69,7 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 - The self-check notices rules changed under a new download date, rule versions that go back or lie in the future, and unknown DLL files next to smoky.
 - API keys are not sent on when a server redirects the request to another address.
 - Reports and the AI assistant connection show more kinds of invisible characters.
-- Release files are built without write access to the repository, and only if the version matches the tag.
+- Release files are built without write access to the repository, and only if the version matches the tag. The GitHub Actions used by the builds are pinned to exact commits.
 
 ## [0.5.1] — 2026-12-19
 
