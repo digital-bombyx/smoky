@@ -463,6 +463,15 @@ impl SignatureInfo {
     }
 }
 
+/// Сведения о файле, которые записал его автор. Проверить их нечем:
+/// любой может указать здесь Microsoft.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VersionInfo {
+    pub company: String,
+    pub product: String,
+    pub original_name: String,
+}
+
 /// Пути окружения, нужные анализу (временные каталоги и т.п.).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EnvPaths {

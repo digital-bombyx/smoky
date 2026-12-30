@@ -63,9 +63,93 @@ impl FileInspector for WinFiles {
         }
     }
 
+    fn version(&self, path: &str) -> Option<smoky_core::snapshot::VersionInfo> {
+        version(path)
+    }
+
     fn zone(&self, path: &str) -> Option<smoky_core::motw::ZoneInfo> {
         smoky_core::motw::read(path)
     }
+}
+
+/// Сведения о версии из ресурсов файла. `None` — их нет.
+#[cfg(windows)]
+pub fn version(path: &str) -> Option<smoky_core::snapshot::VersionInfo> {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::Storage::FileSystem::{
+        GetFileVersionInfoExW, GetFileVersionInfoSizeExW, VerQueryValueW, FILE_VER_GET_NEUTRAL,
+    };
+    let file = HSTRING::from(path);
+    let mut unused = 0u32;
+    // SAFETY: размер буфера — тот, что назвала сама Windows.
+    let data = unsafe {
+        let size = GetFileVersionInfoSizeExW(FILE_VER_GET_NEUTRAL, &file, &mut unused);
+        if size == 0 {
+            return None;
+        }
+        let mut data = vec![0u8; size as usize];
+        GetFileVersionInfoExW(
+            FILE_VER_GET_NEUTRAL,
+            &file,
+            None,
+            size,
+            data.as_mut_ptr().cast(),
+        )
+        .ok()?;
+        data
+    };
+    let query = |block: &str| -> Option<(*const u16, usize)> {
+        let mut at = std::ptr::null_mut();
+        let mut len = 0u32;
+        // SAFETY: data живёт дольше указателя, который возвращает запрос.
+        let ok = unsafe {
+            VerQueryValueW(
+                data.as_ptr().cast(),
+                PCWSTR(HSTRING::from(block).as_ptr()),
+                &mut at,
+                &mut len,
+            )
+        };
+        (ok.as_bool() && !at.is_null()).then_some((at as *const u16, len as usize))
+    };
+    // Языки, которые называет сам файл, затем обычные английские
+    let mut languages = Vec::new();
+    if let Some((at, bytes)) = query(r"\VarFileInfo\Translation") {
+        for i in 0..(bytes / 4).min(16) {
+            // SAFETY: Windows вернула длину блока в байтах, читаем внутри неё.
+            let (lang, page) = unsafe {
+                (
+                    at.add(i * 2).read_unaligned(),
+                    at.add(i * 2 + 1).read_unaligned(),
+                )
+            };
+            languages.push(format!("{lang:04x}{page:04x}"));
+        }
+    }
+    languages.extend(["040904b0", "040904e4", "000004b0"].map(String::from));
+    let text = |name: &str| {
+        languages
+            .iter()
+            .find_map(|l| {
+                let (at, len) = query(&format!(r"\StringFileInfo\{l}\{name}"))?;
+                // SAFETY: длина в символах получена вместе с указателем.
+                let chars = unsafe { std::slice::from_raw_parts(at, len) };
+                let end = chars.iter().position(|c| *c == 0).unwrap_or(len);
+                let s = String::from_utf16_lossy(&chars[..end]).trim().to_string();
+                (!s.is_empty()).then_some(s)
+            })
+            .unwrap_or_default()
+    };
+    Some(smoky_core::snapshot::VersionInfo {
+        company: text("CompanyName"),
+        product: text("ProductName"),
+        original_name: text("OriginalFilename"),
+    })
+}
+
+#[cfg(not(windows))]
+pub fn version(_path: &str) -> Option<smoky_core::snapshot::VersionInfo> {
+    None
 }
 
 /// SHA-256 файла в верхнем регистре hex (как Get-FileHash).
@@ -367,6 +451,19 @@ mod win {
 
 #[cfg(all(test, windows))]
 mod tests {
+    #[test]
+    fn version_info_of_a_windows_file() {
+        let v = super::version(r"C:\Windows\System32\cmd.exe").unwrap();
+        assert_eq!(v.company, "Microsoft Corporation");
+        assert!(v.product.contains("Operating System"), "{v:?}");
+        assert!(
+            v.original_name.to_lowercase().starts_with("cmd.exe"),
+            "{v:?}"
+        );
+        assert!(super::version(r"C:\Windows\win.ini").is_none());
+        assert!(super::version(r"C:\no\such.exe").is_none());
+    }
+
     #[test]
     fn printer_driver_in_a_sha1_catalog_is_signed() {
         let file = r"C:\Windows\System32\spool\drivers\x64\3\PrintConfig.dll";

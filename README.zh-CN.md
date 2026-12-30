@@ -103,6 +103,7 @@
 - 非标准的计划任务和服务。运行已签名程序的任务与未签名的分开列出。
 - 每个已登录用户的 Run/RunOnce（需要管理员权限），附带注册表键最后修改时间；Winlogon Shell/Userinit、IFEO 劫持（能区分任务管理器替代品、遥测调整和真正的劫持）、通过 IFEO 注入的 Application Verifier DLL、SilentProcessExit 监视器。
 - 自启动目标：名称具有欺骗性的程序（`invoice.pdf.exe`、从右到左覆盖字符）或冒充系统文件名称的程序（`scvhost.exe`）、签名后被修改的程序，以及指向不存在文件的条目。如果缺失的文件位于普通用户可写的文件夹中，则为 WARN：任何程序都能在那里放一个文件，而 Windows 会去启动它（T1574）。
+- 冒名程序（正在运行的和自启动的）：位于 Windows 和 Program Files 之外、自称属于 Windows 却没有签名的程序为 ALERT；仅把 Microsoft 写成作者的为 WARN。以其他名称运行的系统工具（PowerShell、cmd、mshta）或 AutoIt 为 ALERT，在受保护文件夹中为 WARN。
 - 少见的自启动点：AppInit 和 AppCert DLL、LSA 包、安全与网络提供程序（登录时能看到密码）、打印监视器、netsh 模块、时间提供程序、服务 DLL、.NET 分析器和启动钩子、Active Setup、BootExecute、登录脚本和屏幕保护程序。跳过 Windows 自带文件，其余按签名和所在文件夹评估：位于 Windows 和 Program Files 之外的未签名文件，或能看到密码的未签名文件，为 ALERT。
 - Run 键、服务、Active Setup 和登录脚本中的命令：下载或隐藏代码为 ALERT，通过系统工具运行脚本为 WARN。
 - ClickFix 和 FileFix：伪造的“我不是机器人”或“打开文档”页面诱使用户把命令粘贴到“运行”对话框（Win+R）或资源管理器地址栏。Windows 会记住这些命令；启动 PowerShell、mshta、curl 或 cmd 并带有下载、编码命令、隐藏窗口或伪造验证注释的命令为 ALERT（T1204.004）。

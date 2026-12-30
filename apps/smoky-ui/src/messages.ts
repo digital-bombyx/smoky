@@ -285,6 +285,12 @@ add(
   "Process memory checked for injected modules only: the YARA database isn't downloaded (smoky-cli update-rules)",
   "Память процессов проверена только на внедрённые модули: база YARA не скачана (кнопка — на странице «Обзор»)",
 );
+add("Unsigned programs pretend to be part of Windows ({})", "Программы без подписи выдают себя за часть Windows ({1})");
+add("System utilities run under another name ({})", "Системные утилиты под чужим именем ({1})");
+add("Programs say they are from Microsoft but aren't signed ({})", "Программы называют себя программами Microsoft, но не подписаны ({1})");
+add("Renamed system utilities in protected folders ({})", "Переименованные системные утилиты в защищённых папках ({1})");
+add("Unsigned Microsoft programs in Program Files ({})", "Программы Microsoft без подписи в Program Files ({1})");
+add("No running or autostart programs under a false name", "Программ под чужим именем среди запущенных и в автозапуске нет");
 add("Windows does not check driver signatures: any driver can be loaded into the kernel", "Windows не проверяет подпись драйверов: в ядро можно загрузить любой драйвер");
 add("Test signing mode is on: Windows loads drivers signed with a home-made certificate", "Включён тестовый режим: Windows загружает драйверы, подписанные самодельным сертификатом");
 add("Kernel debugging is on", "Включена отладка ядра");

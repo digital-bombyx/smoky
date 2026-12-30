@@ -1351,6 +1351,17 @@ const categories: Record<string, { ru: string; what: [string, string]; todo?: [s
       "Найдите программу в подробностях находки, проверьте её файл и хэш онлайн; если подтвердится, отключите компьютер от сети, завершите процесс и удалите файл. Совпадение только по сайту или сертификату может быть безобидным: сайты взламывают, а у украденного сертификата есть и настоящий владелец со своими программами.",
     ],
   },
+  "False Identity": {
+    ru: "Чужое имя",
+    what: [
+      "Every program can write in its details that it comes from Microsoft, but only Microsoft can sign it. smoky looks for running and autostart programs that claim to be Microsoft's without a signature, and for system utilities, such as PowerShell, renamed so that nobody notices them.",
+      "Любая программа может указать в своих сведениях, что она от Microsoft, но подписать её может только сама Microsoft. smoky ищет среди запущенных программ и автозапуска те, что называют себя программами Microsoft без подписи, и системные утилиты вроде PowerShell, переименованные, чтобы их не заметили.",
+    ],
+    todo: [
+      "If you don't know where the file came from, scan it, check its hash online and see what starts it. A modified copy of a Windows program that you made yourself is reported too.",
+      "Если не знаете, откуда взялся файл, проверьте его и его хэш онлайн и посмотрите, что его запускает. Изменённая вами копия программы Windows тоже попадёт сюда.",
+    ],
+  },
   "Kernel Protection": {
     ru: "Защита ядра",
     what: [
