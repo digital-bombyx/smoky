@@ -563,11 +563,20 @@ fn policies() -> Vec<ExtensionPolicy> {
 mod tests {
     use super::*;
 
-    fn tmp(name: &str) -> PathBuf {
+    /// Папка теста, которая удаляется вместе со значением.
+    struct TempDir(PathBuf);
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn tmp(name: &str) -> TempDir {
         let d = std::env::temp_dir().join(format!("smoky-br-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        d
+        TempDir(d)
     }
 
     fn write(p: &Path, text: &str) {
@@ -632,7 +641,8 @@ mod tests {
 
     #[test]
     fn chromium_extensions_are_classified() {
-        let root = tmp("chromium");
+        let guard = tmp("chromium");
+        let root = guard.0.clone();
         chrome_profile(&root);
         let all = collect_in(&root);
         assert_eq!(all.len(), 3, "{all:#?}");
@@ -662,7 +672,8 @@ mod tests {
 
     #[test]
     fn firefox_extensions() {
-        let root = tmp("firefox");
+        let guard = tmp("firefox");
+        let root = guard.0.clone();
         let prof = join_win(
             &root,
             r"bob\AppData\Roaming\Mozilla\Firefox\Profiles\abc.default",
@@ -691,7 +702,8 @@ mod tests {
 
     #[test]
     fn credential_files() {
-        let root = tmp("creds");
+        let guard = tmp("creds");
+        let root = guard.0.clone();
         let prof = chrome_profile(&root);
         write(&prof.join("Login Data"), "x");
         write(&join_win(&prof, r"Network\Cookies"), "x");
@@ -727,7 +739,8 @@ mod tests {
 
     #[test]
     fn system_profiles_and_garbage_are_ignored() {
-        let root = tmp("skip");
+        let guard = tmp("skip");
+        let root = guard.0.clone();
         write(
             &join_win(
                 &root,

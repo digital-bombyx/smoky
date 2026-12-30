@@ -254,17 +254,19 @@ pub fn stamp(db_fingerprint: &str, opts: &crate::ScanOptions) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::guard::TempDir;
 
-    fn tmp(name: &str) -> PathBuf {
+    fn tmp(name: &str) -> TempDir {
         let d = std::env::temp_dir().join(format!("smoky-cache-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        d
+        TempDir(d)
     }
 
     #[test]
     fn remembers_until_file_or_stamp_changes() {
-        let d = tmp("basic");
+        let guard = tmp("basic");
+        let d = guard.0.clone();
         let f = d.join("a.txt");
         std::fs::write(&f, "hello").unwrap();
         let store = d.join("cache.bin");
@@ -294,7 +296,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn timestomped_file_is_rescanned() {
-        let d = tmp("stomp");
+        let guard = tmp("stomp");
+        let d = guard.0.clone();
         let f = d.join("a.bin");
         std::fs::write(&f, "AAAA").unwrap();
         let store = d.join("cache.bin");
@@ -329,7 +332,8 @@ mod tests {
 
     #[test]
     fn unchanged_cache_is_not_rewritten_and_garbage_is_empty() {
-        let d = tmp("garbage");
+        let guard = tmp("garbage");
+        let d = guard.0.clone();
         let store = d.join("cache.bin");
         std::fs::write(&store, b"not json at all").unwrap();
         let c = ScanCache::load(&store, "s");

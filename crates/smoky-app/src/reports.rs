@@ -394,6 +394,7 @@ mod tests {
     use super::*;
     use smoky_core::finding::SystemInfo;
     use smoky_core::Finding;
+    use smoky_scanner::store::guard::TempDir;
 
     fn report() -> Report {
         Report {
@@ -413,6 +414,7 @@ mod tests {
     fn save_list_load() {
         let dir = std::env::temp_dir().join(format!("smoky-rep-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        let _guard = TempDir(dir.clone());
         let r = report();
         let p1 = save(&dir, Kind::Triage, &r).unwrap();
         let p2 = save(&dir, Kind::Triage, &r).unwrap();

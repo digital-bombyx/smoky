@@ -994,6 +994,7 @@ pub fn findings(summary: &ScanSummary) -> Vec<Finding> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::guard::TempDir;
 
     #[test]
     fn known_false_positives_are_suppressed() {
@@ -1061,7 +1062,7 @@ reason = "r"
         .unwrap()
     }
 
-    fn dir(name: &str) -> PathBuf {
+    fn dir(name: &str) -> TempDir {
         let d = std::env::temp_dir().join(format!("smoky-scan-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("sub")).unwrap();
@@ -1069,12 +1070,13 @@ reason = "r"
         std::fs::write(d.join("sub").join("bad.bin"), "xx EVIL-PAYLOAD PACKED xx").unwrap();
         std::fs::write(d.join("packed.exe"), "PACKED").unwrap();
         std::fs::write(d.join("big.bin"), vec![0u8; 2048]).unwrap();
-        d
+        TempDir(d)
     }
 
     #[test]
     fn scans_tree_scores_and_skips() {
-        let d = dir("tree");
+        let guard = dir("tree");
+        let d = guard.0.clone();
         let opts = ScanOptions {
             max_file_size: 1024,
             threads: 2,
@@ -1304,7 +1306,8 @@ reason = "r"
                 None
             }
         }
-        let d = dir("panic");
+        let guard = dir("panic");
+        let d = guard.0.clone();
         let s = scan(
             &[d],
             &rules(),
@@ -1324,7 +1327,8 @@ reason = "r"
 
     #[test]
     fn cancel_stops_early() {
-        let d = dir("cancel");
+        let guard = dir("cancel");
+        let d = guard.0.clone();
         let flag = Arc::new(AtomicBool::new(true));
         let opts = ScanOptions {
             cancel: Some(flag),
@@ -1338,7 +1342,8 @@ reason = "r"
 
     #[test]
     fn trusted_signature_lowers_severity() {
-        let d = dir("signed");
+        let guard = dir("signed");
+        let d = guard.0.clone();
         let s = scan(
             &[d],
             &rules(),
@@ -1371,16 +1376,17 @@ reason = "r"
         assert_eq!(severity_with(90, Some(&ms), true), Severity::Alert);
     }
 
-    fn heur_dir(name: &str) -> PathBuf {
+    fn heur_dir(name: &str) -> TempDir {
         let d = std::env::temp_dir().join(format!("smoky-heur-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        d
+        TempDir(d)
     }
 
     #[test]
     fn deceptive_names_are_reported() {
-        let d = heur_dir("names");
+        let guard = heur_dir("names");
+        let d = guard.0.clone();
         std::fs::write(d.join("invoice.pdf.exe"), "just text").unwrap();
         std::fs::write(d.join("setup.1.2.exe"), "just text").unwrap();
         let s = scan(
@@ -1410,7 +1416,8 @@ reason = "r"
 
     #[test]
     fn pe_heuristics_warn_but_never_alert() {
-        let d = heur_dir("pe");
+        let guard = heur_dir("pe");
+        let d = guard.0.clone();
         std::fs::write(d.join("tool.exe"), crate::pe::tests::packed_injector()).unwrap();
         let s = scan(
             std::slice::from_ref(&d),
@@ -1444,7 +1451,8 @@ reason = "r"
     #[test]
     fn archive_contents_are_scanned() {
         use crate::archive::tests::make_zip;
-        let d = heur_dir("zip");
+        let guard = heur_dir("zip");
+        let d = guard.0.clone();
         let inner = make_zip(&[("payload.bin", b"xx EVIL-PAYLOAD xx")]);
         let outer = make_zip(&[
             ("docs/readme.txt", b"hello"),
@@ -1491,7 +1499,8 @@ reason = "r"
     #[test]
     fn builtin_clamav_checks_files_and_archive_entries() {
         use crate::archive::tests::make_zip;
-        let d = heur_dir("clamsig");
+        let guard = heur_dir("clamsig");
+        let d = guard.0.clone();
         let payload = b"xx clamav-test-pattern xx";
         std::fs::write(d.join("plain.bin"), payload).unwrap();
         std::fs::write(d.join("pack.zip"), make_zip(&[("in/x.bin", payload)])).unwrap();
@@ -1528,7 +1537,8 @@ reason = "r"
     #[test]
     fn archive_bomb_is_reported_as_skipped() {
         use crate::archive::tests::make_zip;
-        let d = heur_dir("bomb");
+        let guard = heur_dir("bomb");
+        let d = guard.0.clone();
         let zeros = vec![0u8; 8 * 1024 * 1024];
         std::fs::write(d.join("bomb.zip"), make_zip(&[("zeros.bin", &zeros)])).unwrap();
         let s = scan(
@@ -1547,7 +1557,8 @@ reason = "r"
     #[test]
     fn documents_inside_office_folders_are_checked() {
         use crate::archive::tests::make_zip;
-        let d = heur_dir("altchunk");
+        let guard = heur_dir("altchunk");
+        let d = guard.0.clone();
         let rtf = br"{\rtf1{\object\objupdate{\*\objdata 0105}}}";
         std::fs::write(d.join("a.docx"), make_zip(&[("word/afchunk.rtf", rtf)])).unwrap();
         std::fs::write(
@@ -1570,7 +1581,8 @@ reason = "r"
     #[test]
     fn partly_checked_files_are_visible_and_not_cached() {
         use crate::archive::tests::make_zip;
-        let d = heur_dir("partly");
+        let guard = heur_dir("partly");
+        let d = guard.0.clone();
         let long: Vec<u8> = (0..crate::script::MAX_TEXT as u32 / 8 + 1000)
             .flat_map(|i| format!("{i:07}\n").into_bytes())
             .collect();
@@ -1600,7 +1612,8 @@ reason = "r"
 
     #[test]
     fn cache_skips_unchanged_clean_files_only() {
-        let d = heur_dir("cache");
+        let guard = heur_dir("cache");
+        let d = guard.0.clone();
         std::fs::write(d.join("clean.txt"), "hello").unwrap();
         std::fs::write(d.join("bad.bin"), "EVIL-PAYLOAD").unwrap();
         let cache = Arc::new(crate::cache::ScanCache::load(&d.join("cache.bin"), "s"));
