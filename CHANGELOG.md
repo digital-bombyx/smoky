@@ -12,6 +12,7 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 - Process memory: smoky compares AMSI and event tracing functions, the program header and the entry point code with the files on disk. Protection functions that were switched off and a program whose memory doesn't come from a file (process hollowing) are an ALERT. Works without the YARA database.
 - Kernel protection: driver signature checks turned off are an ALERT; test signing mode and the vulnerable driver blocklist turned off are a WARN; memory integrity or Secure Boot turned off is INFO.
 - Programs under a false name: running and autostart programs that claim to be part of Windows without a signature, and system utilities such as PowerShell running under another name, are an ALERT.
+- File scan: a program with code appended in a writable and executable last section, as file viruses (Sality, Virut, Ramnit) do, is a WARN.
 - PowerShell history check: a ClickFix command pasted straight into the console leaves no trace in the Run dialog, but stays in the history. A command that downloads code and runs it right away is a WARN, one that hides this is an ALERT, a few well-known installers are INFO. Only suspicious commands get into the report, with passwords and tokens masked.
 
 ### Fixed

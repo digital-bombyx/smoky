@@ -742,6 +742,7 @@ reason("Packed or protected: {}", "Упакован или защищён: {1}")
 reason("Writable and executable section: {}", "Секция доступна на запись и исполнение: {1}");
 reason("Entry point outside of all sections", "Точка входа вне всех секций");
 reason("Entry point in non-code section {}", "Точка входа в секции без кода {1}");
+reason("Code appended to an ordinary program in the last section {}: a sign of a file virus", "Код, дописанный в последнюю секцию {1} обычной программы: признак файлового вируса");
 reason("Entry point in the last section {}", "Точка входа в последней секции {1}");
 reason("High-entropy code section: {}", "Секция кода с высокой энтропией: {1}");
 reason("Large encrypted or compressed overlay: {} KB, entropy {}", "Большой зашифрованный или сжатый оверлей: {1} КБ, энтропия {2}");

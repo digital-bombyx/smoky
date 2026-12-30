@@ -192,6 +192,7 @@
 - **内置 EICAR 规则** 即使没有签名库也能工作，方便确认扫描器是否正常。
 - **内置启发式** 同样不需要签名库：
   - *PE 分析：* 按节名识别加壳和保护器、可写可执行节、入口点不在代码节、高熵代码和附加数据、极小的导入表，以及危险的导入组合（注入、进程掏空、键盘记录、LSASS 转储、勒索软件特征）。导入类别在 `rules/default.toml` 的 `[pe]` 中。单个迹象（UPX、安装程序附加数据）不会报告，只有组合才会，并且最高为 WARN，所以启发式永远不会隔离文件。有效签名会降为 INFO。
+  - *文件型病毒：* 程序自身的代码未被改动，但最后一个节变成可写可执行：Sality、Virut 和 Ramnit 就是这样把自己附加到其他程序里的。为 WARN：请用干净的副本替换该文件，smoky 不会修复文件。
   - *欺骗性名称：* 双扩展名（`invoice.pdf.exe`，T1036.007）和从右到左覆盖字符（T1036.002）。
   - *被篡改的签名：* 签名后又被修改、签名与文件不再相符的程序（T1036.001）为 WARN。只验证带内嵌签名的文件，因此对未签名文件没有额外开销。
   - *脚本*（`.ps1`、`.js`、`.vbs`、`.bat`、`.hta` …，包括压缩包内的）：下载并执行、Base64 解码后执行、反射加载、篡改 AMSI 和 Defender、删除卷影副本、窃取凭据。UTF-16 脚本会先解码，反引号/脱字符转义和 `'Down'+'load'` 拆分会先还原。指标及其组合是 `rules/default.toml`（`[scripts]`）中的数据；和 PE 启发式一样最高为 WARN。
@@ -442,6 +443,7 @@ pwsh -File .\scripts\build-portable.ps1
 - **[Glassbox Antivirus Scanner](https://github.com/AlexKorole/glassbox-antivirus)**，作者 AlexKorole（MIT）— 以下检查的思路：被篡改的签名、与系统进程名只差一个字符的名称、内存中没有对应文件的 PE 映像，以及从用户文件夹加载的 DLL。
 - **[SOCFortress Wazuh-Rules](https://github.com/socfortress/Wazuh-Rules)** — ClickFix/FileFix、TypeLib、Dev Drive 检查以及近期攻击活动中命令行技巧的思路（这里的规则是重新编写的）。
 - **[OpenEDR](https://github.com/ComodoSecurity/openedr)** — 少见自启动点列表的思路（未使用其代码）。
+- **[HydraDragonAntivirus](https://github.com/HydraDragonAntivirus/HydraDragonAntivirus)** — 冒名程序、内核保护和文件型病毒检查的思路（未使用其代码）。
 - **[Sanctum](https://github.com/0xflux/Sanctum)** — 查找进程内存中被修改的保护函数的思路（未使用其代码）。
 - 来自另一批开源杀毒软件的思路（未复制代码）：
   - [Vigor-AV](https://github.com/dhehdjebejen-beep/Vigor-AV)：hosts 文件、禁止系统工具的策略、`.exe` 关联、证书黑名单、Office 和 PDF 文档检查；

@@ -316,7 +316,7 @@ packer_sections = [
     [".enigma2", "Enigma"], [".petite", "Petite"], [".nsp0", "NsPack"],
     [".nsp1", "NsPack"], ["pec2", "PECompact"], ["pecompact2", "PECompact"],
     [".packed", "generic packer"], [".boom", "The Boomerang"], [".yp", "Y0da Protector"],
-    [".perplex", "Perplex"], ["mew", "MEW"], [".spack", "Simple Pack"],
+    [".perplex", "Perplex"], [".bind", "SteamStub"], ["mew", "MEW"], [".spack", "Simple Pack"],
 ]
 
 # Возможности по импортам: срабатывает, если совпало не меньше
