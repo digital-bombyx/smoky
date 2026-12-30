@@ -4,6 +4,8 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+## [0.7.1] — 2026-12-31
+
 ### Fixed
 
 - The "nothing found" line of the autostart points check is now at the end of the report, with the other lines of this kind.
@@ -247,7 +249,8 @@ The first release.
 - Quarantine works through a single file handle and expands 8.3 short names before checking the final path.
 - Rule updates are integrity-checked, MCP responses are size-limited, and state files are written atomically.
 
-[Unreleased]: https://github.com/digital-bombyx/smoky/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/digital-bombyx/smoky/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/digital-bombyx/smoky/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/digital-bombyx/smoky/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/digital-bombyx/smoky/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/digital-bombyx/smoky/compare/v0.5.0...v0.5.1
