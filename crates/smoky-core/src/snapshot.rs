@@ -168,6 +168,44 @@ pub struct ComEntry {
     pub dll: String,
 }
 
+/// Вид малоизвестной точки автозапуска.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutostartKind {
+    /// AppInit_DLLs, если их загрузка включена.
+    AppInit,
+    AppCert,
+    /// Пакеты LSA: проверка подлинности, безопасность, фильтры паролей.
+    Lsa,
+    SecurityProvider,
+    PrintMonitor,
+    PrintProvider,
+    Netsh,
+    TimeProvider,
+    /// Сетевой провайдер: получает пароль при входе.
+    NetworkProvider,
+    /// DLL службы, работающей внутри svchost.exe.
+    ServiceDll,
+    /// Профилировщик .NET: путь к DLL или CLSID, если пути нет.
+    Profiler,
+    StartupHook,
+    BootExecute,
+    ActiveSetup,
+    LogonScript,
+    Screensaver,
+}
+
+/// Одна запись малоизвестной точки автозапуска.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutostartPoint {
+    pub kind: AutostartKind,
+    pub key: String,
+    /// Имя значения или подключа.
+    pub name: String,
+    /// Файл или команда с развёрнутыми переменными.
+    pub value: String,
+}
+
 /// Расширенные точки закрепления (аналог `Get-IRExtendedPersistence`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ExtendedPersistence {
@@ -192,6 +230,9 @@ pub struct ExtendedPersistence {
     /// (`HKCU\Software\Classes\TypeLib`).
     #[serde(default)]
     pub typelibs: Vec<TypeLibEntry>,
+    /// Малоизвестные точки автозапуска, вместе со стандартными.
+    #[serde(default)]
+    pub points: Vec<AutostartPoint>,
 }
 
 /// Библиотека типов COM: GUID и путь (`…\{ver}\{lcid}\win32|win64`).

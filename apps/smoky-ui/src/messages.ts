@@ -237,6 +237,17 @@ add("Per-user COM object(s) loading DLL from Temp/Downloads ({})", "COM-объе
 add("Type library {} points to a script instead of a file: {}", "Библиотека типов {1} указывает не на файл, а на скрипт: {2}");
 add("Signed programs load unsigned DLLs from user-writable folders ({})", "Подписанные программы загружают неподписанные DLL из папок, открытых пользователю на запись ({1})");
 add("Command pasted into the {} downloads or hides code: {}", (g) => `Команда, вставленная в ${v(g[1])}, скачивает или прячет код: ${g[2]}`);
+add("Untrusted files load from rarely used autostart points ({})", "Из редких точек автозапуска загружаются файлы, которым нельзя доверять ({1})");
+add("Files in rarely used autostart points need a look ({})", "Файлы в редких точках автозапуска, на которые стоит взглянуть ({1})");
+add("Signed third-party files in rarely used autostart points ({})", "Подписанные сторонние файлы в редких точках автозапуска ({1})");
+add("Nothing suspicious in rarely used autostart points", "В редких точках автозапуска ничего подозрительного");
+add("Autostart commands download or hide code ({})", "Команды автозапуска скачивают или прячут код ({1})");
+add("Autostart commands need a look ({})", "Команды автозапуска, на которые стоит взглянуть ({1})");
+add("Windows keeps the signed-in user's password in memory in plain text (WDigest)", "Windows хранит пароль вошедшего пользователя в памяти открытым текстом (WDigest)");
+add("System proxy is a program on this computer: {}", "Системный прокси — программа на этом компьютере: {1}");
+add("System proxy sends traffic through another computer: {}", "Системный прокси направляет трафик через другой компьютер: {1}");
+add("Proxy settings come from a program on this computer: {}", "Настройки прокси задаёт программа на этом компьютере: {1}");
+add("Proxy settings come from a script at another address: {}", "Настройки прокси задаёт скрипт по чужому адресу: {1}");
 add("PowerShell history: a command downloads code and hides that it runs it: {}", "История PowerShell: команда скачивает код и прячет его запуск: {1}");
 add("PowerShell history: a command from a fake verification page downloads and runs code: {}", "История PowerShell: команда с поддельной страницы проверки скачивает и запускает код: {1}");
 add("PowerShell history: a command runs a web page as a program (mshta): {}", "История PowerShell: команда запускает веб-страницу как программу (mshta): {1}");

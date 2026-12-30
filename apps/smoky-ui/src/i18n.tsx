@@ -1166,6 +1166,39 @@ const categories: Record<string, { ru: string; what: [string, string]; todo?: [s
       "Откройте C:\\Windows\\System32\\drivers\\etc\\hosts от администратора и удалите строки, которых вы не добавляли, затем проверьте компьютер. Такие строки пишут и блокировщики рекламы и телеметрии.",
     ],
   },
+  "Autostart Points": {
+    ru: "Точки автозапуска",
+    what: [
+      "Windows loads programs and DLLs from many little-known places in the registry: sign-in, printing, netsh, services, .NET. Attackers use them because few people look there. An autostart command that downloads or hides code is listed here too.",
+      "Windows загружает программы и DLL из многих малоизвестных мест реестра: вход в систему, печать, netsh, службы, .NET. Туда редко заглядывают, поэтому ими пользуются злоумышленники. Здесь же команды автозапуска, которые скачивают или прячут код.",
+    ],
+    todo: [
+      "Check which program each file belongs to and scan it. Don't delete the registry entry before you know: a wrong change to sign-in or boot entries can stop Windows from starting.",
+      "Выясните, какой программе принадлежит каждый файл, и проверьте его. Не удаляйте запись в реестре, пока не знаете, что это: ошибка в записях входа или загрузки может помешать Windows запуститься.",
+    ],
+  },
+  "Credential Protection": {
+    ru: "Защита паролей",
+    what: [
+      "The old WDigest protocol is turned on. With it Windows keeps your password in memory in plain text, and password stealers can read it. It has been off by default since Windows 8.1.",
+      "Включён старый протокол WDigest. С ним Windows хранит ваш пароль в памяти открытым текстом, и его могут прочитать программы для кражи паролей. Начиная с Windows 8.1 он по умолчанию выключен.",
+    ],
+    todo: [
+      "If you didn't turn it on for an old program, set UseLogonCredential to 0, restart the computer, scan it and change your password.",
+      "Если вы не включали его ради старой программы, поставьте UseLogonCredential = 0, перезагрузите компьютер, проверьте его и смените пароль.",
+    ],
+  },
+  "System Proxy": {
+    ru: "Системный прокси",
+    what: [
+      "Browsers and many programs send traffic through this proxy. A proxy on this computer is usually a VPN client. Whoever runs a proxy elsewhere sees which sites you open and can redirect you.",
+      "Браузеры и многие программы отправляют трафик через этот прокси. Прокси на этом компьютере — обычно VPN-клиент. Владелец чужого прокси видит, какие сайты вы открываете, и может вас перенаправить.",
+    ],
+    todo: [
+      "On a work computer this may be your company's proxy. If you don't recognise the address, turn the proxy off in Settings → Network & internet → Proxy and scan the computer.",
+      "На рабочем компьютере это может быть прокси компании. Если адрес незнаком, выключите прокси в «Параметры → Сеть и Интернет → Прокси» и проверьте компьютер.",
+    ],
+  },
   "System Policies": {
     ru: "Политики",
     what: [

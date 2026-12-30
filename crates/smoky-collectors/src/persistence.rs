@@ -675,6 +675,7 @@ pub fn extended() -> ExtendedPersistence {
         // Собирает `ps_history`: ему нужно сообщить, что файл не прочитан
         ps_history: Vec::new(),
         typelibs: imp::typelibs(),
+        points: crate::autostart::collect(),
     }
 }
 

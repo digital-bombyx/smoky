@@ -6,6 +6,7 @@
 //! тестируется в CI на Linux.
 
 pub mod artifacts;
+pub mod autostart;
 pub mod browsers;
 pub mod config;
 pub mod defense;

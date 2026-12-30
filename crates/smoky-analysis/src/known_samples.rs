@@ -46,7 +46,7 @@ pub fn check(
             add(exe, format!("process {} (PID {})", p.name, p.pid));
         }
     }
-    for (source, entry, exe) in crate::checks::autorun_exes(snapshot) {
+    for (source, entry, exe) in autostart_files(snapshot) {
         add(&exe, format!("{source} {entry}"));
     }
     let mut hits = Vec::new();
@@ -109,7 +109,7 @@ pub fn blocklisted_certs(snapshot: &SystemSnapshot, files: &dyn FileInspector) -
             add(exe, format!("process {} (PID {})", p.name, p.pid));
         }
     }
-    for (source, entry, exe) in crate::checks::autorun_exes(snapshot) {
+    for (source, entry, exe) in autostart_files(snapshot) {
         if !crate::winpath::is_in_system_dirs(&exe, &snapshot.env.system_root) {
             add(&exe, format!("{source} {entry}"));
         }
@@ -145,6 +145,13 @@ pub fn blocklisted_certs(snapshot: &SystemSnapshot, files: &dyn FileInspector) -
     )
     .with_mitre(vec!["T1553.002".into()])
     .with_data(&items)]
+}
+
+/// Программы автозапуска и файлы малоизвестных точек.
+fn autostart_files(snapshot: &SystemSnapshot) -> Vec<(&'static str, String, String)> {
+    let mut all = crate::checks::autorun_exes(snapshot);
+    all.extend(crate::autostart::files(snapshot));
+    all
 }
 
 #[cfg(test)]

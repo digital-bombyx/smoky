@@ -139,7 +139,10 @@ mod win {
     /// подписания.
     const TRUST_E_BAD_DIGEST: i32 = 0x80096010u32 as i32;
     /// BCRYPT_SHA256_ALGORITHM
-    const SHA256_ALG: windows::core::PCWSTR = windows::core::w!("SHA256");
+    const SHA256_ALG: PCWSTR = windows::core::w!("SHA256");
+    /// BCRYPT_SHA1_ALGORITHM: каталоги части драйверов Windows (печать)
+    /// перечисляют файлы только по SHA-1.
+    const SHA1_ALG: PCWSTR = windows::core::w!("SHA1");
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -179,7 +182,10 @@ mod win {
             // файлов — иначе утечка на каждом файле
             data.dwStateAction = WTD_STATEACTION_CLOSE;
             run(&mut data);
-            if let Some(info) = verify_catalog(path, &path_w) {
+            if let Some(info) = [SHA256_ALG, SHA1_ALG]
+                .into_iter()
+                .find_map(|alg| verify_catalog(&path_w, alg))
+            {
                 return info;
             }
             return SignatureInfo {
@@ -273,7 +279,7 @@ mod win {
         }
     }
 
-    fn verify_catalog(path: &str, path_w: &[u16]) -> Option<SignatureInfo> {
+    fn verify_catalog(path_w: &[u16], alg: PCWSTR) -> Option<SignatureInfo> {
         // SAFETY: все ресурсы освобождаются ниже в обратном порядке;
         // буферы живут до конца функции.
         unsafe {
@@ -291,7 +297,7 @@ mod win {
             );
 
             let mut admin = 0isize;
-            CryptCATAdminAcquireContext2(&mut admin, None, SHA256_ALG, None, None).ok()?;
+            CryptCATAdminAcquireContext2(&mut admin, None, alg, None, None).ok()?;
 
             let mut hash_len = 0u32;
             let _ = CryptCATAdminCalcHashFromFileHandle2(admin, file.0, &mut hash_len, None, None);
@@ -354,8 +360,20 @@ mod win {
                 None
             };
             let _ = CryptCATAdminReleaseContext(admin, 0);
-            let _ = path;
             result
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    #[test]
+    fn printer_driver_in_a_sha1_catalog_is_signed() {
+        let file = r"C:\Windows\System32\spool\drivers\x64\3\PrintConfig.dll";
+        // Появляется вместе с первым принтером Windows
+        if std::path::Path::new(file).exists() {
+            let sig = super::verify(file);
+            assert!(sig.trusted && sig.signer.contains("Microsoft"), "{sig:?}");
         }
     }
 }

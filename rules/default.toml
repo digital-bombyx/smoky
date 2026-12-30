@@ -114,7 +114,7 @@ reason = "Encoded command (-enc)"
 points = 4
 
 [[processes.suspicious_args]]
-pattern = 'IEX|Invoke-Expression'
+pattern = '\bIEX\b|Invoke-Expression'
 reason = "IEX / Invoke-Expression"
 points = 4
 
@@ -201,7 +201,7 @@ injection_api = 'CreateRemoteThread|VirtualAllocEx|WriteProcessMemory|NtQueueApc
 cred_access = 'mimikatz|procdump|comsvcs|lsadump|sekurlsa|pwdump|fgdump|wce\.exe'
 security_disabling = 'Set-MpPreference|sc\s+stop.*defender|net\s+stop.*mssec|DisableAntiSpyware'
 proxy_exec_target = 'https?://|\.ps1|\.vbs|\.js|\.hta'
-powershell_suspicious = '-enc|IEX|Invoke-Expression|DownloadString|ExecutionPolicy\s+Bypass'
+powershell_suspicious = '-enc|\bIEX\b|Invoke-Expression|DownloadString|ExecutionPolicy\s+Bypass'
 # Сильный индикатор в командной строке: подписью не подавляется.
 # Вторая часть ловит сокращения -EncodedCommand (-e, -en, -enc …) с
 # base64-аргументом: в IRScout короткий `-enc` у подписанного
