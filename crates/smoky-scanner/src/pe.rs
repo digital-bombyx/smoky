@@ -50,6 +50,19 @@ fn fewer_sections(data: &[u8]) -> Option<Vec<u8>> {
     })
 }
 
+/// Обычный, не сжатый машинный код.
+const PLAIN_CODE_ENTROPY: f64 = 6.9;
+/// Меньше вирус в последнюю секцию не поместится.
+const MIN_APPENDED_BYTES: u32 = 4096;
+
+/// Среди секций нет известных упаковщиков.
+fn packers_absent(names: &[String], rules: &PeRules) -> bool {
+    !names.iter().any(|n| {
+        let n = n.to_lowercase();
+        rules.packer_sections.iter().any(|(s, _)| *s == n)
+    })
+}
+
 /// Признаки PE-файла. `None` — это не PE или он не разбирается.
 pub fn indicators(data: &[u8], rules: &PeRules) -> Option<Vec<Indicator>> {
     if data.len() < 64 || &data[..2] != b"MZ" {
@@ -109,6 +122,40 @@ pub fn indicators(data: &[u8], rules: &PeRules) -> Option<Vec<Indicator>> {
             ),
             mitre: "T1027.002".into(),
         });
+    }
+
+    // Файловый вирус (Sality, Virut, Ramnit) дописывает себя в конец
+    // чужой программы и делает последнюю секцию доступной на запись и
+    // выполнение, а её собственный код остаётся как был. На 30 тысячах
+    // обычных файлов такого сочетания не нашлось. Упаковщик похож, но код
+    // программы у него сжат, а секции часто узнаются по имени.
+    if !truncated && packers_absent(&names, rules) {
+        if let Some((last, rest)) = pe.sections.split_last() {
+            let intact = |s: &goblin::pe::section_table::SectionTable| {
+                s.characteristics & (IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_WRITE)
+                    == IMAGE_SCN_MEM_EXECUTE
+                    && s.size_of_raw_data as usize >= MIN_ENTROPY_BYTES
+                    && raw(data, s.pointer_to_raw_data, s.size_of_raw_data)
+                        .is_some_and(|b| entropy(b) < PLAIN_CODE_ENTROPY)
+            };
+            if last.characteristics & (IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_WRITE)
+                == (IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_WRITE)
+                && last.size_of_raw_data >= MIN_APPENDED_BYTES
+                && rest
+                    .iter()
+                    .find(|s| s.characteristics & IMAGE_SCN_MEM_EXECUTE != 0)
+                    .is_some_and(intact)
+            {
+                out.push(Indicator {
+                    score: 55,
+                    reason: format!(
+                        "Code appended to an ordinary program in the last section {}: a sign of a file virus",
+                        names.last().map_or("", String::as_str)
+                    ),
+                    mitre: "T1554".into(),
+                });
+            }
+        }
     }
 
     // Секции, доступные одновременно на запись и исполнение
@@ -528,6 +575,41 @@ pub(crate) mod tests {
                 "CreateRemoteThread",
             ],
         )
+    }
+
+    #[test]
+    fn code_appended_to_a_program() {
+        const RX: u32 = 0x6000_0020;
+        const RWX: u32 = 0xE200_0060;
+        // Код с невысокой энтропией и сжатый (псевдослучайный)
+        let plain: Vec<u8> = (0..0x8000u32).map(|i| (i % 50) as u8).collect();
+        let mut x = 1u32;
+        let packed: Vec<u8> = (0..0x8000)
+            .map(|_| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (x >> 24) as u8
+            })
+            .collect();
+        let found = |code: &[u8], last: &'static str, flags: u32, entry: usize| {
+            let sec = |name, characteristics, data: &[u8]| Sec {
+                name,
+                characteristics,
+                data: data.to_vec(),
+            };
+            let secs = [sec(".text", RX, code), sec(last, flags, &packed)];
+            let data = build_pe(&secs, entry, &[]);
+            let rules = Rules::builtin();
+            let m = heuristic_match(&data, &rules.pe)?;
+            m.description.contains("file virus").then_some(m.score)
+        };
+        for entry in [0, 1] {
+            let score = found(&plain, ".reloc", RWX, entry).unwrap();
+            assert!((50..80).contains(&score), "{score}");
+        }
+        assert_eq!(found(&plain, ".reloc", 0x4200_0040, 0), None);
+        // Упаковщик: код программы сжат или секция известна по имени
+        assert_eq!(found(&packed, ".data2", RWX, 1), None);
+        assert_eq!(found(&plain, ".bind", RWX, 1), None);
     }
 
     #[test]

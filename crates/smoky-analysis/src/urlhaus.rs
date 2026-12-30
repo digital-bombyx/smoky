@@ -168,6 +168,9 @@ pub fn check(snapshot: &SystemSnapshot, files: &dyn FileInspector, iocs: &IocSet
     for c in &snapshot.persistence.typed_paths {
         cmd("Explorer address bar", c);
     }
+    for c in &snapshot.persistence.ps_history {
+        cmd("PowerShell history", c);
+    }
     for p in &snapshot.processes {
         cmd(&format!("process {} (PID {})", p.name, p.pid), &p.cmdline);
     }

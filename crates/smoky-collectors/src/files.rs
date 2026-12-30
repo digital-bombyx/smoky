@@ -63,9 +63,93 @@ impl FileInspector for WinFiles {
         }
     }
 
+    fn version(&self, path: &str) -> Option<smoky_core::snapshot::VersionInfo> {
+        version(path)
+    }
+
     fn zone(&self, path: &str) -> Option<smoky_core::motw::ZoneInfo> {
         smoky_core::motw::read(path)
     }
+}
+
+/// Сведения о версии из ресурсов файла. `None` — их нет.
+#[cfg(windows)]
+pub fn version(path: &str) -> Option<smoky_core::snapshot::VersionInfo> {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::Storage::FileSystem::{
+        GetFileVersionInfoExW, GetFileVersionInfoSizeExW, VerQueryValueW, FILE_VER_GET_NEUTRAL,
+    };
+    let file = HSTRING::from(path);
+    let mut unused = 0u32;
+    // SAFETY: размер буфера — тот, что назвала сама Windows.
+    let data = unsafe {
+        let size = GetFileVersionInfoSizeExW(FILE_VER_GET_NEUTRAL, &file, &mut unused);
+        if size == 0 {
+            return None;
+        }
+        let mut data = vec![0u8; size as usize];
+        GetFileVersionInfoExW(
+            FILE_VER_GET_NEUTRAL,
+            &file,
+            None,
+            size,
+            data.as_mut_ptr().cast(),
+        )
+        .ok()?;
+        data
+    };
+    let query = |block: &str| -> Option<(*const u16, usize)> {
+        let mut at = std::ptr::null_mut();
+        let mut len = 0u32;
+        // SAFETY: data живёт дольше указателя, который возвращает запрос.
+        let ok = unsafe {
+            VerQueryValueW(
+                data.as_ptr().cast(),
+                PCWSTR(HSTRING::from(block).as_ptr()),
+                &mut at,
+                &mut len,
+            )
+        };
+        (ok.as_bool() && !at.is_null()).then_some((at as *const u16, len as usize))
+    };
+    // Языки, которые называет сам файл, затем обычные английские
+    let mut languages = Vec::new();
+    if let Some((at, bytes)) = query(r"\VarFileInfo\Translation") {
+        for i in 0..(bytes / 4).min(16) {
+            // SAFETY: Windows вернула длину блока в байтах, читаем внутри неё.
+            let (lang, page) = unsafe {
+                (
+                    at.add(i * 2).read_unaligned(),
+                    at.add(i * 2 + 1).read_unaligned(),
+                )
+            };
+            languages.push(format!("{lang:04x}{page:04x}"));
+        }
+    }
+    languages.extend(["040904b0", "040904e4", "000004b0"].map(String::from));
+    let text = |name: &str| {
+        languages
+            .iter()
+            .find_map(|l| {
+                let (at, len) = query(&format!(r"\StringFileInfo\{l}\{name}"))?;
+                // SAFETY: длина в символах получена вместе с указателем.
+                let chars = unsafe { std::slice::from_raw_parts(at, len) };
+                let end = chars.iter().position(|c| *c == 0).unwrap_or(len);
+                let s = String::from_utf16_lossy(&chars[..end]).trim().to_string();
+                (!s.is_empty()).then_some(s)
+            })
+            .unwrap_or_default()
+    };
+    Some(smoky_core::snapshot::VersionInfo {
+        company: text("CompanyName"),
+        product: text("ProductName"),
+        original_name: text("OriginalFilename"),
+    })
+}
+
+#[cfg(not(windows))]
+pub fn version(_path: &str) -> Option<smoky_core::snapshot::VersionInfo> {
+    None
 }
 
 /// SHA-256 файла в верхнем регистре hex (как Get-FileHash).
@@ -139,7 +223,10 @@ mod win {
     /// подписания.
     const TRUST_E_BAD_DIGEST: i32 = 0x80096010u32 as i32;
     /// BCRYPT_SHA256_ALGORITHM
-    const SHA256_ALG: windows::core::PCWSTR = windows::core::w!("SHA256");
+    const SHA256_ALG: PCWSTR = windows::core::w!("SHA256");
+    /// BCRYPT_SHA1_ALGORITHM: каталоги части драйверов Windows (печать)
+    /// перечисляют файлы только по SHA-1.
+    const SHA1_ALG: PCWSTR = windows::core::w!("SHA1");
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -179,7 +266,10 @@ mod win {
             // файлов — иначе утечка на каждом файле
             data.dwStateAction = WTD_STATEACTION_CLOSE;
             run(&mut data);
-            if let Some(info) = verify_catalog(path, &path_w) {
+            if let Some(info) = [SHA256_ALG, SHA1_ALG]
+                .into_iter()
+                .find_map(|alg| verify_catalog(&path_w, alg))
+            {
                 return info;
             }
             return SignatureInfo {
@@ -273,7 +363,7 @@ mod win {
         }
     }
 
-    fn verify_catalog(path: &str, path_w: &[u16]) -> Option<SignatureInfo> {
+    fn verify_catalog(path_w: &[u16], alg: PCWSTR) -> Option<SignatureInfo> {
         // SAFETY: все ресурсы освобождаются ниже в обратном порядке;
         // буферы живут до конца функции.
         unsafe {
@@ -291,7 +381,7 @@ mod win {
             );
 
             let mut admin = 0isize;
-            CryptCATAdminAcquireContext2(&mut admin, None, SHA256_ALG, None, None).ok()?;
+            CryptCATAdminAcquireContext2(&mut admin, None, alg, None, None).ok()?;
 
             let mut hash_len = 0u32;
             let _ = CryptCATAdminCalcHashFromFileHandle2(admin, file.0, &mut hash_len, None, None);
@@ -354,8 +444,33 @@ mod win {
                 None
             };
             let _ = CryptCATAdminReleaseContext(admin, 0);
-            let _ = path;
             result
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    #[test]
+    fn version_info_of_a_windows_file() {
+        let v = super::version(r"C:\Windows\System32\cmd.exe").unwrap();
+        assert_eq!(v.company, "Microsoft Corporation");
+        assert!(v.product.contains("Operating System"), "{v:?}");
+        assert!(
+            v.original_name.to_lowercase().starts_with("cmd.exe"),
+            "{v:?}"
+        );
+        assert!(super::version(r"C:\Windows\win.ini").is_none());
+        assert!(super::version(r"C:\no\such.exe").is_none());
+    }
+
+    #[test]
+    fn printer_driver_in_a_sha1_catalog_is_signed() {
+        let file = r"C:\Windows\System32\spool\drivers\x64\3\PrintConfig.dll";
+        // Появляется вместе с первым принтером Windows
+        if std::path::Path::new(file).exists() {
+            let sig = super::verify(file);
+            assert!(sig.trusted && sig.signer.contains("Microsoft"), "{sig:?}");
         }
     }
 }

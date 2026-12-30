@@ -49,8 +49,8 @@ mod imp {
     use super::*;
     use serde::Deserialize;
     use smoky_core::snapshot::{
-        DefenderAllowedThreat, DefenderExclusions, DefenderStatus, FirewallProfile, RdpInfo,
-        WmiBinding, WmiConsumer, WmiFilter,
+        DefenderAllowedThreat, DefenderExclusions, DefenderStatus, FirewallProfile,
+        KernelProtection, RdpInfo, WmiBinding, WmiConsumer, WmiFilter,
     };
     use winreg::enums::HKEY_LOCAL_MACHINE;
     use winreg::RegKey;
@@ -577,6 +577,62 @@ mod imp {
             firewall_products: security_center("FirewallProduct"),
             firewall_inbound_allow: firewall_inbound_allow(),
             dev_drive_av_blocked: dev_drive_av_blocked(),
+            kernel: Some(kernel_protection()),
+        }
+    }
+
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQuerySystemInformation(
+            class: i32,
+            info: *mut std::ffi::c_void,
+            length: u32,
+            returned: *mut u32,
+        ) -> i32;
+    }
+
+    /// Состояние защиты ядра. Прав администратора не требует.
+    fn kernel_protection() -> KernelProtection {
+        const SYSTEM_CODE_INTEGRITY: i32 = 103;
+        const SYSTEM_SECURE_BOOT: i32 = 145;
+        let mut returned = 0u32;
+        // Первое поле — размер структуры, второе — флаги
+        let mut ci = [8u32, 0];
+        // SAFETY: размер буфера передан верно, буфер живёт до конца вызова.
+        let ci_read = unsafe {
+            NtQuerySystemInformation(
+                SYSTEM_CODE_INTEGRITY,
+                ci.as_mut_ptr().cast(),
+                8,
+                &mut returned,
+            )
+        } >= 0;
+        // Включён ли Secure Boot и умеет ли его компьютер
+        let mut boot = [0u8; 2];
+        // SAFETY: то же.
+        let boot_read = unsafe {
+            NtQuerySystemInformation(
+                SYSTEM_SECURE_BOOT,
+                boot.as_mut_ptr().cast(),
+                2,
+                &mut returned,
+            )
+        } >= 0;
+        let control = |key: &str, name: &str| {
+            RegKey::predef(HKEY_LOCAL_MACHINE)
+                .open_subkey(format!(r"SYSTEM\CurrentControlSet\Control\{key}"))
+                .and_then(|k| k.get_value::<u32, _>(name))
+                .ok()
+        };
+        KernelProtection {
+            code_integrity: ci_read.then_some(ci[1]),
+            driver_blocklist: control(r"CI\Config", "VulnerableDriverBlocklistEnable"),
+            memory_integrity_set: control(
+                r"DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity",
+                "Enabled",
+            ),
+            secure_boot: boot_read.then_some(boot[0] != 0),
+            secure_boot_capable: boot_read.then_some(boot[1] != 0),
         }
     }
 

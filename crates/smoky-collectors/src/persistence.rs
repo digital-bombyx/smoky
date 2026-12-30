@@ -444,7 +444,7 @@ fn modified(meta: &std::fs::Metadata) -> Option<DateTime<Local>> {
 /// Переменная окружения проверяемого пользователя: APPDATA и USERPROFILE
 /// при UAC «через плечо» берутся из его профиля, а не из профиля
 /// администратора, от которого работает процесс.
-fn env(name: &str) -> Option<String> {
+pub(crate) fn env(name: &str) -> Option<String> {
     if let Some(profile) = crate::system::target_user_profile() {
         match name {
             "USERPROFILE" => return Some(profile),
@@ -672,7 +672,10 @@ pub fn extended() -> ExtendedPersistence {
         com: imp::com(),
         run_mru: imp::run_mru(),
         typed_paths: imp::typed_paths(),
+        // Собирает `ps_history`: ему нужно сообщить, что файл не прочитан
+        ps_history: Vec::new(),
         typelibs: imp::typelibs(),
+        points: crate::autostart::collect(),
     }
 }
 

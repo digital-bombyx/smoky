@@ -5,6 +5,7 @@
 //! тестируется на любой ОС. Сбор данных живёт в `smoky-collectors`,
 //! анализ — в `smoky-analysis`.
 
+pub mod command;
 pub mod community;
 pub mod entropy;
 pub mod filename;

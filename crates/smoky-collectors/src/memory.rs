@@ -104,3 +104,137 @@ pub fn for_each_exec_region(
 ) -> Result<(), String> {
     Err("только в Windows".into())
 }
+
+/// Модуль процесса: путь, адрес, размер.
+pub type ModuleRange = (String, u64, u64);
+
+/// Процесс, открытый для чтения памяти.
+#[cfg(windows)]
+pub struct ProcessMemory {
+    handle: windows::Win32::Foundation::HANDLE,
+    /// Загруженные модули; первый — сама программа.
+    pub modules: Vec<ModuleRange>,
+}
+
+#[cfg(windows)]
+impl ProcessMemory {
+    /// `None` — нет прав, процесс защищён или уже закрылся.
+    pub fn open(pid: u32) -> Option<Self> {
+        use windows::Win32::Foundation::HMODULE;
+        use windows::Win32::System::ProcessStatus::{
+            EnumProcessModulesEx, GetModuleFileNameExW, GetModuleInformation, LIST_MODULES_ALL,
+            MODULEINFO,
+        };
+        use windows::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
+        };
+        // SAFETY: обычный вызов WinAPI; дескриптор закрывает Drop.
+        let handle =
+            unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid) }.ok()?;
+        let mut p = Self {
+            handle,
+            modules: Vec::new(),
+        };
+        let mut mods = vec![HMODULE::default(); 2048];
+        let mut needed = 0u32;
+        // SAFETY: размер буфера передан, буфер живёт до конца вызова.
+        unsafe {
+            EnumProcessModulesEx(
+                handle,
+                mods.as_mut_ptr(),
+                std::mem::size_of_val(mods.as_slice()) as u32,
+                &mut needed,
+                LIST_MODULES_ALL,
+            )
+        }
+        .ok()?;
+        mods.truncate(needed as usize / std::mem::size_of::<HMODULE>());
+        for m in mods {
+            let mut buf = [0u16; 1024];
+            let mut info = MODULEINFO::default();
+            // SAFETY: handle открыт, буферы нужного размера.
+            let (len, known) = unsafe {
+                (
+                    GetModuleFileNameExW(Some(handle), Some(m), &mut buf) as usize,
+                    GetModuleInformation(
+                        handle,
+                        m,
+                        &mut info,
+                        std::mem::size_of::<MODULEINFO>() as u32,
+                    )
+                    .is_ok(),
+                )
+            };
+            let path = String::from_utf16_lossy(&buf[..len.min(buf.len())]);
+            let path = path.strip_prefix(r"\\?\").unwrap_or(&path).to_string();
+            let size = if known { info.SizeOfImage } else { 0 };
+            p.modules.push((path, m.0 as u64, u64::from(size)));
+        }
+        (!p.modules.is_empty()).then_some(p)
+    }
+
+    /// До `len` байт по адресу; пусто — адрес недоступен.
+    pub fn read(&self, addr: u64, len: usize) -> Vec<u8> {
+        use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+        let mut buf = vec![0u8; len];
+        let mut read = 0usize;
+        // SAFETY: читаем чужую память в свой буфер длиной len.
+        let _ = unsafe {
+            ReadProcessMemory(
+                self.handle,
+                addr as *const _,
+                buf.as_mut_ptr().cast(),
+                len,
+                Some(&mut read),
+            )
+        };
+        buf.truncate(read);
+        buf
+    }
+
+    /// Память по адресу — отображение файла программы.
+    pub fn is_image(&self, addr: u64) -> Option<bool> {
+        use windows::Win32::System::Memory::{
+            VirtualQueryEx, MEMORY_BASIC_INFORMATION, MEM_COMMIT, MEM_IMAGE,
+        };
+        let mut mbi = MEMORY_BASIC_INFORMATION::default();
+        // SAFETY: размер структуры передан верно.
+        let n = unsafe {
+            VirtualQueryEx(
+                self.handle,
+                Some(addr as *const _),
+                &mut mbi,
+                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
+        };
+        (n != 0 && mbi.State == MEM_COMMIT).then_some(mbi.Type == MEM_IMAGE)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ProcessMemory {
+    fn drop(&mut self) {
+        // SAFETY: дескриптор получен от OpenProcess и закрывается один раз.
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(self.handle);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub struct ProcessMemory {
+    pub modules: Vec<ModuleRange>,
+}
+
+#[cfg(not(windows))]
+impl ProcessMemory {
+    pub fn open(_pid: u32) -> Option<Self> {
+        None
+    }
+    pub fn read(&self, _addr: u64, _len: usize) -> Vec<u8> {
+        Vec::new()
+    }
+    pub fn is_image(&self, _addr: u64) -> Option<bool> {
+        None
+    }
+}

@@ -103,7 +103,11 @@
 - 非标准的计划任务和服务。运行已签名程序的任务与未签名的分开列出。
 - 每个已登录用户的 Run/RunOnce（需要管理员权限），附带注册表键最后修改时间；Winlogon Shell/Userinit、IFEO 劫持（能区分任务管理器替代品、遥测调整和真正的劫持）、通过 IFEO 注入的 Application Verifier DLL、SilentProcessExit 监视器。
 - 自启动目标：名称具有欺骗性的程序（`invoice.pdf.exe`、从右到左覆盖字符）或冒充系统文件名称的程序（`scvhost.exe`）、签名后被修改的程序，以及指向不存在文件的条目。如果缺失的文件位于普通用户可写的文件夹中，则为 WARN：任何程序都能在那里放一个文件，而 Windows 会去启动它（T1574）。
+- 冒名程序（正在运行的和自启动的）：位于 Windows 和 Program Files 之外、自称属于 Windows 却没有签名的程序为 ALERT；仅把 Microsoft 写成作者的为 WARN。以其他名称运行的系统工具（PowerShell、cmd、mshta）或 AutoIt 为 ALERT，在受保护文件夹中为 WARN。
+- 少见的自启动点：AppInit 和 AppCert DLL、LSA 包、安全与网络提供程序（登录时能看到密码）、打印监视器、netsh 模块、时间提供程序、服务 DLL、.NET 分析器和启动钩子、Active Setup、BootExecute、登录脚本和屏幕保护程序。跳过 Windows 自带文件，其余按签名和所在文件夹评估：位于 Windows 和 Program Files 之外的未签名文件，或能看到密码的未签名文件，为 ALERT。
+- Run 键、服务、Active Setup 和登录脚本中的命令：下载或隐藏代码为 ALERT，通过系统工具运行脚本为 WARN。
 - ClickFix 和 FileFix：伪造的“我不是机器人”或“打开文档”页面诱使用户把命令粘贴到“运行”对话框（Win+R）或资源管理器地址栏。Windows 会记住这些命令；启动 PowerShell、mshta、curl 或 cmd 并带有下载、编码命令、隐藏窗口或伪造验证注释的命令为 ALERT（T1204.004）。
+- PowerShell 历史记录：直接粘贴到控制台的同类命令。下载后立即运行（`irm … | iex`）为 WARN，隐藏运行方式的（`&('i'+'e'+'x')`）为 ALERT，知名安装程序为 INFO。报告中只包含可疑命令，密码和令牌会被遮盖。Windows 不保存在 `cmd` 中输入的命令，因此无法检查。
 - 启动文件夹中的脚本、PowerShell 配置文件、DLL 位于 Temp/Downloads 的 HKCU COM 对象、指向脚本或网址而不是文件的用户类型库（ALERT，T1546.015）。会解析启动文件夹中的快捷方式（`.lnk` 格式：目标、参数、窗口模式），因此能发现以最小化窗口运行 PowerShell 或 `cmd` 的快捷方式。
 - Mark of the Web：Run 项或启动项运行的是从互联网下载的文件时为 WARN，并给出下载地址。文件扫描的检测结果也会显示文件来源。
 - U 盘：带命令的 `autorun.inf` 为 WARN；U 盘根目录下启动 `cmd`/`wscript`/`rundll32` 或隐藏文件的快捷方式为 WARN，如果启动的是隐藏文件夹里的程序（U 盘蠕虫的典型手法：文档被隐藏，一个外观相同的快捷方式运行蠕虫），则为 ALERT（T1091）。
@@ -124,12 +128,13 @@
 ### 🛡️ 系统防护
 
 - **Defender：** 实时防护、篡改防护、病毒库时效、排除项、允许的威胁（"在设备上允许"会放行以该名称检测到的所有文件；恶意软件名称为 ALERT）。如果安全中心里注册了第三方杀毒软件，Defender 关闭不会被标记。禁止杀毒软件扫描开发驱动器（Dev Drive）为 WARN：其中的文件会绕过实时防护。
+- **内核保护：** 驱动程序签名检查被关闭为 ALERT（状态由内核自身报告，因此运行中被关闭也能发现）；测试签名模式以及被关闭的 Microsoft 易受攻击驱动程序阻止列表为 WARN；内存完整性（HVCI）或安全启动关闭为 INFO。
 - **事件日志，最近 24 小时：** 密码暴力破解、新建用户账户、安全日志被清除、关键事件汇总。
 - **用 Sigma 规则检查事件日志，最近 7 天：** 用 [SigmaHQ](https://github.com/SigmaHQ/sigma) Core 规则包（约 1100 条 high 和 critical 级规则）检查 Windows 事件日志（Security、System、PowerShell、Defender、任务计划程序、已安装时的 Sysmon 等）。即使程序事后清理了自己，也能发现已经发生过的事：编码的 PowerShell、黑客工具服务、被清除的日志、Defender 的检测记录。critical 规则为 ALERT，high 为 WARN；每条发现都会给出规则、作者和已知误报，并附最多 20 个事件。用 `update-sigma` 或概览页上的按钮下载规则；转换器来自 [Chainsaw](https://github.com/WithSecureLabs/chainsaw)。没有 Sysmon 时，进程类规则使用事件 4688，而 Windows 默认不记录它：汇总发现会说明你的日志缺少哪些记录，而"设置 → Windows 日志记录"可以一键开启这些记录（带命令行的进程创建、PowerShell 脚本块、计划任务审核；通过 UAC）。之前的设置会被保存，"恢复原样"会准确地还原它们。在规则文件的 `[sigma]` 中设置时间窗口并关闭吵闹的规则；`--no-sigma` 跳过这一步。
 - **关联规则：** 有些攻击只能从多个事件的组合中看出来，所以 smoky 自带了 [Sigma 关联规则](crates/smoky-sigma/rules/correlations.yml)：密码猜测（10 分钟内同一地址 20 次网络或 RDP 登录失败）以及随后的成功登录（ALERT）、密码喷洒（同一地址尝试 10 个用户名）、新账户被加入 Administrators 组、一小时内创建又删除的账户、安装服务后清除 Security 日志（ALERT）、Defender 检测到威胁后实时保护被关闭、几分钟内创建又删除的计划任务。引擎遵循 Sigma 关联规范（`event_count`、`value_count`、`temporal`、`temporal_ordered`、`group-by`、`aliases`、关联链），因此一旦下载的规则包中包含 SigmaHQ 关联规则，它们也能生效（Core 目前还没有）。和其他规则一样，可以在 `skip_ids` 中按 id 关闭。
 - **来自另一台计算机的事件日志文件：** 同样的规则也能检查 `.evtx` 文件，例如从你正在帮助的计算机上复制来的日志（在那台计算机上以管理员身份运行 `wevtutil epl Security Security.evtx`，或复制 `C:\Windows\System32\winevt\Logs`），或本机的归档日志。读取每个文件中的全部事件，不受 7 天窗口限制，也不需要管理员权限。应用中："系统检查" → "来自另一台计算机的事件日志"；命令行：`smoky-cli logs <文件和文件夹>`。结果保存在 `scans\Log_Scan_<日期_时间>\scan.json`。
 - **配置：** RDP 和 NLA、Administrators 组成员、内置 Administrator、Windows 防火墙配置文件（能识别第三方防火墙），以及为 Temp、Downloads 和 AppData 中的程序放行入站连接的规则。
-- **系统设置：** hosts 文件（屏蔽杀毒软件和 Windows 更新的域名为 WARN；把杀毒软件、更新、银行或账户域名指向其他地址为 ALERT）、禁止任务管理器、注册表编辑器或命令提示符的策略、被关闭或设为不询问的 UAC、为绕过 UAC 准备的注册表项（fodhelper、eventvwr、wsreset）、被修改的 `.exe` 关联。Windows 更新：未安装的安全更新、超过 30 天未检查更新、更新服务被关闭、待重启；数据来自更新代理的本地数据，不发送任何内容。
+- **系统设置：** hosts 文件（屏蔽杀毒软件和 Windows 更新的域名为 WARN；把杀毒软件、更新、银行或账户域名指向其他地址为 ALERT）、禁止任务管理器、注册表编辑器或命令提示符的策略、被关闭或设为不询问的 UAC、为绕过 UAC 准备的注册表项（fodhelper、eventvwr、wsreset）、被修改的 `.exe` 关联、以明文保存在内存中的密码（WDigest）、指向其他计算机的系统代理。Windows 更新：未安装的安全更新、超过 30 天未检查更新、更新服务被关闭、待重启；数据来自更新代理的本地数据，不发送任何内容。
 
 ### 🪞 自检
 
@@ -187,6 +192,7 @@
 - **内置 EICAR 规则** 即使没有签名库也能工作，方便确认扫描器是否正常。
 - **内置启发式** 同样不需要签名库：
   - *PE 分析：* 按节名识别加壳和保护器、可写可执行节、入口点不在代码节、高熵代码和附加数据、极小的导入表，以及危险的导入组合（注入、进程掏空、键盘记录、LSASS 转储、勒索软件特征）。导入类别在 `rules/default.toml` 的 `[pe]` 中。单个迹象（UPX、安装程序附加数据）不会报告，只有组合才会，并且最高为 WARN，所以启发式永远不会隔离文件。有效签名会降为 INFO。
+  - *文件型病毒：* 程序自身的代码未被改动，但最后一个节变成可写可执行：Sality、Virut 和 Ramnit 就是这样把自己附加到其他程序里的。为 WARN：请用干净的副本替换该文件，smoky 不会修复文件。
   - *欺骗性名称：* 双扩展名（`invoice.pdf.exe`，T1036.007）和从右到左覆盖字符（T1036.002）。
   - *被篡改的签名：* 签名后又被修改、签名与文件不再相符的程序（T1036.001）为 WARN。只验证带内嵌签名的文件，因此对未签名文件没有额外开销。
   - *脚本*（`.ps1`、`.js`、`.vbs`、`.bat`、`.hta` …，包括压缩包内的）：下载并执行、Base64 解码后执行、反射加载、篡改 AMSI 和 Defender、删除卷影副本、窃取凭据。UTF-16 脚本会先解码，反引号/脱字符转义和 `'Down'+'load'` 拆分会先还原。指标及其组合是 `rules/default.toml`（`[scripts]`）中的数据；和 PE 启发式一样最高为 WARN。
@@ -214,6 +220,8 @@
 - 限制：每个区域 16 MB，每个进程 128 MB，每个区域 5 秒；进程并行扫描。
 - 命中会附带 MITRE T1055（进程注入）和 T1620（反射代码加载）。严重级别取决于规则分数。
 - **没有文件的完整程序模块。** 私有可执行内存中的 PE 映像（`MZ` 和 `PE` 头）即使没有规则命中也为 WARN：反射式 DLL 加载和进程掏空就是这样的。浏览器和其他即时编译代码的程序（`rules/default.toml` 中的 `jit_processes`）只为 INFO。同时可写可执行的区域会在详情中计数，但本身不算发现。
+- **在内存中被关闭的保护。** 对每个能打开的进程，把 `amsi.dll` 的函数（杀毒软件通过它们查看脚本）和 `ntdll.dll` 的事件跟踪函数与磁盘上的文件对比。函数被改成什么都不做为 ALERT；AMSI 的其他改动为 WARN；事件跟踪被重定向为 INFO，因为杀毒软件和反作弊程序也会这样做。程序加载了自带的 `amsi.dll` 为 WARN。
+- **被替换的程序（process hollowing）。** 程序内存并非来自文件为 ALERT；程序头或入口点代码与文件不一致为 WARN。启动后又更新过的程序不做对比，报告中会给出数量。
 - 没有下载签名库时只检查模块。用 `--no-memory` 关闭。
 
 ### 🌐 哈希信誉
@@ -434,6 +442,9 @@ pwsh -File .\scripts\build-portable.ps1
 - **[goblin](https://github.com/m4b/goblin)**（MIT）— 用于静态文件启发式的 PE 解析。
 - **[Glassbox Antivirus Scanner](https://github.com/AlexKorole/glassbox-antivirus)**，作者 AlexKorole（MIT）— 以下检查的思路：被篡改的签名、与系统进程名只差一个字符的名称、内存中没有对应文件的 PE 映像，以及从用户文件夹加载的 DLL。
 - **[SOCFortress Wazuh-Rules](https://github.com/socfortress/Wazuh-Rules)** — ClickFix/FileFix、TypeLib、Dev Drive 检查以及近期攻击活动中命令行技巧的思路（这里的规则是重新编写的）。
+- **[OpenEDR](https://github.com/ComodoSecurity/openedr)** — 少见自启动点列表的思路（未使用其代码）。
+- **[HydraDragonAntivirus](https://github.com/HydraDragonAntivirus/HydraDragonAntivirus)** — 冒名程序、内核保护和文件型病毒检查的思路（未使用其代码）。
+- **[Sanctum](https://github.com/0xflux/Sanctum)** — 查找进程内存中被修改的保护函数的思路（未使用其代码）。
 - 来自另一批开源杀毒软件的思路（未复制代码）：
   - [Vigor-AV](https://github.com/dhehdjebejen-beep/Vigor-AV)：hosts 文件、禁止系统工具的策略、`.exe` 关联、证书黑名单、Office 和 PDF 文档检查；
   - [adatech-antivirus](https://github.com/adamu3k/adatech-antivirus)：hosts 文件、Office 文档中宏指标的组合；

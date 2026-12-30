@@ -168,6 +168,44 @@ pub struct ComEntry {
     pub dll: String,
 }
 
+/// Вид малоизвестной точки автозапуска.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutostartKind {
+    /// AppInit_DLLs, если их загрузка включена.
+    AppInit,
+    AppCert,
+    /// Пакеты LSA: проверка подлинности, безопасность, фильтры паролей.
+    Lsa,
+    SecurityProvider,
+    PrintMonitor,
+    PrintProvider,
+    Netsh,
+    TimeProvider,
+    /// Сетевой провайдер: получает пароль при входе.
+    NetworkProvider,
+    /// DLL службы, работающей внутри svchost.exe.
+    ServiceDll,
+    /// Профилировщик .NET: путь к DLL или CLSID, если пути нет.
+    Profiler,
+    StartupHook,
+    BootExecute,
+    ActiveSetup,
+    LogonScript,
+    Screensaver,
+}
+
+/// Одна запись малоизвестной точки автозапуска.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutostartPoint {
+    pub kind: AutostartKind,
+    pub key: String,
+    /// Имя значения или подключа.
+    pub name: String,
+    /// Файл или команда с развёрнутыми переменными.
+    pub value: String,
+}
+
 /// Расширенные точки закрепления (аналог `Get-IRExtendedPersistence`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ExtendedPersistence {
@@ -184,10 +222,17 @@ pub struct ExtendedPersistence {
     /// (`Explorer\TypedPaths`): так работает FileFix.
     #[serde(default)]
     pub typed_paths: Vec<String>,
+    /// Подозрительные команды из истории PowerShell (PSReadLine). Вся
+    /// история сюда не попадает: в ней бывают пароли и личное.
+    #[serde(default)]
+    pub ps_history: Vec<String>,
     /// Библиотеки типов, зарегистрированные для пользователя
     /// (`HKCU\Software\Classes\TypeLib`).
     #[serde(default)]
     pub typelibs: Vec<TypeLibEntry>,
+    /// Малоизвестные точки автозапуска, вместе со стандартными.
+    #[serde(default)]
+    pub points: Vec<AutostartPoint>,
 }
 
 /// Библиотека типов COM: GUID и путь (`…\{ver}\{lcid}\win32|win64`).
@@ -318,6 +363,22 @@ pub struct DefenseConfig {
     /// `FilterManager\FltmgrDevDriveAllowAntivirusFilter` = 0.
     #[serde(default)]
     pub dev_drive_av_blocked: bool,
+    /// Защита ядра. `None` — снимок старой версии или не Windows.
+    #[serde(default)]
+    pub kernel: Option<KernelProtection>,
+}
+
+/// Защита ядра от чужих и уязвимых драйверов. `None` — не узнать.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct KernelProtection {
+    /// Флаги проверки подписи драйверов, как их сообщает ядро.
+    pub code_integrity: Option<u32>,
+    /// `CI\Config\VulnerableDriverBlocklistEnable`.
+    pub driver_blocklist: Option<u32>,
+    /// Целостность памяти включена в настройках (работает ли — в флагах).
+    pub memory_integrity_set: Option<u32>,
+    pub secure_boot: Option<bool>,
+    pub secure_boot_capable: Option<bool>,
 }
 
 /// Событие журнала Windows: ID, время и поля `EventData`.
@@ -400,6 +461,15 @@ impl SignatureInfo {
             ..Default::default()
         }
     }
+}
+
+/// Сведения о файле, которые записал его автор. Проверить их нечем:
+/// любой может указать здесь Microsoft.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VersionInfo {
+    pub company: String,
+    pub product: String,
+    pub original_name: String,
 }
 
 /// Пути окружения, нужные анализу (временные каталоги и т.п.).
@@ -530,6 +600,7 @@ pub mod source {
     pub const WMI: &str = "wmi";
     pub const BITS: &str = "bits";
     pub const REGISTRY: &str = "registry";
+    pub const PS_HISTORY: &str = "ps_history";
 }
 
 /// Всё, что собрали коллекторы за один проход.

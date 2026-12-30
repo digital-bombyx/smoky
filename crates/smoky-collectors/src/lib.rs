@@ -6,6 +6,7 @@
 //! тестируется в CI на Linux.
 
 pub mod artifacts;
+pub mod autostart;
 pub mod browsers;
 pub mod config;
 pub mod defense;
@@ -19,6 +20,7 @@ pub mod modules;
 pub mod network;
 pub mod persistence;
 pub mod process;
+pub mod ps_history;
 pub mod removable;
 pub mod system;
 pub mod tasks;
@@ -75,7 +77,8 @@ pub fn collect_cancellable(
         STEPS,
         "Checking extended persistence (Winlogon/IFEO/Startup/PS profiles/COM)",
     )?;
-    let persistence = persistence::extended();
+    let mut persistence = persistence::extended();
+    persistence.ps_history = read_or_mark(ps_history::collect(), source::PS_HISTORY, &mut unread);
     progress(10, STEPS, "Checking WMI subscriptions")?;
     let (wmi, complete) = defense::wmi_subscriptions();
     if !complete {

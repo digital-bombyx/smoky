@@ -38,6 +38,9 @@ const values: Record<string, string> = {
     "Процесс подключён к адресу известного домена C2 ботнета",
   "Browser connected to the address of a known botnet C2 domain (a shared CDN address can also serve other sites)":
     "Браузер подключён к адресу известного домена C2 ботнета (общий адрес CDN может обслуживать и другие сайты)",
+  "driver signature checks": "проверка подписи драйверов",
+  "memory integrity": "целостность памяти",
+  "vulnerable driver blocklist": "список уязвимых драйверов",
   "Task Manager": "диспетчер задач",
   "Registry Editor": "редактор реестра",
   "Command Prompt": "командная строка",
@@ -237,6 +240,23 @@ add("Per-user COM object(s) loading DLL from Temp/Downloads ({})", "COM-объе
 add("Type library {} points to a script instead of a file: {}", "Библиотека типов {1} указывает не на файл, а на скрипт: {2}");
 add("Signed programs load unsigned DLLs from user-writable folders ({})", "Подписанные программы загружают неподписанные DLL из папок, открытых пользователю на запись ({1})");
 add("Command pasted into the {} downloads or hides code: {}", (g) => `Команда, вставленная в ${v(g[1])}, скачивает или прячет код: ${g[2]}`);
+add("Untrusted files load from rarely used autostart points ({})", "Из редких точек автозапуска загружаются файлы, которым нельзя доверять ({1})");
+add("Files in rarely used autostart points need a look ({})", "Файлы в редких точках автозапуска, на которые стоит взглянуть ({1})");
+add("Signed third-party files in rarely used autostart points ({})", "Подписанные сторонние файлы в редких точках автозапуска ({1})");
+add("Nothing suspicious in rarely used autostart points", "В редких точках автозапуска ничего подозрительного");
+add("Autostart commands download or hide code ({})", "Команды автозапуска скачивают или прячут код ({1})");
+add("Autostart commands need a look ({})", "Команды автозапуска, на которые стоит взглянуть ({1})");
+add("Windows keeps the signed-in user's password in memory in plain text (WDigest)", "Windows хранит пароль вошедшего пользователя в памяти открытым текстом (WDigest)");
+add("System proxy is a program on this computer: {}", "Системный прокси — программа на этом компьютере: {1}");
+add("System proxy sends traffic through another computer: {}", "Системный прокси направляет трафик через другой компьютер: {1}");
+add("Proxy settings come from a program on this computer: {}", "Настройки прокси задаёт программа на этом компьютере: {1}");
+add("Proxy settings come from a script at another address: {}", "Настройки прокси задаёт скрипт по чужому адресу: {1}");
+add("PowerShell history: a command downloads code and hides that it runs it: {}", "История PowerShell: команда скачивает код и прячет его запуск: {1}");
+add("PowerShell history: a command from a fake verification page downloads and runs code: {}", "История PowerShell: команда с поддельной страницы проверки скачивает и запускает код: {1}");
+add("PowerShell history: a command runs a web page as a program (mshta): {}", "История PowerShell: команда запускает веб-страницу как программу (mshta): {1}");
+add("PowerShell history: a known installer was downloaded and run: {}", "История PowerShell: скачан и запущен известный установщик: {1}");
+add("PowerShell history: a command downloads code and runs it right away: {}", "История PowerShell: команда скачивает код и сразу запускает его: {1}");
+add("PowerShell history: a command hides the name of what it runs: {}", "История PowerShell: команда прячет имя того, что запускает: {1}");
 
 // ── Процессы, драйверы, память, сеть ──
 add("{} — suspicious activity detected (Risk: {}, Score: {})", "{1} — подозрительная активность (риск: {2}, баллы: {3})");
@@ -264,6 +284,36 @@ addRe(/^Scanned executable memory of (\d+) process\(es\), ([\d.]+) MB — (\d+) 
 add(
   "Process memory checked for injected modules only: the YARA database isn't downloaded (smoky-cli update-rules)",
   "Память процессов проверена только на внедрённые модули: база YARA не скачана (кнопка — на странице «Обзор»)",
+);
+add("Unsigned programs pretend to be part of Windows ({})", "Программы без подписи выдают себя за часть Windows ({1})");
+add("System utilities run under another name ({})", "Системные утилиты под чужим именем ({1})");
+add("Programs say they are from Microsoft but aren't signed ({})", "Программы называют себя программами Microsoft, но не подписаны ({1})");
+add("Renamed system utilities in protected folders ({})", "Переименованные системные утилиты в защищённых папках ({1})");
+add("Unsigned Microsoft programs in Program Files ({})", "Программы Microsoft без подписи в Program Files ({1})");
+add("No running or autostart programs under a false name", "Программ под чужим именем среди запущенных и в автозапуске нет");
+add("Windows does not check driver signatures: any driver can be loaded into the kernel", "Windows не проверяет подпись драйверов: в ядро можно загрузить любой драйвер");
+add("Test signing mode is on: Windows loads drivers signed with a home-made certificate", "Включён тестовый режим: Windows загружает драйверы, подписанные самодельным сертификатом");
+add("Kernel debugging is on", "Включена отладка ядра");
+add("Microsoft's vulnerable driver blocklist is turned off", "Список уязвимых драйверов Microsoft выключен");
+add("Memory integrity is turned on in the settings but isn't running", "Целостность памяти включена в настройках, но не работает");
+add("Memory integrity (core isolation) is off", "Целостность памяти (изоляция ядра) выключена");
+add("Secure Boot is off: Windows can't rule out a changed boot loader", "Secure Boot выключен: Windows не может исключить подмену загрузчика");
+add("Secure Boot isn't available on this computer", "На этом компьютере нет Secure Boot");
+add("Kernel protection state could not be read", "Не удалось узнать состояние защиты ядра");
+addRe(/^Kernel protection is on: (.+)$/s, (g) =>
+  `Защита ядра включена: ${g[1].split(", ").map(v).join(", ")}`,
+);
+add("Windows protection functions are switched off inside programs ({})", "Внутри программ выключены функции защиты Windows ({1})");
+add("Programs run code that didn't come from their file ({})", "Программы выполняют код не из своего файла ({1})");
+add("Program code in memory differs from the files on disk ({})", "Код программ в памяти отличается от файлов на диске ({1})");
+add("Programs with redirected event tracing functions ({})", "Программы с перенаправленными функциями трассировки событий ({1})");
+addRe(/^Compared protection functions and program code in memory with the files: (\d+) process\(es\)(.*)$/s, (g) =>
+  `Функции защиты и код программ в памяти сверены с файлами, процессов: ${g[1]}` +
+  tails(g[2], [
+    [/, no access to (\d+)/, ", нет доступа: $1"],
+    [/, updated on disk since start and not compared: (\d+)/, ", обновились на диске после запуска и не сверены: $1"],
+    [/, protection functions not checked/, ", функции защиты не проверены"],
+  ]),
 );
 add("Process memory not scanned: {}", "Память процессов не проверена: {1}");
 add("No suspicious named pipes found", "Подозрительных именованных каналов не найдено");
@@ -692,6 +742,7 @@ reason("Packed or protected: {}", "Упакован или защищён: {1}")
 reason("Writable and executable section: {}", "Секция доступна на запись и исполнение: {1}");
 reason("Entry point outside of all sections", "Точка входа вне всех секций");
 reason("Entry point in non-code section {}", "Точка входа в секции без кода {1}");
+reason("Code appended to an ordinary program in the last section {}: a sign of a file virus", "Код, дописанный в последнюю секцию {1} обычной программы: признак файлового вируса");
 reason("Entry point in the last section {}", "Точка входа в последней секции {1}");
 reason("High-entropy code section: {}", "Секция кода с высокой энтропией: {1}");
 reason("Large encrypted or compressed overlay: {} KB, entropy {}", "Большой зашифрованный или сжатый оверлей: {1} КБ, энтропия {2}");

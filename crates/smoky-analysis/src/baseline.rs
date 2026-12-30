@@ -6,13 +6,14 @@
 
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
-use smoky_core::snapshot::{source, SystemSnapshot, TcpState};
+use smoky_core::snapshot::{source, AutostartKind, SystemSnapshot, TcpState};
 use smoky_core::{Finding, Severity};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Категории закрепления и обороны: новые записи в них — WARN.
 const PERSISTENCE_CATEGORIES: &[&str] = &[
     "Autoruns",
+    "AutostartPoints",
     "ExtensionPolicies",
     "Services",
     "Tasks",
@@ -128,6 +129,18 @@ impl Baseline {
                     format!("Userinit={}", w.userinit),
                 ]
             })),
+        );
+
+        // Active Setup не сравниваем: Edge и Chrome пишут туда путь с
+        // номером версии, он меняется с каждым обновлением
+        put(
+            "AutostartPoints",
+            Box::new(
+                p.points
+                    .iter()
+                    .filter(|a| a.kind != AutostartKind::ActiveSetup)
+                    .map(|a| format!("{}|{}|{}", a.key, a.name, a.value)),
+            ),
         );
 
         // Новое расширение — не закрепление в системе: INFO, но видно
