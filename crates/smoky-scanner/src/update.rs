@@ -627,6 +627,7 @@ pub fn install(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::guard::TempDir;
     use std::io::Write;
 
     fn zip_with(name: &str, text: &str) -> Vec<u8> {
@@ -769,6 +770,7 @@ mod tests {
     fn install_replaces_db_and_rejects_broken() {
         let dir = std::env::temp_dir().join(format!("smoky-upd-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        let _guard = TempDir(dir.clone());
         std::fs::create_dir_all(&dir).unwrap();
         let info = DbInfo {
             package: "core".into(),
@@ -804,6 +806,7 @@ mod tests {
     fn sanity_check_rejects_rules_hitting_reference_files() {
         let dir = std::env::temp_dir().join(format!("smoky-sanity-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        let _guard = TempDir(dir.clone());
         let reference = dir.join("ntdll.dll");
         std::fs::write(&reference, b"MZ\x90\x00clean system file").unwrap();
         let rules_file = dir.join("r.yar");

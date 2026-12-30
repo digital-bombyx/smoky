@@ -471,11 +471,13 @@ fn copy_xor_back(src: &mut dyn Read, dst: &mut dyn Write) -> std::io::Result<(St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::guard::TempDir;
 
     #[test]
     fn put_list_restore_delete() {
         let root = std::env::temp_dir().join(format!("smoky-q-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        let _guard = TempDir(root.clone());
         std::fs::create_dir_all(&root).unwrap();
         let q = Quarantine::new(root.join("quarantine"));
 
@@ -511,6 +513,7 @@ mod tests {
     fn traversal_id_in_metadata_is_ignored() {
         let root = std::env::temp_dir().join(format!("smoky-q-trav-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        let _guard = TempDir(root.clone());
         let qdir = root.join("quarantine");
         std::fs::create_dir_all(&qdir).unwrap();
         let victim = root.join("victim.json");
@@ -534,6 +537,7 @@ mod tests {
     fn changed_file_is_not_quarantined() {
         let root = std::env::temp_dir().join(format!("smoky-q-chg-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        let _guard = TempDir(root.clone());
         std::fs::create_dir_all(&root).unwrap();
         let q = Quarantine::new(root.join("quarantine"));
         let f = root.join("a.exe");
@@ -554,6 +558,7 @@ mod tests {
     fn symlink_is_not_quarantined() {
         let root = std::env::temp_dir().join(format!("smoky-q-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        let _guard = TempDir(root.clone());
         std::fs::create_dir_all(&root).unwrap();
         let target = root.join("real.txt");
         std::fs::write(&target, b"data").unwrap();

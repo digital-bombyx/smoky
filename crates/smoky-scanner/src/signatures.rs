@@ -336,6 +336,7 @@ impl SignatureDb {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::guard::TempDir;
 
     #[test]
     fn community_rules_are_valid_and_unique() {
@@ -361,11 +362,11 @@ mod tests {
         assert!(check_community("e.yar", "// nothing").is_err());
     }
 
-    fn tmp(name: &str) -> PathBuf {
+    fn tmp(name: &str) -> TempDir {
         let d = std::env::temp_dir().join(format!("smoky-sig-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(CUSTOM_DIR)).unwrap();
-        d
+        TempDir(d)
     }
 
     #[test]
@@ -392,7 +393,8 @@ mod tests {
 
     #[test]
     fn no_db_uses_builtin() {
-        let d = tmp("missing");
+        let guard = tmp("missing");
+        let d = guard.0.clone();
         let db = SignatureDb::load(&d).unwrap();
         assert!(db.builtin_only);
         assert!(db.rule_count >= 1);
@@ -400,7 +402,8 @@ mod tests {
 
     #[test]
     fn bad_rule_skipped_good_kept_and_cached() {
-        let d = tmp("cache");
+        let guard = tmp("cache");
+        let d = guard.0.clone();
         std::fs::write(
             d.join(FORGE_FILE),
             "rule good { strings: $a = \"EVIL\" condition: $a }\nrule bad { condition: nonexistent_ident }\nrule good2 { condition: true }\n",
@@ -417,7 +420,7 @@ mod tests {
         assert_eq!(db.sources[0].errors.len(), 1, "{:?}", db.sources);
         // good и good2 из Forge + good из custom в своём пространстве имён
         // + встроенные
-        let builtin = SignatureDb::load(&tmp("b")).unwrap().rule_count;
+        let builtin = SignatureDb::load(&tmp("b").0).unwrap().rule_count;
         assert_eq!(db.rule_count, 3 + builtin);
         assert!(d.join(compiled_file()).is_file());
 
@@ -429,7 +432,8 @@ mod tests {
 
     #[test]
     fn cache_rebuilt_after_rule_file_removed() {
-        let d = tmp("removed");
+        let guard = tmp("removed");
+        let d = guard.0.clone();
         std::fs::write(d.join(FORGE_FILE), "rule a { condition: true }").unwrap();
         let extra = d.join(CUSTOM_DIR).join("x.yar");
         std::fs::write(&extra, "rule x { condition: true }").unwrap();
@@ -444,7 +448,8 @@ mod tests {
 
     #[test]
     fn uncached_load_ignores_cache() {
-        let d = tmp("uncached");
+        let guard = tmp("uncached");
+        let d = guard.0.clone();
         std::fs::write(d.join(FORGE_FILE), "rule a { condition: true }").unwrap();
         SignatureDb::load(&d).unwrap();
         let db = SignatureDb::load_uncached(&d).unwrap();
@@ -461,7 +466,8 @@ mod tests {
 
     #[test]
     fn legacy_plain_db_is_encoded() {
-        let d = tmp("legacy");
+        let guard = tmp("legacy");
+        let d = guard.0.clone();
         let rule = "rule legacy { strings: $a = \"eval($_POST\" condition: $a }";
         std::fs::write(d.join(LEGACY_FORGE_FILE), rule).unwrap();
         std::fs::write(d.join("compiled-000000000000.yarc"), b"old").unwrap();
