@@ -243,7 +243,7 @@ add("Command pasted into the {} downloads or hides code: {}", (g) => `Коман
 add("Untrusted files load from rarely used autostart points ({})", "Из редких точек автозапуска загружаются файлы, которым нельзя доверять ({1})");
 add("Files in rarely used autostart points need a look ({})", "Файлы в редких точках автозапуска, на которые стоит взглянуть ({1})");
 add("Signed third-party files in rarely used autostart points ({})", "Подписанные сторонние файлы в редких точках автозапуска ({1})");
-add("Nothing suspicious in rarely used autostart points", "В редких точках автозапуска ничего подозрительного");
+add("No suspicious entries in rarely used autostart points", "В редких точках автозапуска ничего подозрительного");
 add("Autostart commands download or hide code ({})", "Команды автозапуска скачивают или прячут код ({1})");
 add("Autostart commands need a look ({})", "Команды автозапуска, на которые стоит взглянуть ({1})");
 add("Windows keeps the signed-in user's password in memory in plain text (WDigest)", "Windows хранит пароль вошедшего пользователя в памяти открытым текстом (WDigest)");

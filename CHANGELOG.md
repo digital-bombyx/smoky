@@ -4,6 +4,10 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+### Fixed
+
+- The "nothing found" line of the autostart points check is now at the end of the report, with the other lines of this kind.
+
 ## [0.7.0] — 2026-12-31
 
 ### Added

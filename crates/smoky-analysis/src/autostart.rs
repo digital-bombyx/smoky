@@ -281,7 +281,7 @@ pub fn points(snapshot: &SystemSnapshot, files: &dyn FileInspector) -> Vec<Findi
         out.push(Finding::new(
             CAT,
             Severity::Info,
-            "Nothing suspicious in rarely used autostart points",
+            "No suspicious entries in rarely used autostart points",
         ));
     }
     out
