@@ -1055,8 +1055,8 @@ const categories: Record<string, { ru: string; what: [string, string]; todo?: [s
   "Lures (ClickFix)": {
     ru: "Приманки (ClickFix)",
     what: [
-      "A command was pasted into the Run dialog (Win+R) or the Explorer address bar, and it downloads or hides code. This is how ClickFix and FileFix work: a fake \"I am not a robot\" or \"open the document\" page asks you to paste and run a command.",
-      "В окно «Выполнить» (Win+R) или в адресную строку Проводника вставили команду, которая скачивает или прячет код. Так работают ClickFix и FileFix: поддельная страница «я не робот» или «откройте документ» просит вставить и выполнить команду.",
+      "A command in the Run dialog (Win+R), the Explorer address bar or the PowerShell history downloads or hides code. This is how ClickFix and FileFix work: a fake \"I am not a robot\", \"open the document\" or program download page asks you to paste and run a command. Some honest installers also ask for this, so check the address.",
+      "Команда в окне «Выполнить» (Win+R), адресной строке Проводника или истории PowerShell скачивает или прячет код. Так работают ClickFix и FileFix: поддельная страница «я не робот», «откройте документ» или загрузки программы просит вставить и выполнить команду. Так же ставятся и некоторые честные программы, поэтому проверьте адрес.",
     ],
     todo: [
       "If you don't remember running this, assume the computer is infected: disconnect it from the network, check the processes and autostart in this report, scan the system and change your passwords from another device.",
@@ -1368,6 +1368,7 @@ const sourceNames: Record<string, string> = {
   "DNS cache": "кэш DNS",
   "Named pipes": "именованные каналы",
   "WMI subscriptions": "подписки WMI",
+  "PowerShell history": "история PowerShell",
   "BITS jobs": "задания BITS",
   "Hosts file": "файл hosts",
   "System settings (policies, UAC, file associations)": "настройки системы (политики, UAC, ассоциации файлов)",

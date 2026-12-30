@@ -237,6 +237,12 @@ add("Per-user COM object(s) loading DLL from Temp/Downloads ({})", "COM-объе
 add("Type library {} points to a script instead of a file: {}", "Библиотека типов {1} указывает не на файл, а на скрипт: {2}");
 add("Signed programs load unsigned DLLs from user-writable folders ({})", "Подписанные программы загружают неподписанные DLL из папок, открытых пользователю на запись ({1})");
 add("Command pasted into the {} downloads or hides code: {}", (g) => `Команда, вставленная в ${v(g[1])}, скачивает или прячет код: ${g[2]}`);
+add("PowerShell history: a command downloads code and hides that it runs it: {}", "История PowerShell: команда скачивает код и прячет его запуск: {1}");
+add("PowerShell history: a command from a fake verification page downloads and runs code: {}", "История PowerShell: команда с поддельной страницы проверки скачивает и запускает код: {1}");
+add("PowerShell history: a command runs a web page as a program (mshta): {}", "История PowerShell: команда запускает веб-страницу как программу (mshta): {1}");
+add("PowerShell history: a known installer was downloaded and run: {}", "История PowerShell: скачан и запущен известный установщик: {1}");
+add("PowerShell history: a command downloads code and runs it right away: {}", "История PowerShell: команда скачивает код и сразу запускает его: {1}");
+add("PowerShell history: a command hides the name of what it runs: {}", "История PowerShell: команда прячет имя того, что запускает: {1}");
 
 // ── Процессы, драйверы, память, сеть ──
 add("{} — suspicious activity detected (Risk: {}, Score: {})", "{1} — подозрительная активность (риск: {2}, баллы: {3})");

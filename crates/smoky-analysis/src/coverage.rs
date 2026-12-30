@@ -107,6 +107,11 @@ pub fn sources(s: &SystemSnapshot) -> Vec<Source> {
             "WMI subscriptions",
             "WMI didn't return all subscriptions",
         ),
+        read(
+            source::PS_HISTORY,
+            "PowerShell history",
+            "the history file could not be read",
+        ),
         if s.is_unread(source::BITS) {
             src("BITS jobs", Failed, "the BITS service didn't answer")
         } else {
@@ -292,7 +297,7 @@ mod tests {
         });
         s.defense.exclusions = Some(Default::default());
         let f = report(&s);
-        assert!(f.message.starts_with("Checked 19 of 19"), "{}", f.message);
+        assert!(f.message.starts_with("Checked 20 of 20"), "{}", f.message);
         let mut s = snap(true);
         s.services.clear();
         assert!(report(&s).message.contains("failed"));
@@ -312,6 +317,7 @@ mod tests {
             (source::DNS, "DNS"),
             (source::PIPES, "Named pipes"),
             (source::WMI, "WMI"),
+            (source::PS_HISTORY, "PowerShell history"),
             (source::BITS, "BITS"),
         ] {
             // Пустой список без отметки — проверено, ничего нет

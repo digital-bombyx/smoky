@@ -4,6 +4,15 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+### Added
+
+- PowerShell history check: a ClickFix command pasted straight into the console leaves no trace in the Run dialog, but stays in the history. A command that downloads code and runs it right away is a WARN, one that hides this is an ALERT, a few well-known installers are INFO. Only suspicious commands get into the report, with passwords and tokens masked.
+
+### Fixed
+
+- Command names built from pieces, such as `&('i'+'e'+'x')` from a current campaign of fake installers, were not recognized in command lines of processes, scheduled tasks, shortcuts and the Run dialog. They are now checked both as written and with the pieces joined.
+- `irm … | iex` in a running PowerShell was lowered to INFO because PowerShell is signed by Microsoft. It is now an ALERT.
+
 ## [0.6.0] — 2026-12-23
 
 ### Added

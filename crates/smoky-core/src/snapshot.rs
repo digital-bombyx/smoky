@@ -184,6 +184,10 @@ pub struct ExtendedPersistence {
     /// (`Explorer\TypedPaths`): так работает FileFix.
     #[serde(default)]
     pub typed_paths: Vec<String>,
+    /// Подозрительные команды из истории PowerShell (PSReadLine). Вся
+    /// история сюда не попадает: в ней бывают пароли и личное.
+    #[serde(default)]
+    pub ps_history: Vec<String>,
     /// Библиотеки типов, зарегистрированные для пользователя
     /// (`HKCU\Software\Classes\TypeLib`).
     #[serde(default)]
@@ -530,6 +534,7 @@ pub mod source {
     pub const WMI: &str = "wmi";
     pub const BITS: &str = "bits";
     pub const REGISTRY: &str = "registry";
+    pub const PS_HISTORY: &str = "ps_history";
 }
 
 /// Всё, что собрали коллекторы за один проход.

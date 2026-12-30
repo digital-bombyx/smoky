@@ -104,6 +104,7 @@
 - 每个已登录用户的 Run/RunOnce（需要管理员权限），附带注册表键最后修改时间；Winlogon Shell/Userinit、IFEO 劫持（能区分任务管理器替代品、遥测调整和真正的劫持）、通过 IFEO 注入的 Application Verifier DLL、SilentProcessExit 监视器。
 - 自启动目标：名称具有欺骗性的程序（`invoice.pdf.exe`、从右到左覆盖字符）或冒充系统文件名称的程序（`scvhost.exe`）、签名后被修改的程序，以及指向不存在文件的条目。如果缺失的文件位于普通用户可写的文件夹中，则为 WARN：任何程序都能在那里放一个文件，而 Windows 会去启动它（T1574）。
 - ClickFix 和 FileFix：伪造的“我不是机器人”或“打开文档”页面诱使用户把命令粘贴到“运行”对话框（Win+R）或资源管理器地址栏。Windows 会记住这些命令；启动 PowerShell、mshta、curl 或 cmd 并带有下载、编码命令、隐藏窗口或伪造验证注释的命令为 ALERT（T1204.004）。
+- PowerShell 历史记录：直接粘贴到控制台的同类命令。下载后立即运行（`irm … | iex`）为 WARN，隐藏运行方式的（`&('i'+'e'+'x')`）为 ALERT，知名安装程序为 INFO。报告中只包含可疑命令，密码和令牌会被遮盖。Windows 不保存在 `cmd` 中输入的命令，因此无法检查。
 - 启动文件夹中的脚本、PowerShell 配置文件、DLL 位于 Temp/Downloads 的 HKCU COM 对象、指向脚本或网址而不是文件的用户类型库（ALERT，T1546.015）。会解析启动文件夹中的快捷方式（`.lnk` 格式：目标、参数、窗口模式），因此能发现以最小化窗口运行 PowerShell 或 `cmd` 的快捷方式。
 - Mark of the Web：Run 项或启动项运行的是从互联网下载的文件时为 WARN，并给出下载地址。文件扫描的检测结果也会显示文件来源。
 - U 盘：带命令的 `autorun.inf` 为 WARN；U 盘根目录下启动 `cmd`/`wscript`/`rundll32` 或隐藏文件的快捷方式为 WARN，如果启动的是隐藏文件夹里的程序（U 盘蠕虫的典型手法：文档被隐藏，一个外观相同的快捷方式运行蠕虫），则为 ALERT（T1091）。

@@ -415,7 +415,7 @@ fn strip_comments(text: &str) -> String {
 /// имени считается вызовом. Когда разобрать нельзя (имя вызываемой
 /// процедуры вычисляется), — весь проект.
 fn auto_run_scope(text: &str, rules: &ScriptRules) -> String {
-    let code = crate::script::normalize(&strip_comments(text));
+    let code = smoky_core::command::glue(&strip_comments(text));
     let Some(auto) = rules.indicators.iter().find(|i| i.id == "auto_run") else {
         return code;
     };
