@@ -214,6 +214,8 @@ Triage also runs the YARA rules over the memory of running processes. That's whe
 - Limits: 16 MB per region, 128 MB per process, 5 seconds per region; processes are scanned in parallel.
 - Hits come with MITRE T1055 (process injection) and T1620 (reflective code loading). Severity follows the rule's score.
 - **A whole program module without a file.** A PE image (`MZ` and `PE` headers) in private executable memory is WARN even when no rule matches: that's how reflective DLL loading and process hollowing look. In browsers and other programs that compile code on the fly (`jit_processes` in `rules/default.toml`) it's only INFO. Regions that are writable and executable at once are counted in the details but aren't a finding by themselves.
+- **Protection switched off in memory.** The functions of `amsi.dll` (the antivirus sees scripts through them) and the event tracing functions of `ntdll.dll` are compared with the files on disk in every process smoky can open. A function that does nothing any more is ALERT; other changes in AMSI are WARN; redirected event tracing is INFO, since antiviruses and anti-cheats do that too. A program that loaded its own `amsi.dll` is WARN.
+- **A replaced program (process hollowing).** Program memory that doesn't come from a file is ALERT; a header or entry point code that differs from the file is WARN. Programs updated after they started are not compared, and the report says how many.
 - Without the downloaded signature database only the module check runs. Turn off with `--no-memory`.
 
 ### 🌐 Hash reputation
@@ -435,6 +437,7 @@ These don't depend on code: they wait for someone else's decision.
 - **[Glassbox Antivirus Scanner](https://github.com/AlexKorole/glassbox-antivirus)**, by AlexKorole (MIT): the ideas behind the checks for tampered signatures, names one typo away from system processes, PE images in memory without a file and DLLs loaded from user folders.
 - **[SOCFortress Wazuh-Rules](https://github.com/socfortress/Wazuh-Rules)**: the ideas behind the ClickFix/FileFix, TypeLib and Dev Drive checks and the command-line tricks of recent campaigns (the rules here are written from scratch).
 - **[OpenEDR](https://github.com/ComodoSecurity/openedr)**: the idea of the list of rarely used autostart points (no code was taken).
+- **[Sanctum](https://github.com/0xflux/Sanctum)**: the idea of looking for protection functions patched in process memory (no code was taken).
 - Ideas from another round of open-source antiviruses, no code copied:
   - [Vigor-AV](https://github.com/dhehdjebejen-beep/Vigor-AV): the hosts file, policies that forbid system tools, the `.exe` association, the certificate blocklist, Office and PDF document checks;
   - [adatech-antivirus](https://github.com/adamu3k/adatech-antivirus): the hosts file, combinations of macro indicators in Office documents;

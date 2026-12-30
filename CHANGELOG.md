@@ -9,6 +9,7 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 - Rarely used autostart points: AppInit and AppCert DLLs, LSA packages, security and network providers, print monitors, netsh helpers, time providers, service DLLs, .NET profilers and startup hooks, Active Setup, BootExecute, the logon script and the screen saver. Windows files are skipped, the rest are graded by signature and folder. The idea of the list comes from OpenEDR.
 - Commands in Run keys, services, Active Setup and the logon script are checked: downloading or hiding code is an ALERT, a script run through a system utility is a WARN. Before, Run entries were only listed.
 - System settings: passwords kept in memory in plain text (WDigest) and a system proxy on another computer are a WARN. A proxy on this computer, usually a VPN client, is INFO.
+- Process memory: smoky compares AMSI and event tracing functions, the program header and the entry point code with the files on disk. Protection functions that were switched off and a program whose memory doesn't come from a file (process hollowing) are an ALERT. Works without the YARA database.
 - PowerShell history check: a ClickFix command pasted straight into the console leaves no trace in the Run dialog, but stays in the history. A command that downloads code and runs it right away is a WARN, one that hides this is an ALERT, a few well-known installers are INFO. Only suspicious commands get into the report, with passwords and tokens masked.
 
 ### Fixed

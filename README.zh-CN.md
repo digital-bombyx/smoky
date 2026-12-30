@@ -217,6 +217,8 @@
 - 限制：每个区域 16 MB，每个进程 128 MB，每个区域 5 秒；进程并行扫描。
 - 命中会附带 MITRE T1055（进程注入）和 T1620（反射代码加载）。严重级别取决于规则分数。
 - **没有文件的完整程序模块。** 私有可执行内存中的 PE 映像（`MZ` 和 `PE` 头）即使没有规则命中也为 WARN：反射式 DLL 加载和进程掏空就是这样的。浏览器和其他即时编译代码的程序（`rules/default.toml` 中的 `jit_processes`）只为 INFO。同时可写可执行的区域会在详情中计数，但本身不算发现。
+- **在内存中被关闭的保护。** 对每个能打开的进程，把 `amsi.dll` 的函数（杀毒软件通过它们查看脚本）和 `ntdll.dll` 的事件跟踪函数与磁盘上的文件对比。函数被改成什么都不做为 ALERT；AMSI 的其他改动为 WARN；事件跟踪被重定向为 INFO，因为杀毒软件和反作弊程序也会这样做。程序加载了自带的 `amsi.dll` 为 WARN。
+- **被替换的程序（process hollowing）。** 程序内存并非来自文件为 ALERT；程序头或入口点代码与文件不一致为 WARN。启动后又更新过的程序不做对比，报告中会给出数量。
 - 没有下载签名库时只检查模块。用 `--no-memory` 关闭。
 
 ### 🌐 哈希信誉
@@ -438,6 +440,7 @@ pwsh -File .\scripts\build-portable.ps1
 - **[Glassbox Antivirus Scanner](https://github.com/AlexKorole/glassbox-antivirus)**，作者 AlexKorole（MIT）— 以下检查的思路：被篡改的签名、与系统进程名只差一个字符的名称、内存中没有对应文件的 PE 映像，以及从用户文件夹加载的 DLL。
 - **[SOCFortress Wazuh-Rules](https://github.com/socfortress/Wazuh-Rules)** — ClickFix/FileFix、TypeLib、Dev Drive 检查以及近期攻击活动中命令行技巧的思路（这里的规则是重新编写的）。
 - **[OpenEDR](https://github.com/ComodoSecurity/openedr)** — 少见自启动点列表的思路（未使用其代码）。
+- **[Sanctum](https://github.com/0xflux/Sanctum)** — 查找进程内存中被修改的保护函数的思路（未使用其代码）。
 - 来自另一批开源杀毒软件的思路（未复制代码）：
   - [Vigor-AV](https://github.com/dhehdjebejen-beep/Vigor-AV)：hosts 文件、禁止系统工具的策略、`.exe` 关联、证书黑名单、Office 和 PDF 文档检查；
   - [adatech-antivirus](https://github.com/adamu3k/adatech-antivirus)：hosts 文件、Office 文档中宏指标的组合；

@@ -282,6 +282,18 @@ add(
   "Process memory checked for injected modules only: the YARA database isn't downloaded (smoky-cli update-rules)",
   "Память процессов проверена только на внедрённые модули: база YARA не скачана (кнопка — на странице «Обзор»)",
 );
+add("Windows protection functions are switched off inside programs ({})", "Внутри программ выключены функции защиты Windows ({1})");
+add("Programs run code that didn't come from their file ({})", "Программы выполняют код не из своего файла ({1})");
+add("Program code in memory differs from the files on disk ({})", "Код программ в памяти отличается от файлов на диске ({1})");
+add("Programs with redirected event tracing functions ({})", "Программы с перенаправленными функциями трассировки событий ({1})");
+addRe(/^Compared protection functions and program code in memory with the files: (\d+) process\(es\)(.*)$/s, (g) =>
+  `Функции защиты и код программ в памяти сверены с файлами, процессов: ${g[1]}` +
+  tails(g[2], [
+    [/, no access to (\d+)/, ", нет доступа: $1"],
+    [/, updated on disk since start and not compared: (\d+)/, ", обновились на диске после запуска и не сверены: $1"],
+    [/, protection functions not checked/, ", функции защиты не проверены"],
+  ]),
+);
 add("Process memory not scanned: {}", "Память процессов не проверена: {1}");
 add("No suspicious named pipes found", "Подозрительных именованных каналов не найдено");
 add("Suspicious named pipes detected — possible C2 framework ({} pipes)", "Найдены подозрительные именованные каналы — возможен фреймворк C2 (каналов: {1})");

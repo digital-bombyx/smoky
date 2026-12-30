@@ -22,6 +22,7 @@ pub mod script;
 pub mod sigma_update;
 pub mod signatures;
 pub mod store;
+pub mod tamper;
 pub mod update;
 
 pub use quarantine::{Quarantine, QuarantineEntry};

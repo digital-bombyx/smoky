@@ -208,6 +208,7 @@ pub fn triage(
     }
     if !opts.no_memory {
         progress(last, last, "Scanning process memory with YARA");
+        findings.extend(tamper_findings(&snapshot));
         findings.extend(memory_findings(&snapshot, &rules));
     }
     if opts.cancelled() {
@@ -467,6 +468,65 @@ const MEMORY_SKIP: [&str; 5] = [
     "idle",
 ];
 
+/// Процессы, память которых можно читать.
+fn memory_targets(
+    snapshot: &SystemSnapshot,
+) -> impl Iterator<Item = &smoky_core::snapshot::ProcessInfo> {
+    let me = std::process::id();
+    snapshot
+        .processes
+        .iter()
+        .filter(move |p| p.pid > 4 && p.pid != me)
+        .filter(|p| !MEMORY_SKIP.contains(&p.name.to_lowercase().as_str()))
+}
+
+struct View {
+    memory: smoky_collectors::memory::ProcessMemory,
+    modules: Vec<smoky_scanner::tamper::Module>,
+}
+
+impl smoky_scanner::tamper::ProcessView for View {
+    fn modules(&self) -> &[smoky_scanner::tamper::Module] {
+        &self.modules
+    }
+    fn read(&self, addr: u64, len: usize) -> Vec<u8> {
+        self.memory.read(addr, len)
+    }
+    fn is_image(&self, addr: u64) -> Option<bool> {
+        self.memory.is_image(addr)
+    }
+}
+
+/// Функции защиты и код программ в памяти против файлов на диске.
+fn tamper_findings(snapshot: &SystemSnapshot) -> Vec<Finding> {
+    use smoky_scanner::tamper;
+    let mut checker = tamper::Checker::new(&snapshot.env.system_root);
+    let mut summary = tamper::Summary::default();
+    for p in memory_targets(snapshot) {
+        let Some(mut memory) = smoky_collectors::memory::ProcessMemory::open(p.pid) else {
+            summary.denied += 1;
+            continue;
+        };
+        let modules = std::mem::take(&mut memory.modules)
+            .into_iter()
+            .map(|(path, base, size)| tamper::Module { path, base, size })
+            .collect();
+        let target = smoky_scanner::memory::Target {
+            pid: p.pid,
+            name: p.name.clone(),
+            exe: p.exe.clone(),
+        };
+        checker.check(
+            &target,
+            p.start_time,
+            &View { memory, modules },
+            &tamper::changed_at,
+            &mut summary,
+        );
+    }
+    tamper::findings(&summary)
+}
+
 /// Исполняемая память процессов: PE-модули без файла и правила YARA. Без
 /// скачанной базы YARA ловит только EICAR, но модули ищутся всё равно.
 fn memory_findings(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
@@ -498,12 +558,7 @@ fn memory_findings(snapshot: &SystemSnapshot, rules: &Rules) -> Vec<Finding> {
             )]
         }
     };
-    let me = std::process::id();
-    let targets: Vec<smoky_scanner::memory::Target> = snapshot
-        .processes
-        .iter()
-        .filter(|p| p.pid > 4 && p.pid != me)
-        .filter(|p| !MEMORY_SKIP.contains(&p.name.to_lowercase().as_str()))
+    let targets: Vec<smoky_scanner::memory::Target> = memory_targets(snapshot)
         .map(|p| smoky_scanner::memory::Target {
             pid: p.pid,
             name: p.name.clone(),
@@ -1102,5 +1157,36 @@ mod own_rules_tests {
             assert!(!is_own_sigma_rule(&p, &rules), "{}", p.display());
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+mod tamper_tests {
+    use super::*;
+
+    /// Чистый процесс — сам тест: функции действительно прочитаны из
+    /// памяти и совпали с файлами.
+    #[test]
+    fn a_clean_process_matches_its_files() {
+        use smoky_scanner::tamper;
+        let pid = std::process::id();
+        let mut memory = smoky_collectors::memory::ProcessMemory::open(pid).unwrap();
+        let modules = std::mem::take(&mut memory.modules)
+            .into_iter()
+            .map(|(path, base, size)| tamper::Module { path, base, size })
+            .collect();
+        let target = smoky_scanner::memory::Target {
+            pid,
+            name: "test".into(),
+            exe: None,
+        };
+        let root = std::env::var("SystemRoot").unwrap();
+        let mut s = tamper::Summary::default();
+        let view = View { memory, modules };
+        tamper::Checker::new(&root).check(&target, u64::MAX, &view, &|_| Some(0), &mut s);
+        assert!(s.functions >= 4, "{s:?}");
+        assert_eq!(s.outdated, 0, "{s:?}");
+        assert!(s.disabled.is_empty() && s.replaced.is_empty(), "{s:?}");
+        assert!(s.changed.is_empty(), "{s:?}");
     }
 }

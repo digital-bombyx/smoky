@@ -146,7 +146,7 @@ fn completeness(r: &Report) -> (bool, bool) {
                 }
             }
             // Правила или списки не скачаны
-            "Event Logs (Sigma)" | "Threat Intel" | "Memory Scan"
+            "Event Logs (Sigma)" | "Threat Intel" | "Memory Scan" | "Memory Tampering"
                 if f.severity == Severity::Info && f.data.is_null() =>
             {
                 incomplete |= [

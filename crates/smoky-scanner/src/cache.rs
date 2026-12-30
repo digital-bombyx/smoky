@@ -75,7 +75,7 @@ fn mtime(meta: &std::fs::Metadata) -> Option<i64> {
 /// атрибутов, и его не выставить через `SetFileTime`. `None` — файл не
 /// открыть или другая ОС.
 #[cfg(windows)]
-fn change_time(path: &Path) -> Option<i64> {
+pub(crate) fn change_time(path: &Path) -> Option<i64> {
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
@@ -105,7 +105,7 @@ fn change_time(path: &Path) -> Option<i64> {
 }
 
 #[cfg(not(windows))]
-fn change_time(_path: &Path) -> Option<i64> {
+pub(crate) fn change_time(_path: &Path) -> Option<i64> {
     None
 }
 

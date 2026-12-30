@@ -1351,6 +1351,17 @@ const categories: Record<string, { ru: string; what: [string, string]; todo?: [s
       "Найдите программу в подробностях находки, проверьте её файл и хэш онлайн; если подтвердится, отключите компьютер от сети, завершите процесс и удалите файл. Совпадение только по сайту или сертификату может быть безобидным: сайты взламывают, а у украденного сертификата есть и настоящий владелец со своими программами.",
     ],
   },
+  "Memory Tampering": {
+    ru: "Правка памяти",
+    what: [
+      "smoky compares Windows protection functions (AMSI, event tracing) and program code in memory with the files on disk. Malware switches these functions off so that the antivirus doesn't see its scripts, or puts its own code in place of a trusted program.",
+      "smoky сравнивает функции защиты Windows (AMSI, трассировка событий) и код программ в памяти с файлами на диске. Вредонос выключает эти функции, чтобы антивирус не видел его скрипты, или подставляет свой код вместо доверенной программы.",
+    ],
+    todo: [
+      "A switched-off function or a replaced program: end the process, find what started it and run a full scan. Redirected functions alone are usually an antivirus, a game's anti-cheat or an overlay: check whose DLL it is.",
+      "Функция выключена или программа подменена: завершите процесс, выясните, что его запустило, и проведите полную проверку. Одно перенаправление функций — обычно антивирус, античит игры или оверлей: посмотрите, чья это DLL.",
+    ],
+  },
   "Memory Scan": {
     ru: "Память процессов",
     what: [
