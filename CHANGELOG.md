@@ -7,6 +7,7 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 ### Fixed
 
 - The "nothing found" line of the autostart points check is now at the end of the report, with the other lines of this kind.
+- On a slow connection the URLhaus list could start downloading from the beginning again and again: abuse.ch updates the file every 10–15 minutes. The download now goes on from the same place.
 
 ## [0.7.0] — 2026-12-31
 

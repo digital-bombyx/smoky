@@ -195,6 +195,8 @@ pub(crate) struct Progress<'a> {
     name: &'a str,
     log: &'a mut dyn FnMut(&str),
     every: std::time::Duration,
+    /// Поправка к числу принятых байт (докачка списков с запасом).
+    pub(crate) shift: i64,
     last: std::time::Instant,
 }
 
@@ -204,6 +206,7 @@ impl<'a> Progress<'a> {
             name,
             log,
             every: std::time::Duration::from_secs(1),
+            shift: 0,
             last: std::time::Instant::now(),
         }
     }
@@ -213,6 +216,7 @@ impl<'a> Progress<'a> {
             return;
         }
         self.last = std::time::Instant::now();
+        let done = done.saturating_add_signed(self.shift);
         (self.log)(&progress_line(self.name, done, total));
     }
 }

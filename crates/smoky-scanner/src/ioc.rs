@@ -599,6 +599,87 @@ fn download_resumable(
     ))
 }
 
+/// Скачать большой построчный список с докачкой, даже если сервер обновил
+/// его посреди загрузки. Выгрузку URLhaus (80 МБ) пересобирают каждые
+/// 10–15 минут, и на медленной сети докачка только той же версии начинала
+/// бы сначала без конца. Новые строки добавляются в начало, поэтому
+/// остаток берётся из новой версии с прежнего места, с запасом `overlap`:
+/// повторы строк убирает разбор, неполные строки на стыке выбрасываются.
+/// Самое новое из второй версии придёт со следующим обновлением.
+fn download_lines(
+    agent: &ureq::Agent,
+    url: &str,
+    shown: &str,
+    overlap: u64,
+    mut progress: Progress<'_>,
+) -> Result<Vec<u8>, String> {
+    const ATTEMPTS: usize = 15;
+    let err =
+        |e: &dyn std::fmt::Display| format!("{shown}: {}", redact(&e.to_string(), url, shown));
+    let mut data: Vec<u8> = Vec::new();
+    // Сколько байт файла на сервере уже пройдено
+    let mut pos: u64 = 0;
+    let mut total: Option<u64> = None;
+    for _ in 0..ATTEMPTS {
+        let from = pos.saturating_sub(overlap);
+        let mut req = agent.get(url);
+        if from > 0 {
+            req = req.header("Range", format!("bytes={from}-"));
+        }
+        let mut resp = match req.call() {
+            // Новая версия короче: дочитывать нечего
+            Err(ureq::Error::StatusCode(416)) if from > 0 => return Ok(data),
+            r => r.map_err(|e| err(&e))?,
+        };
+        let partial = resp.status() == 206;
+        if partial {
+            let range = resp
+                .headers()
+                .get("content-range")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|r| r.strip_prefix("bytes ")?.split_once('/'))
+                .and_then(|(r, t)| Some((r.split('-').next()?.parse::<u64>().ok()?, t)));
+            let Some((start, size)) = range.filter(|(s, _)| *s == from) else {
+                return Err(format!("{shown}: unexpected Content-Range"));
+            };
+            pos = start;
+            total = size.parse().ok();
+            // Строка, на которой оборвалось
+            let whole = data.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+            data.truncate(whole);
+        } else {
+            data.clear();
+            pos = 0;
+            total = content_length(&resp);
+        }
+        if total.is_some_and(|t| t > MAX_DOWNLOAD) {
+            return Err(format!("{shown}: the file is too large"));
+        }
+        let had = data.len();
+        // Ход считается по месту в файле, а не по байтам с запасом
+        progress.shift = pos as i64 - had as i64;
+        let broken = read_body(&mut resp, MAX_DOWNLOAD, total, &mut data, &mut progress).err();
+        pos += (data.len() - had) as u64;
+        if partial {
+            // Остаток начинается с середины строки
+            let cut = data[had..]
+                .iter()
+                .position(|b| *b == b'\n')
+                .map_or(data.len(), |i| had + i + 1);
+            data.drain(had..cut);
+        }
+        match (total, broken) {
+            (Some(t), _) if pos >= t => return Ok(data),
+            (None, None) => return Ok(data),
+            _ => continue,
+        }
+    }
+    Err(format!(
+        "{shown}: the download kept breaking off ({pos} of {} bytes)",
+        total.map_or("?".into(), |t| t.to_string())
+    ))
+}
+
 /// Убрать адрес с ключом из текста ошибки.
 fn redact(text: &str, url: &str, shown: &str) -> String {
     text.replace(url, shown)
@@ -907,7 +988,7 @@ pub fn update(
             log("IOC: URLhaus...");
             let url = format!("{URLHAUS_EXPORT}/{key}/recent.csv");
             let shown = format!("{URLHAUS_EXPORT}/<key>/recent.csv");
-            let uh = download_resumable(&agent, &url, &shown, Progress::new(URLHAUS, log))
+            let uh = download_lines(&agent, &url, &shown, 1 << 16, Progress::new(URLHAUS, log))
                 .and_then(|b| parse_urlhaus_csv(&String::from_utf8_lossy(&b)))
                 .map(|url_hosts| Feed {
                     url_hosts,
@@ -1137,6 +1218,63 @@ mod tests {
         let e = parse_cscb(br#"{"query_status":"unknown_auth_key"}"#).unwrap_err();
         assert!(e.contains("unknown_auth_key"));
         assert!(parse_cscb(br#"{"query_status":"ok","data":[]}"#).is_err());
+    }
+
+    #[test]
+    fn list_download_survives_a_new_version() {
+        use std::io::{Read, Write};
+        let line = |n: u32| format!("line {n:04}\n");
+        let v1: String = (0..100).rev().map(line).collect();
+        // Вторая версия: пять новых строк сверху, две старые ушли снизу
+        let v2: String = (2..105).rev().map(line).collect();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            // (версия, сколько отдать до обрыва)
+            for (text, give) in [(&v1, 433), (&v2, 205), (&v2, usize::MAX)] {
+                let (mut s, _) = l.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                let from = req
+                    .split_once("range: bytes=")
+                    .and_then(|(_, r)| r.split('-').next()?.parse::<usize>().ok());
+                let body = &text[from.unwrap_or(0)..];
+                let head = match from {
+                    Some(f) => format!(
+                        "206 Partial Content\r\nContent-Range: bytes {f}-{}/{}",
+                        text.len() - 1,
+                        text.len()
+                    ),
+                    None => "200 OK".into(),
+                };
+                let sent = &body[..give.min(body.len())];
+                let len = body.len();
+                write!(
+                    s,
+                    "HTTP/1.1 {head}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n{sent}"
+                )
+                .unwrap();
+                asked.push(from);
+            }
+            asked
+        });
+        // Без прокси: сервер на этом компьютере
+        let agent: ureq::Agent = ureq::Agent::config_builder().proxy(None).build().into();
+        let url = format!("http://127.0.0.1:{port}/x");
+        let mut log = |_: &str| {};
+        let got = download_lines(&agent, &url, &url, 35, Progress::new("x", &mut log)).unwrap();
+        assert_eq!(server.join().unwrap(), [None, Some(398), Some(568)]);
+        let got = String::from_utf8(got).unwrap();
+        // Все строки целые, ни одна из общих не потерялась
+        assert!(
+            got.lines().all(|l| l.len() == 9 && l.starts_with("line ")),
+            "{got}"
+        );
+        for n in 2..100 {
+            assert!(got.contains(&line(n)), "{n}");
+        }
     }
 
     #[test]
