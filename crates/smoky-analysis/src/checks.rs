@@ -14,7 +14,7 @@ use smoky_core::snapshot::{source, DnsEntry, IfeoEntry, PrefetchEntry, SystemSna
 use smoky_core::{Finding, Rules, Severity};
 use std::collections::BTreeMap;
 
-fn mitre(ids: &[&str]) -> Vec<String> {
+pub(crate) fn mitre(ids: &[&str]) -> Vec<String> {
     ids.iter().map(|s| s.to_string()).collect()
 }
 

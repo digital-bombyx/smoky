@@ -1,0 +1,45 @@
+# Проверка зависимостей: cargo deny check (cargo install cargo-deny).
+# CI: .github/workflows/deps.yml.
+
+[graph]
+# Программа выпускается только для этой платформы
+targets = ["x86_64-pc-windows-msvc"]
+all-features = false
+
+[advisories]
+# Уязвимости — всегда ошибка. Заброшенные пакеты — только наши прямые
+# зависимости: чужие нам не заменить
+unmaintained = "workspace"
+yanked = "deny"
+ignore = [
+    # Не уязвимость: chrono больше не развивают. Его же используют yara-x и
+    # wmi. Убрать, когда перейдём на другую библиотеку дат
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained, no vulnerability; also required by yara-x and wmi" },
+]
+
+[licenses]
+# Только совместимые с GPL-3.0
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "GPL-3.0-only",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

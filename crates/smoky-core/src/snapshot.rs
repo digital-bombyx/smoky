@@ -363,6 +363,22 @@ pub struct DefenseConfig {
     /// `FilterManager\FltmgrDevDriveAllowAntivirusFilter` = 0.
     #[serde(default)]
     pub dev_drive_av_blocked: bool,
+    /// Защита ядра. `None` — снимок старой версии или не Windows.
+    #[serde(default)]
+    pub kernel: Option<KernelProtection>,
+}
+
+/// Защита ядра от чужих и уязвимых драйверов. `None` — не узнать.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct KernelProtection {
+    /// Флаги проверки подписи драйверов, как их сообщает ядро.
+    pub code_integrity: Option<u32>,
+    /// `CI\Config\VulnerableDriverBlocklistEnable`.
+    pub driver_blocklist: Option<u32>,
+    /// Целостность памяти включена в настройках (работает ли — в флагах).
+    pub memory_integrity_set: Option<u32>,
+    pub secure_boot: Option<bool>,
+    pub secure_boot_capable: Option<bool>,
 }
 
 /// Событие журнала Windows: ID, время и поля `EventData`.

@@ -39,6 +39,8 @@ cd apps\smoky-ui; npx tsc --noEmit -p .
 
 Analysis (`smoky-analysis`, `smoky-core`) doesn't depend on Windows, so its tests also run on Linux: `cargo test --workspace --exclude smoky-ui`.
 
+If you change dependencies, also run `cargo deny check` (`cargo install cargo-deny`): it looks for known vulnerabilities, licenses that don't fit GPL-3.0 and unknown sources. The settings are in `deny.toml`.
+
 ## Guidelines
 
 - **Logic goes in the crates.** The UI (`apps/smoky-ui`) and the CLI (`apps/smoky-cli`) stay thin: both call `smoky-app`, so they behave the same.

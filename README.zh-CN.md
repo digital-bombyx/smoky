@@ -127,6 +127,7 @@
 ### 🛡️ 系统防护
 
 - **Defender：** 实时防护、篡改防护、病毒库时效、排除项、允许的威胁（"在设备上允许"会放行以该名称检测到的所有文件；恶意软件名称为 ALERT）。如果安全中心里注册了第三方杀毒软件，Defender 关闭不会被标记。禁止杀毒软件扫描开发驱动器（Dev Drive）为 WARN：其中的文件会绕过实时防护。
+- **内核保护：** 驱动程序签名检查被关闭为 ALERT（状态由内核自身报告，因此运行中被关闭也能发现）；测试签名模式以及被关闭的 Microsoft 易受攻击驱动程序阻止列表为 WARN；内存完整性（HVCI）或安全启动关闭为 INFO。
 - **事件日志，最近 24 小时：** 密码暴力破解、新建用户账户、安全日志被清除、关键事件汇总。
 - **用 Sigma 规则检查事件日志，最近 7 天：** 用 [SigmaHQ](https://github.com/SigmaHQ/sigma) Core 规则包（约 1100 条 high 和 critical 级规则）检查 Windows 事件日志（Security、System、PowerShell、Defender、任务计划程序、已安装时的 Sysmon 等）。即使程序事后清理了自己，也能发现已经发生过的事：编码的 PowerShell、黑客工具服务、被清除的日志、Defender 的检测记录。critical 规则为 ALERT，high 为 WARN；每条发现都会给出规则、作者和已知误报，并附最多 20 个事件。用 `update-sigma` 或概览页上的按钮下载规则；转换器来自 [Chainsaw](https://github.com/WithSecureLabs/chainsaw)。没有 Sysmon 时，进程类规则使用事件 4688，而 Windows 默认不记录它：汇总发现会说明你的日志缺少哪些记录，而"设置 → Windows 日志记录"可以一键开启这些记录（带命令行的进程创建、PowerShell 脚本块、计划任务审核；通过 UAC）。之前的设置会被保存，"恢复原样"会准确地还原它们。在规则文件的 `[sigma]` 中设置时间窗口并关闭吵闹的规则；`--no-sigma` 跳过这一步。
 - **关联规则：** 有些攻击只能从多个事件的组合中看出来，所以 smoky 自带了 [Sigma 关联规则](crates/smoky-sigma/rules/correlations.yml)：密码猜测（10 分钟内同一地址 20 次网络或 RDP 登录失败）以及随后的成功登录（ALERT）、密码喷洒（同一地址尝试 10 个用户名）、新账户被加入 Administrators 组、一小时内创建又删除的账户、安装服务后清除 Security 日志（ALERT）、Defender 检测到威胁后实时保护被关闭、几分钟内创建又删除的计划任务。引擎遵循 Sigma 关联规范（`event_count`、`value_count`、`temporal`、`temporal_ordered`、`group-by`、`aliases`、关联链），因此一旦下载的规则包中包含 SigmaHQ 关联规则，它们也能生效（Core 目前还没有）。和其他规则一样，可以在 `skip_ids` 中按 id 关闭。

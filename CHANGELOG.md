@@ -10,6 +10,7 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 - Commands in Run keys, services, Active Setup and the logon script are checked: downloading or hiding code is an ALERT, a script run through a system utility is a WARN. Before, Run entries were only listed.
 - System settings: passwords kept in memory in plain text (WDigest) and a system proxy on another computer are a WARN. A proxy on this computer, usually a VPN client, is INFO.
 - Process memory: smoky compares AMSI and event tracing functions, the program header and the entry point code with the files on disk. Protection functions that were switched off and a program whose memory doesn't come from a file (process hollowing) are an ALERT. Works without the YARA database.
+- Kernel protection: driver signature checks turned off are an ALERT; test signing mode and the vulnerable driver blocklist turned off are a WARN; memory integrity or Secure Boot turned off is INFO.
 - PowerShell history check: a ClickFix command pasted straight into the console leaves no trace in the Run dialog, but stays in the history. A command that downloads code and runs it right away is a WARN, one that hides this is an ALERT, a few well-known installers are INFO. Only suspicious commands get into the report, with passwords and tokens masked.
 
 ### Fixed
@@ -18,6 +19,10 @@ All notable changes to smoky are listed here. The format follows [Keep a Changel
 - `irm … | iex` in a running PowerShell was lowered to INFO because PowerShell is signed by Microsoft. It is now an ALERT.
 - `msiexec` and `iexplore` no longer get suspicion points for `IEX` inside their names.
 - Windows files listed in signature catalogs only by SHA-1, such as printer drivers, were reported as not signed.
+
+### Security
+
+- Updated `serde_json` (a crafted JSON file could overflow the stack and crash the program) and `wasmtime`, which runs the YARA rules. Dependencies are now checked for known vulnerabilities, licenses and sources with cargo-deny on every dependency change and once a week.
 
 ## [0.6.0] — 2026-12-23
 

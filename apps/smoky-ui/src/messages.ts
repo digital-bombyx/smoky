@@ -38,6 +38,9 @@ const values: Record<string, string> = {
     "Процесс подключён к адресу известного домена C2 ботнета",
   "Browser connected to the address of a known botnet C2 domain (a shared CDN address can also serve other sites)":
     "Браузер подключён к адресу известного домена C2 ботнета (общий адрес CDN может обслуживать и другие сайты)",
+  "driver signature checks": "проверка подписи драйверов",
+  "memory integrity": "целостность памяти",
+  "vulnerable driver blocklist": "список уязвимых драйверов",
   "Task Manager": "диспетчер задач",
   "Registry Editor": "редактор реестра",
   "Command Prompt": "командная строка",
@@ -281,6 +284,18 @@ addRe(/^Scanned executable memory of (\d+) process\(es\), ([\d.]+) MB — (\d+) 
 add(
   "Process memory checked for injected modules only: the YARA database isn't downloaded (smoky-cli update-rules)",
   "Память процессов проверена только на внедрённые модули: база YARA не скачана (кнопка — на странице «Обзор»)",
+);
+add("Windows does not check driver signatures: any driver can be loaded into the kernel", "Windows не проверяет подпись драйверов: в ядро можно загрузить любой драйвер");
+add("Test signing mode is on: Windows loads drivers signed with a home-made certificate", "Включён тестовый режим: Windows загружает драйверы, подписанные самодельным сертификатом");
+add("Kernel debugging is on", "Включена отладка ядра");
+add("Microsoft's vulnerable driver blocklist is turned off", "Список уязвимых драйверов Microsoft выключен");
+add("Memory integrity is turned on in the settings but isn't running", "Целостность памяти включена в настройках, но не работает");
+add("Memory integrity (core isolation) is off", "Целостность памяти (изоляция ядра) выключена");
+add("Secure Boot is off: Windows can't rule out a changed boot loader", "Secure Boot выключен: Windows не может исключить подмену загрузчика");
+add("Secure Boot isn't available on this computer", "На этом компьютере нет Secure Boot");
+add("Kernel protection state could not be read", "Не удалось узнать состояние защиты ядра");
+addRe(/^Kernel protection is on: (.+)$/s, (g) =>
+  `Защита ядра включена: ${g[1].split(", ").map(v).join(", ")}`,
 );
 add("Windows protection functions are switched off inside programs ({})", "Внутри программ выключены функции защиты Windows ({1})");
 add("Programs run code that didn't come from their file ({})", "Программы выполняют код не из своего файла ({1})");

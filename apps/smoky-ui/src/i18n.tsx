@@ -1351,6 +1351,17 @@ const categories: Record<string, { ru: string; what: [string, string]; todo?: [s
       "Найдите программу в подробностях находки, проверьте её файл и хэш онлайн; если подтвердится, отключите компьютер от сети, завершите процесс и удалите файл. Совпадение только по сайту или сертификату может быть безобидным: сайты взламывают, а у украденного сертификата есть и настоящий владелец со своими программами.",
     ],
   },
+  "Kernel Protection": {
+    ru: "Защита ядра",
+    what: [
+      "Drivers run with full control over Windows. Attackers load an old signed driver with a known hole to switch the antivirus off. Driver signature checks, Microsoft's vulnerable driver blocklist, memory integrity and Secure Boot stand in their way.",
+      "Драйверы полностью управляют Windows. Злоумышленники загружают старый подписанный драйвер с известной уязвимостью, чтобы выключить антивирус. Им мешают проверка подписи драйверов, список уязвимых драйверов Microsoft, целостность памяти и Secure Boot.",
+    ],
+    todo: [
+      "If you didn't turn off signature checks or turn on test mode yourself (cheats, homemade drivers), scan the computer. Memory integrity and the blocklist: Windows Security → Device security → Core isolation. Secure Boot is turned on in the computer's UEFI settings.",
+      "Если вы сами не выключали проверку подписи и не включали тестовый режим (читы, самодельные драйверы), проверьте компьютер. Целостность памяти и список блокировки: «Безопасность Windows → Безопасность устройства → Изоляция ядра». Secure Boot включается в настройках UEFI компьютера.",
+    ],
+  },
   "Memory Tampering": {
     ru: "Правка памяти",
     what: [
