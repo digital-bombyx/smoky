@@ -335,6 +335,8 @@ Scoop installs the portable build: `smoky` in the Start menu, `smoky-cli` in any
 
 **Code signing policy:** releases don't have a Windows (Authenticode) signature yet. When it arrives, only GitHub Actions builds of this repository will be signed. Who approves releases, what is and isn't signed, and what smoky sends over the network: [CODE_SIGNING.md](CODE_SIGNING.md).
 
+**[Privacy policy](PRIVACY.md):** no telemetry; what smoky stores, what it sends and where.
+
 ```powershell
 .\smoky-cli.exe triage                         # check the system
 .\smoky-cli.exe update-rules                   # download the YARA Forge database (core)

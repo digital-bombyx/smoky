@@ -338,6 +338,8 @@ Scoop 安装的是便携版：开始菜单中的 `smoky`，任何终端中都可
 
 **代码签名策略：** 发布的文件目前还没有 Windows（Authenticode）签名。开始签名后，只会对本仓库 GitHub Actions 构建的文件签名。谁批准发布、哪些内容签名哪些不签、smoky 会通过网络发送什么：见 [CODE_SIGNING.md](CODE_SIGNING.md)。
 
+**[隐私政策](PRIVACY.md)**（英文）：没有遥测；说明 smoky 保存什么、向哪里发送什么。
+
 ```powershell
 .\smoky-cli.exe triage                         # 检查系统
 .\smoky-cli.exe update-rules                   # 下载 YARA Forge 签名库（core）
